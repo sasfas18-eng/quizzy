@@ -156,8 +156,8 @@ const llm = {
     if (!answered && permState !== 'granted') claudePermission();      // (read again until a first answer: the screen says «press Allow» only while it is asked)
     let away = 0;      // waits for a lost connection (a request is not spent on them)
     for (let a = 0; a < 7; a++) {
-      if (!isOnline() && away < 3) { away++; await backOnline(120000); }
-      await acquire(!!(opts && (opts.onText || opts.priority))); let limited = false; stats.calls++;
+      opts?.admit?.();if (!isOnline() && away < 3) { away++; await backOnline(120000); }
+      await acquire(!!(opts && (opts.onText || opts.priority))); let limited = false;try{opts?.admit?.();}catch(e){release();throw e;} stats.calls++;
       const tc = Date.now(); asking++; if (!firstAsk) firstAsk = tc;
       try { const input = system + '\n\n' + prompt + '\n\nReturn ONLY one valid JSON value, no prose.', o = { modelTier: 'default', cache: false, ...(opts && opts.images && opts.images.length ? { images: opts.images } : {}) };
         // opts.onText: the answer is followed AS IT IS WRITTEN (the slide explanation shows its idea and points while the rest is still coming), then parsed whole

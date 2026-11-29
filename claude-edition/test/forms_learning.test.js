@@ -27,18 +27,18 @@ let seed = 7; const rnd = () => { seed = (seed * 1103515245 + 12345) % 214748364
 
   // 2) learning, bounded
   const p = E.learnForms(null, [{ type: 'basic_recall', form: 0, ok: true, fams: [] }, { type: 'basic_recall', form: 0, ok: false, fams: ['giveaway'] }, { type: 'nope', form: 0, ok: true }, { type: 'sequence', form: 9, ok: true }], 'heavy');
-  assert.deepStrictEqual(p.cells['basic_recall|0|heavy'], { n: 2, ok: 1, f: { giveaway: 1 } }); assert.strictEqual(Object.keys(p.cells).length, 1, 'unknown types and forms are ignored'); assert.strictEqual(p.quizzes, 1);
-  E.learnForms(p, [{ type: 'basic_recall', form: 0, ok: true }], 'enormous'); assert.strictEqual(p.cells['basic_recall|0|heavy'].n, 2, 'an unknown density is ignored');
+  assert.deepStrictEqual(p.cells['basic_recall|basic_recall.1|heavy'], { n: 2, ok: 1, f: { giveaway: 1 } }); assert.strictEqual(Object.keys(p.cells).length, 1, 'unknown types and forms are ignored'); assert.strictEqual(p.quizzes, 1);
+  E.learnForms(p, [{ type: 'basic_recall', form: 0, ok: true }], 'enormous'); assert.strictEqual(p.cells['basic_recall|basic_recall.1|heavy'].n, 2, 'an unknown density is ignored');
   for (let i = 0; i < 100; i++) E.learnForms(p, [{ type: 'understanding', form: 2, ok: i % 3 === 0, fams: ['ambiguous'] }], 'light');
-  const c = p.cells['understanding|2|light']; assert.strictEqual(c.n, FL.MAX, 'a cell stops at FL.MAX'); assert.strictEqual(c.ok, 10); assert.strictEqual(c.f.ambiguous, 20);
-  const before = JSON.stringify(c); E.learnForms(p, [{ type: 'understanding', form: 2, ok: false, fams: ['giveaway'] }], 'light'); assert.strictEqual(JSON.stringify(p.cells['understanding|2|light']), before, 'a settled cell no longer moves');
-  const m = E.mergeProfiles({ cells: { 'mechanisms|1|medium': { n: 20, ok: 18, f: { repeat: 2 } } } }, { cells: { 'mechanisms|1|medium': { n: 20, ok: 2, f: { unfit: 18 } } } }, null);
-  assert.deepStrictEqual(m.cells['mechanisms|1|medium'], { n: FL.MAX, ok: 15, f: { repeat: 2, unfit: 14 } }, 'two profiles add up, scaled back to FL.MAX');
+  const c = p.cells['understanding|understanding.3|light']; assert.strictEqual(c.n, FL.MAX, 'a cell stops at FL.MAX'); assert.strictEqual(c.ok, 10); assert.strictEqual(c.f.ambiguous, 20);
+  const before = JSON.stringify(c); E.learnForms(p, [{ type: 'understanding', form: 2, ok: false, fams: ['giveaway'] }], 'light'); assert.strictEqual(JSON.stringify(p.cells['understanding|understanding.3|light']), before, 'a settled cell no longer moves');
+  const m = E.mergeProfiles({ cells: { 'mechanisms|mechanisms.2|medium': { n: 20, ok: 18, f: { repeat: 2 } } } }, { cells: { 'mechanisms|mechanisms.2|medium': { n: 20, ok: 2, f: { unfit: 18 } } } }, null);
+  assert.deepStrictEqual(m.cells['mechanisms|mechanisms.2|medium'], { n: FL.MAX, ok: 15, f: { repeat: 2, unfit: 14 } }, 'two profiles add up, scaled back to FL.MAX');
   console.log('2) first attempts add up per type x form x density; a cell settles at', FL.MAX);
 
   // 3) guidance
-  const prof = { cells: { 'scenarios|0|heavy': { n: 12, ok: 11, f: { repeat: 1 } }, 'scenarios|1|heavy': { n: 12, ok: 1, f: { unfit: 6, ambiguous: 5 } }, 'scenarios|2|heavy': { n: 12, ok: 6, f: { giveaway: 5, format: 1 } },
-    'scenarios|3|light': { n: 6, ok: 0, f: { unfit: 6 } } } };
+  const prof = { cells: { 'scenarios|scenarios.1|heavy': { n: 12, ok: 11, f: { repeat: 1 } }, 'scenarios|scenarios.2|heavy': { n: 12, ok: 1, f: { unfit: 6, ambiguous: 5 } }, 'scenarios|scenarios.3|heavy': { n: 12, ok: 6, f: { giveaway: 5, format: 1 } },
+    'scenarios|scenarios.4|light': { n: 6, ok: 0, f: { unfit: 6 } } } };
   const g = E.formGuide(prof, 'heavy');
   assert(Math.abs(g.cost('basic_recall', 0) - FL.W / 2) < 1e-9, 'an untried form sits in the middle');
   assert(g.cost('scenarios', 0) < g.cost('scenarios', 2) && g.cost('scenarios', 2) < g.cost('scenarios', 1), 'a form that works costs less than one that fails');
@@ -77,7 +77,7 @@ let seed = 7; const rnd = () => { seed = (seed * 1103515245 + 12345) % 214748364
 
   // 6) exploration
   const pool = Array.from({ length: 6 }, (_, k) => ({ id: 'o' + k, statement: 'Objective ' + k, pages: ['d1p' + (k + 2)], section: 'S' + (k >> 1), section_label: 'Section ' + (k >> 1), types: { basic_recall: { pages: ['d1p' + (k + 2)] }, understanding: { pages: ['d1p' + (k + 2)] }, ...(k % 2 ? { not_except: {} } : {}) } }));
-  const ex = E.exploreSlots(pool, { cells: { 'basic_recall|0|medium': { n: 4, ok: 4, f: {} } } }, 'medium', 12);
+  const ex = E.exploreSlots(pool, { cells: { 'basic_recall|basic_recall.1|medium': { n: 4, ok: 4, f: {} } } }, 'medium', 12);
   assert(ex.length && ex.length <= 12); ex.forEach((s) => { assert(AI_FORMS[s.qtype].includes(s.shape), 'a fixed form'); assert(pool.find((o) => o.id === s.objective_id).types[s.qtype], 'a type its objective supports'); assert(!s.forced); });
   assert(!ex.some((s) => s.qtype === 'basic_recall' && s.shape === AI_FORMS.basic_recall[0]), 'a learned cell is not explored again');
   assert(!ex.some((s) => s.qtype === 'sequence'), 'a type the lecture does not support is not asked here while another lecture of its density may');
@@ -108,7 +108,7 @@ let seed = 7; const rnd = () => { seed = (seed * 1103515245 + 12345) % 214748364
       return { slot: s.slot, unwritable_reason: null, stem: x.stem, options: x.opts, correct_index: 0, explanation: 'The lecture states it in these words, and the other options name different things.', purpose: 'p' + s.slot, type: x.type || s.type, form: x.form || s.shape, evidence: [{ page: x.p, quote: x.q }], uses_external: false }; }) }; }
     if (task === 'verify') { verifyCalls++; const qs = JSON.parse(prompt.slice(prompt.indexOf('\nQUESTIONS:\n') + 12, prompt.indexOf('\nReturn JSON')));      // q4: the reviewer returns nothing for it (its checking failed)
       return { results: qs.filter((q) => q.id !== 'q4').map((q) => ({ id: q.id, chosen_index: q.id === 'q8' ? 1 : 0, answerable_from_source: true, single_best_answer: q.id !== 'q8', sufficient_data: true, needs_outside_knowledge: false, flaws: [], severity: 'none', weak_options: [] })) }; }
-    if (task === 'verify_explanation') return { results: [] };
+    if (task === 'verify_explanation') { const it = JSON.parse(prompt.slice(prompt.indexOf('\nITEMS:\n') + 8, prompt.indexOf('\nReturn JSON'))); return { results: it.map((x) => ({ id: x.id, explanation_supported: true, contradicts_source: false })) }; }      // (an explanation verdict left out is no longer a pass: it is asked again, then refused)
     throw new Error('unexpected ' + task); }, scale: () => 1 };
   const res = await E.generate(llm, { slots, requested: 8 }, pagesList, { field: 'health', language: 'source', difficulty: 'easy' }, () => {}, { concurrency: 8 });
   const out = Object.fromEntries(res.outcomes.map((o) => [o.type + '|' + o.form, o]));

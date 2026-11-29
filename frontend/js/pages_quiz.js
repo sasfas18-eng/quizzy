@@ -248,11 +248,20 @@ export async function quizPage(id) {
   async function allowClaude(q) {
     try { const r = await api('POST', '/api/claude/permission'); if (r.state === 'denied') { toast('ما زال الإذن مرفوضًا: فعّل Claude من قائمة الأذونات (Permissions) لهذه الصفحة في claude.ai.', 'bad'); return; } retry(q); }
     catch (e) { toast(e.message, 'bad'); } }
+  // THE RUN'S REPORT (numbers and codes only, no lecture text): the page owner's tool to see where a quiz spent its time - saved through claude.ai (`downloads`),
+  // else an ordinary download; the students never see it (the student view shows no timing)
+  function diagnosticsButton(q) { if (!(state.caps?.dev || state.caps?.sim)) return null;
+    return h('button', { class: 'btn small', id: 'export-diagnostics', onclick: async () => { try {
+      const data = await api('GET', '/api/quizzes/' + q.id + '/diagnostics'); const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }); const filename = 'quizzy-run-' + String(q.id).slice(0, 8) + '.json';
+      let downloads = null; try { downloads = window.claude && window.claude.use ? await window.claude.use('downloads') : null; } catch (_) { downloads = null; }
+      if (downloads) { await downloads.save({ filename, data: blob }); toast('تم حفظ تقرير الأداء.'); return; }
+      const href = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = href; a.download = filename; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(href), 2000);
+    } catch (e) { toast(e.message, 'bad'); } } }, 'تنزيل تقرير الأداء'); }
   function failureView(q) {
     const msg = q.error || (q.plan && !q.plan.feasible_count ? 'المحتوى في هذا النطاق لا يكفي لأي سؤال موثّق بالمصدر.' : 'سبب غير معروف');
     const tips = (q.plan && q.plan.shortfall && q.plan.shortfall.suggestions) || [];
     const src = q.settings && q.settings.sources && q.settings.sources[0];
-    return h('div', {}, h('div', { class: 'alert ' + (q.status === 'insufficient' || q.status === 'planned' ? 'warn' : 'bad') }, h('strong', {}, q.status === 'insufficient' || q.status === 'planned' ? 'المصدر لا يكفي: ' : 'فشلت المعالجة: '), msg),
+    return h('div', {}, q.diagnostics_available ? diagnosticsButton(q):null, h('div', { class: 'alert ' + (q.status === 'insufficient' || q.status === 'planned' ? 'warn' : 'bad') }, h('strong', {}, q.status === 'insufficient' || q.status === 'planned' ? 'المصدر لا يكفي: ' : 'فشلت المعالجة: '), msg),
       tips.length ? h('div', { class: 'alert info' }, tips.join(' ')) : null,
       h('div', { class: 'card' }, h('h3', {}, 'ماذا تفعل الآن؟'), h('ul', {},
         q.error_code === 'not_granted' ? h('li', {}, 'اسمح لكويزي باستخدام Claude ثم يبدأ الكويز من جديد. ', h('button', { class: 'btn small primary', id: 'perm-allow', onclick: () => allowClaude(q) }, 'السماح لـClaude')) : null,
@@ -279,6 +288,7 @@ export async function quizPage(id) {
     const onUnfinished = (a) => { fill(resume, h('a', { class: 'btn primary', id: 'resume-attempt', href: `#/attempt/${a.id}` }, `تابع محاولتك (${num(a.answered)}/${num(a.total)})`)); startBtn.className = 'btn'; startBtn.textContent = 'ابدأ الحل من جديد'; };
     return h('div', {},
       h('div', { class: 'card' }, h('h2', {}, 'جاهز للحل'), q.unsaved && h('div', { class: 'alert warn', id: 'unsaved-note' }, h('strong', {}, 'لم يُحفظ هذا الكويز على جهازك بعد. '), 'يمكنك حله الآن، ونحاول حفظه مجددًا تلقائيًا. ', q.unsaved),
+        r.last_completion_failed && h('div',{class:'alert warn'},'تعذرت محاولة الإكمال. أسئلتك الحالية ومحاولاتك محفوظة.'),
         r.shortfall && !r.shortfall.quota && !r.quota && h('div', { class: 'alert warn', id: 'shortfall-note' }, `اعتمد كويزي ${arQ(r.delivered)} من ${num(r.requested)} المطلوبة. ${r.shortfall.reason || ''} `, tips.join(' '),
           r.can_complete && r.delivered < r.requested ? h('button', { class: 'btn small primary', id: 'complete-quiz', style: 'margin-inline-start:.5rem', onclick: completeQuiz }, `أكمل الأسئلة الناقصة (${num(r.requested - r.delivered)})`) : null),      // (cut short by the quota: said once, below, with the way to finish it)
         (q.fallback?.code === 'quota' || r.quota) ? h('div', { class: 'alert warn', id: 'quota-note' }, h('strong', {}, 'نفدت حصة Claude في حسابك الآن. '),
@@ -288,11 +298,15 @@ export async function quizPage(id) {
           : q.fallback && h('div', { class: 'alert warn', id: 'fallback-note' }, 'تعذّر الاتصال بالذكاء الاصطناعي الآن، فأُنشئ هذا الكويز محليًا بدلًا منه. يمكنك إنشاء كويز جديد لاحقًا بالذكاء الاصطناعي. ', state.caps?.operator ? h('span', { class: 'small muted', dir: 'ltr' }, q.fallback.reason) : null),
         isLocal(q) && h('div', { class: 'alert info', id: 'local-ready-note' }, 'وُلّد هذا الكويز على جهازك من نص ملفك مباشرة، وكل سؤال معه الاقتباس الذي بُني عليه.'),
         h('p', { class: 'muted' }, q.scoring.text),
-        r.section_coverage && r.section_coverage.total > 1 ? h('p', { class: 'small muted', id: 'coverage-note' }, r.section_coverage.covered >= r.section_coverage.total ? `يغطي الكويز أقسام المحاضرة كلها (${num(r.section_coverage.total)} من ${num(r.section_coverage.total)}).`
-          : r.quota && r.can_complete && r.delivered < r.requested ? `يغطي الكويز ${arSec(r.section_coverage.covered)} من ${num(r.section_coverage.total)} في المحاضرة حتى الآن؛ إكمال الأسئلة الناقصة يغطي الباقي.`
-          // fewer questions than the lecture has sections: one question per section it reaches - said plainly, with how they are spread when that is known
-          : r.delivered < r.section_coverage.total ? (r.section_coverage.spread ? `يغطي الكويز ${arSec(r.section_coverage.covered)} من ${num(r.section_coverage.total)} في المحاضرة، موزّعة عليها من أولها لآخرها. لتغطيتها كلها أنشئ كويزًا من ${arQ(r.section_coverage.total)} أو أكثر.` : `يغطي الكويز ${arSec(r.section_coverage.covered)} من ${num(r.section_coverage.total)} في المحاضرة. لتغطيتها كلها أنشئ كويزًا من ${arQ(r.section_coverage.total)} أو أكثر.`)
-          : `يغطي الكويز ${arSec(r.section_coverage.covered)} من ${num(r.section_coverage.total)} في المحاضرة. لم يُسأل عن: ${(r.section_coverage.missing || []).map((x) => '«' + x + '»').join('، ')} — نصه في الملف لا يكفي لسؤال موثّق (قد تكون معلوماته داخل صور).`) : null,
+        // THE COVERAGE LINE: measured on the lecture's own sections (or, without headings, the analysis's parts) by the pages the questions quote; the parts not asked
+        // are listed on demand, each name in its own direction - and no reason is guessed for them
+        (() => { const c = r.section_coverage; if (!c || !(c.total > 1)) return null; const miss = (c.missing || []).filter(Boolean);
+          const line = c.covered >= c.total ? `يغطي الكويز أقسام المحاضرة كلها (${num(c.total)} من ${num(c.total)}).`
+            : r.quota && r.can_complete && r.delivered < r.requested ? `يغطي الكويز ${arSec(c.covered)} من ${num(c.total)} في المحاضرة حتى الآن؛ إكمال الأسئلة الناقصة يغطي الباقي.`
+            : r.delivered < c.total ? `يغطي الكويز ${arSec(c.covered)} من ${num(c.total)} في المحاضرة${c.spread ? '، موزّعة عليها من أولها لآخرها' : ''}. لتغطيتها كلها أنشئ كويزًا من ${arQ(c.total)} أو أكثر.`
+            : `يغطي الكويز ${arSec(c.covered)} من ${num(c.total)} في المحاضرة.`;
+          return h('div', { class: 'small muted', id: 'coverage-note' }, line, c.covered < c.total && miss.length ? h('details', { id: 'coverage-missing' }, h('summary', {}, 'الأقسام التي لم يُسأل عنها'), h('ul', {}, miss.map((n) => h('li', {}, h('bdi', { dir: 'auto' }, n))))) : null); })(),
+        r.run_diagnostics ? diagnosticsButton(q) : null,
         h('div', { class: 'row' }, resume, startBtn, simBtn, dl,
           h('a', { class: 'btn', href: `/api/quizzes/${q.id}/pdf?answer_key=false`, download: '' }, '⬇ PDF بدون مفتاح'),
           h('a', { class: 'btn', href: `#/cards?doc=${st.sources[0].document_id}` }, 'بطاقات المراجعة'), h('button', { class: 'btn', onclick: () => bank(q) }, 'بنك الأسئلة'),

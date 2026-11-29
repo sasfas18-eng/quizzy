@@ -208,15 +208,81 @@ const ANT = new Set(); [['increase', 'decrease'], ['increase', 'reduce'], ['incr
   ['stimulates', 'inhibits'], ['stimulated', 'inhibited'], ['activates', 'inhibits'], ['excitatory', 'inhibitory'], ['dilation', 'constriction'], ['dilates', 'constricts'], ['vasodilation', 'vasoconstriction'], ['depolarization', 'repolarization'], ['contraction', 'relaxation'], ['contracts', 'relaxes'],
   ['inspiration', 'expiration'], ['influx', 'efflux'], ['positive', 'negative'], ['left', 'right'], ['superior', 'inferior'], ['anterior', 'posterior'], ['medial', 'lateral'], ['proximal', 'distal'], ['internal', 'external'], ['afferent', 'efferent'],
   ['sympathetic', 'parasympathetic'], ['systole', 'diastole'], ['systolic', 'diastolic'], ['acidosis', 'alkalosis'], ['hypertonic', 'hypotonic'], ['opens', 'closes'], ['opening', 'closure'], ['early', 'late'], ['fast', 'slow'], ['faster', 'slower'], ['shorter', 'longer'], ['maximum', 'minimum'], ['gain', 'loss'], ['hyperkalemia', 'hypokalemia'],
-  ['يزيد', 'يقلل'], ['زيادة', 'نقص'], ['ارتفاع', 'انخفاض'], ['أعلى', 'أقل'], ['تمدد', 'تضيق'], ['انقباض', 'انبساط'], ['شهيق', 'زفير'], ['يمين', 'يسار']].forEach(([a, b]) => { const x = stemW(a), y = stemW(b); ANT.add(x + '|' + y); ANT.add(y + '|' + x); });
+  ['compatible','incompatible'], ['stable','unstable'], ['possible','impossible'], ['موجب','سالب'], ['داخل','خارج'], ['سريع','بطيء'], ['يزيد', 'يقلل'], ['زيادة', 'نقص'], ['ارتفاع', 'انخفاض'], ['أعلى', 'أقل'], ['تمدد', 'تضيق'], ['انقباض', 'انبساط'], ['شهيق', 'زفير'], ['يمين', 'يسار']].forEach(([a, b]) => { const x = stemW(a), y = stemW(b); ANT.add(x + '|' + y); ANT.add(y + '|' + x); });
 const ABS_W = /\b(?:always|never|all|none|every|only|completely|entirely|solely|exclusively|must|cannot|totally|absolutely)\b|دائمًا|دائما|أبدًا|أبدا|فقط|مطلقًا|جميع/i;
 // the same option twice, but for an article or a full stop («The thalamus» / «Thalamus»)
 const optKey = (o) => norm(o).replace(/\.+$/, '').replace(/^(?:the|a|an)\s+/, '').trim();
+// Conservative quantity grammar: parse the complete expression or leave it in its original order.
+const repairV1 = (() => {
+  const digits = s => String(s).replace(/[٠-٩]/g, c => c.charCodeAt(0)-1632).replace(/[۰-۹]/g, c => c.charCodeAt(0)-1776)
+    .replace(/٫/g,'.').replace(/٬/g,',').replace(/٪/g,'%').replace(/−/g,'-')
+    .replace(/([⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹]+)/g, v => '^'+[...v].map(c=>'⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c)<2?(c==='⁻'?'-':'+'):'⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c)).join(''))
+    .replace(/\b\d{1,3}(?:,\d{3})+(?=\D|$)/g, v=>v.replace(/,/g,'')).replace(/[µμ]/g,'u').trim();
+  const ns='(?:[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:\\s*(?:[x×]\\s*10\\s*\\^\\s*[+-]?\\d+|[eE][+-]?\\d+|\\/\\s*\\d+))?)';
+  const names={zero:0,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,twenty:20,thirty:30,forty:40,fifty:50,half:.5,'one-half':.5,'one-third':1/3,'two-thirds':2/3,'one-quarter':.25,'three-quarters':.75,نصف:.5,ثلث:1/3,ربع:.25};
+  const units = new Map();
+  const add=(dim,k,ls)=>ls.split('|').forEach(s=>units.set(s,[dim,k]));
+  add('time',1,'s|sec|secs|second|seconds|ثانية|ثوان|ثواني'); add('time',60,'min|mins|minute|minutes|دقيقة|دقائق'); add('time',3600,'h|hr|hrs|hour|hours|ساعة|ساعات'); add('time',86400,'d|day|days|يوم|أيام');
+  add('mass',1,'g|gram|grams|غرام');add('mass',.001,'mg|milligram|milligrams|ملغ');add('mass',.000001,'ug|mcg');add('mass',1000,'kg|kilogram|kilograms');
+  add('volume',1,'L|l|liter|liters|litre|litres|لتر');add('volume',.001,'mL|ml|milliliter|milliliters|millilitre|millilitres|مل');add('volume',.000001,'uL|ul');
+  add('flow',1,'mL/min|ml/min');add('flow',1000,'L/min|l/min');add('flow',1/60,'mL/h|ml/h');add('flow',1000/60,'L/h|l/h');
+  add('percent',1,'%|percent|per cent|بالمئة');add('pressureHg',1,'mmHg|mm Hg');add('length',1,'cm');add('length',.1,'mm');
+  const mult={hundred:100,thousand:1e3,million:1e6,billion:1e9,'ألف':1e3,'الف':1e3,'آلاف':1e3,'مليون':1e6,'مليار':1e9};
+  const av = new RegExp('^('+ns+'|'+Object.keys(names).sort((a,b)=>b.length-a.length).join('|')+')(?:\\s+('+Object.keys(mult).join('|')+'))?\\s*(.*?)$','iu');
+  function atom(s) { const m=av.exec(s.trim()); if(!m)return null; let t=m[1].toLowerCase(),v;
+    if(Object.hasOwn(names,t)) v=names[t]; else if(t.includes('/')){let [a,b]=t.split('/');if(!+b)return null;v=+a/+b;} else v=Number(t.replace(/\s*[x×]\s*10\s*\^\s*/,'e').replace(/\s/g,''));
+    v*=mult[(m[2]||'').toLowerCase()]||1; const u=m[3].trim(), z=units.get(u)||(u.length>3 && /^[a-z ]+$/i.test(u) ? units.get(u.toLowerCase()) : null);
+    return !Number.isFinite(v)||(!z && u)?null:{v,dim:z?z[0]:'count',k:z?z[1]:1}; }
+  function parse(s){const t=digits(s).replace(/^(?:(?:about|approximately|approx\.?|nearly|around|حوالي|نحو|تقريبًا)\s+|[~≈]\s*)/i,'').trim();
+    const range=t.match(/^(.+?)(?:\s+(?:to|إلى|الى)\s+|\s*[–—]\s*|(?<=\d)\s*-\s*(?=[+\-]?\d))(.+)$/i);
+    if(!range){const a=atom(t);return a?{lo:a.v*a.k,hi:a.v*a.k,dim:a.dim,range:false}:null;}
+    let a=atom(range[1]),b=atom(range[2]);if(!a||!b)return null;
+    if(a.dim==='count'&&b.dim!=='count')a={...a,k:b.k,dim:b.dim};if(b.dim==='count'&&a.dim!=='count')b={...b,k:a.k,dim:a.dim};
+    const lo=a.v*a.k,hi=b.v*b.k;return a.dim===b.dim&&lo<=hi?{lo,hi,dim:a.dim,range:true}:null; }
+  function numericOrder(texts){if(!Array.isArray(texts)||texts.length!==4)return null;let p=texts.map(parse);
+    if(p.some(x=>!x)){// The identical verbal frame may be stripped, never four unrelated phrases.
+      const split=texts.map(t=>digits(t).match(/^([\p{L}][\p{L}\s]{1,45}?)\s+(?=[+\-.\d])(.+)$/u));
+      if(!split.every(Boolean)||new Set(split.map(m=>m[1].toLowerCase())).size!==1)return null;p=split.map(m=>parse(m[2]));}
+    if(!p.every(x=>x&&x.dim===p[0].dim&&x.range===p[0].range))return null;
+    return p.map((_,i)=>i).sort((a,b)=>p[a].lo-p[b].lo||p[a].hi-p[b].hi||a-b);}
+  function shuffle(xs,rnd=Math.random){const a=xs.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
+  function positions(pinned,rnd=Math.random){const n=[0,0,0,0],out=pinned.slice();pinned.forEach(i=>{if(i!=null)n[i]++;});
+    const target=n.slice();for(const pin of pinned)if(pin==null){const k=shuffle([0,1,2,3],rnd).sort((a,b)=>target[a]-target[b])[0];target[k]++;}
+    for(let i=0;i<out.length;i++){if(out[i]!=null)continue; const rank=k=>((out[i-2]===k&&out[i-1]===k)||(out[i-1]===k&&out[i+1]===k)||(out[i+1]===k&&out[i+2]===k)?1:0);
+      const k=shuffle([0,1,2,3],rnd).filter(k=>n[k]<target[k]).sort((a,b)=>rank(a)-rank(b)||(target[b]-n[b])-(target[a]-n[a]))[0];out[i]=k;n[k]++;}return out;}
+  function attemptLayout(qs,mix,rnd=Math.random){const orders=qs.map(q=>numericOrder(q.options.map(o=>o.text)));const pins=qs.map((q,i)=>orders[i]?orders[i].indexOf(q.options.findIndex(o=>o.id===q.correct_option_id)):null);
+    const pos=positions(pins,rnd),out={};qs.forEach((q,i)=>{const ids=q.options.map(o=>o.id);if(!mix||!ids.includes(q.correct_option_id)){out[q.id]=ids;return;}
+      if(orders[i])out[q.id]=orders[i].map(j=>ids[j]);else{const a=shuffle(ids.filter(v=>v!==q.correct_option_id),rnd);a.splice(pos[i],0,q.correct_option_id);out[q.id]=a;}});return out;}
+  // A FILE NAME AS A QUIZ TITLE: only a name carrying clear noise - a date, a Hijri year («1448H»), «Combined», «Handouts» - between dashes is cleaned, and then
+  // only those parts and a course code go; any other name stays as given («7-CVS 2», «Microbiology MIC 201 lecture 5», «Intro to COVID 19»)
+  function shortTitle(input){const raw=String(input||'').trim(),base=raw.replace(/\.(?:pdf|pptx?|ppt|docx?)$/i,'').replace(/_/g,' ').replace(/\s+/g,' ').trim();
+    const NOISE=/^(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s*\d{2,6}|\d{1,4}\s*h|\d{5,}|combined(?:[- ]handouts?)?|handouts?|final|v\d+|copy)$/i, CODE=/^[A-Z]{2,5}\s?\d{3}[A-Z]?$/;
+    const segs=base.split(/\s*[-–—]\s*/).filter(Boolean); if(segs.length<2||!segs.some(x=>NOISE.test(x)))return (base||raw).slice(0,120);
+    const t=segs.filter(x=>!NOISE.test(x)&&!CODE.test(x)).join(' - ').trim();return (t.replace(/[^\p{L}]/gu,'').length>=4?t:base).slice(0,120);}
+  function viewerDiagnostics(q){const r=q.report||{},t=r.timing||{},st=r.stats||{},g=r.run_diagnostics||{};
+    const n=v=>Number.isFinite(v)?v:null;return {schema:1,release:'quizzy-repair-1',requested:n(r.requested),delivered:n(r.delivered),quota:!!r.quota,
+      timing_ms:{analysis:n(t.analysis_ms),reading:n(t.reading_ms),generation:n(t.generation_ms),total:n(t.total_ms),hidden:n(t.hidden_ms)},
+      stages:g.stages||{},stop:g.stop||null,drafts:n(st.drafted),early_retries:n(st.early_retries),topups:n(st.topup_rounds),rejections:Object.fromEntries(Object.entries(st).filter(([k,v])=>/^(?:rej_[a-z_]+|rejected_[a-z_]+|unwritable)$/.test(k)&&Number.isFinite(v))),
+      ...(Array.isArray(g.history)?{previous_runs:g.history}:{}),...(g.slot_events?{slot_events:g.slot_events}:{}),coverage:r.section_coverage?{covered:n(r.section_coverage.covered),total:n(r.section_coverage.total),basis:r.section_coverage.basis||'legacy'}:null};}
+  return {parse,numericOrder,shuffle,positions,attemptLayout,shortTitle,viewerDiagnostics};
+})();
+
 function validateQ(q, ctx) {
   const out = [], stem = (q.stem || '').trim(), opts = (q.options || []).map((o) => String(o).trim()), ci = q.correct_index;
   if (stem.length < 15) out.push(iss('stem_short', 'نص السؤال قصير جدًا.'));
   if (opts.length !== 4 || opts.some((o) => !o)) { out.push(iss('options_count', 'يجب 4 خيارات غير فارغة.')); return out; }
   if (!Number.isInteger(ci) || ci < 0 || ci > 3) { out.push(iss('key_invalid', 'مفتاح غير صالح.')); return out; }
+  if (!ctx.local) {
+    if (/\b(?:match(?:es)?|consistent with|as (?:described|stated) in)\s+(?:the|this)\s+(?:source|lecture|slides?)\b|(?:يطابق|تطابق|كما ورد في)\s+(?:المصدر|المحاضرة|الشرائح)/iu.test(stem)) out.push(iss('source_meta','اسأل عن الفكرة مباشرة دون الإشارة إلى المصدر.'));
+    const wc=x=>(x.match(/[\p{L}\p{N}]+/gu)||[]).length;
+    if(wc(stem)>(['scenarios','critical_thinking','application','sequence'].includes(q.qtype)?70:38)||opts.some(o=>wc(o)>19))out.push(iss('wordy','اختصر معطيات لا يحتاجها الحل مع إبقاء المعطيات الفارقة.','minor'));
+    const starts=opts.map(o=>norm(o).split(' ').slice(0,2).join(' '));
+    if(new Set(starts).size===3 && starts.filter(t=>t===starts[ci]).length===2 && wc(starts[ci])===2)out.push(iss('shared_prefix','راجع البادئة المشتركة لخيارين؛ قد تجعل التخمين أسهل.','minor'));
+    const abs=opts.filter((o,i)=>i!==ci&&(ABS_W.test(o)||/(?:حصرا|حصرًا|بالضرورة|لا يمكن أبدا)/u.test(o))).length;
+    if(!ABS_W.test(opts[ci])&&abs===2)out.push(iss('absolute_pair','راجع الكلمات المطلقة في مشتتين.','minor'));
+    const kc=repairV1.parse(opts[ci]), named=(stem.match(/[٠-٩۰-۹\d]+(?:[.٫][٠-٩۰-۹\d]+)?/gu)||[]).map(x=>repairV1.parse(x));
+    if(kc && kc.dim==='count' && !kc.range && named.some(x=>x&&x.lo===kc.lo))out.push(iss('number_echo','قيمة المفتاح ظاهرة في السؤال؛ تحقق أنها معطى مطلوب وليست الحل.','minor'));
+  }
   const n = opts.map(optKey); if (new Set(n).size < 4) out.push(iss('options_duplicate', 'خياران متطابقان.'));
   if (keyInStem(stem, opts, ci)) out.push(iss('key_in_stem', `نص السؤال يكشف الإجابة: كلمات الخيار الصحيح «${opts[ci].slice(0, 60)}» (أو مشتقاتها) مذكورة في السؤال نفسه. صِف المفهوم دون أن تذكر اسمه أو كلمات الإجابة.`));
   if (opts.some((o) => ALLNONE.test(o))) out.push(iss('all_none_above', 'خيارات «كل ما سبق/لا شيء» غير مسموحة.'));
@@ -236,7 +302,7 @@ function validateQ(q, ctx) {
     if (sum.filter((v) => v === Math.max(...sum)).length === 1 && sum[ci] === Math.max(...sum)) out.push(iss('convergence_cue', 'الخيارات أزواج، وعنصرا الإجابة هما الأكثر تكرارًا بين الخيارات: الطالب يعدّ ويختار دون معرفة. اجعل كل عنصر يتكرر مرتين بالضبط (أربعة عناصر، كل واحد في خيارين).')); }
   // THE STEM ANSWERS HALF OF A TWO-PART OPTION: «An ECG … records the heart's electrical activity … Which pair gives what it records and the waves …?» with «Pressure …;
   // waves …» twice and «Sum of electrical activity …; waves …» twice (a real quiz): the stem alone rules two options out. No value of a part may be named by the stem.
-  const halves = opts.map((o) => { const p = o.split(/\s*;\s*/); return p.length === 2 ? p : (o.match(/^([^:;]{2,80}):\s+(.+)$/) || []).slice(1); });
+  const halves = opts.map((o) => { const p = o.split(/\s*[;؛]\s*/); return p.length === 2 ? p : (o.match(/^([^:;]{2,80}):\s+(.+)$/) || []).slice(1); });
   if (halves.every((p) => p.length === 2 && p[0] && p[1])) { const st = new Set(famToks(stem));
     for (const k of [0, 1]) { const vals = halves.map((p) => p[k]), kv = optKey(vals[ci]), other = vals.filter((v) => optKey(v) !== kv); if (!other.length) continue;
       const common = new Set(famToks(vals[ci]).filter((t) => other.every((v) => famToks(v).includes(t))));      // what every value says tells nothing
@@ -273,11 +339,12 @@ function validateQ(q, ctx) {
   if (art) { const vow = opts.map((o) => /^[aeiou]/i.test(o.replace(/^[\s"'«(]+/, ''))), fit = (v) => (art.toLowerCase() === 'an' ? v : !v);
     if (fit(vow[ci]) && vow.filter((v, i) => i !== ci && !fit(v)).length >= 2) out.push(iss('convergence_cue', `السؤال ينتهي بـ «${art}» ولا يناسبها نحويًا إلا الإجابة: اجعل الخيارات كلها تناسب نهاية السؤال، أو احذف أداة التنكير منه.`)); }
   // OVERLAPPING RANGES: «60 to 140 ml» the key and «50 to 100 ml» a distractor - a value both hold makes two answers defensible
-  const rng = (o) => { const m = o.replace(/,/g, '').match(/(-?\d+(?:\.\d+)?)\s*(?:to|-|–|—|إلى)\s*(-?\d+(?:\.\d+)?)/); return m ? [Math.min(+m[1], +m[2]), Math.max(+m[1], +m[2])] : null; };
-  const kr = rng(opts[ci]); if (kr && opts.some((o, i) => { if (i === ci) return false; const r = rng(o); return r && Math.max(r[0], kr[0]) < Math.min(r[1], kr[1]) && !(r[0] === kr[0] && r[1] === kr[1]); })) out.push(iss('ambiguous_range', 'مدى رقمي في خيار خاطئ يتداخل مع مدى الإجابة: قيمة واحدة تقع في الاثنين فيصح خياران. اجعل المديات لا تتداخل.'));
+  const rr=opts.map(repairV1.parse),kr=rr[ci];
+  if(kr&&rr.some((r,i)=>i!==ci&&r&&r.dim===kr.dim&&r.lo===kr.lo&&r.hi===kr.hi))out.push(iss('options_duplicate','خياران متكافئان بعد توحيد الوحدات.'));
+  if(kr&&kr.range&&rr.some((r,i)=>i!==ci&&r&&r.range&&r.dim===kr.dim&&(r.lo!==kr.lo||r.hi!==kr.hi)&&Math.max(r.lo,kr.lo)<Math.min(r.hi,kr.hi)))out.push(iss('ambiguous_range','تتداخل المديات بعد توحيد وحداتها.'));
   // THE KEY ALONE IN ITS FORM: the only option with a semicolon or a gloss in brackets («… quiet inspiration; the VRG is silent …» among three «…, while …» - a real
   // quiz): more complete or shaped apart, it is picked for its look
-  for (const re of [/;/, /\([^)]{2,}\)/]) { const h = opts.map((o) => re.test(o)); if (h[ci] && h.filter(Boolean).length === 1) { out.push(iss('convergence_cue', 'الإجابة وحدها بشكل مختلف (فاصلة منقوطة أو شرح بين قوسين) فتُختار لشكلها: اكتب الخيارات كلها بالبناء نفسه.')); break; } }
+  for (const re of [/[;؛]/, /\([^)]{2,}\)/]) { const h = opts.map((o) => re.test(o)); if (h[ci] && h.filter(Boolean).length === 1) { out.push(iss('convergence_cue', 'الإجابة وحدها بشكل مختلف (فاصلة منقوطة أو شرح بين قوسين) فتُختار لشكلها: اكتب الخيارات كلها بالبناء نفسه.')); break; } }
   }
   const ev = q.evidence || []; if (!ev.length) out.push(iss('no_evidence', 'لا يوجد دليل من المصدر.'));
   let ok = 0; for (const e of ev) { if (!ctx.pages[e.page]) { out.push(iss('evidence_out_of_scope', `الدليل يشير إلى صفحة خارج النطاق (${e.page}).`)); continue; }
@@ -331,6 +398,15 @@ function answeredBy(c, a, common) {
   const seq = toks(key).filter((w) => !QWORDS.has(w)).map((w) => [stemW(w), w]).filter(([t]) => !inStem.has(t));
   if (seq.length >= 3) { const other = ' ' + texts.map((t) => toks(t).filter((w) => !QWORDS.has(w)).map(stemW).join(' ')).join(' | ') + ' ';
     for (let i = 0; i + 3 <= seq.length; i++) { const ph = seq.slice(i, i + 3); if (rare(ph.map(([, w]) => w).join(' ')) && other.includes(' ' + ph.map(([t]) => t).join(' ') + ' ')) return true; } }      // (the phrase as a whole: «surface tension» may be everywhere in the lecture, «reduces surface tension» is not)
+  // Even a false EXCEPT option may *visibly print* the whole answer to another item.
+  // Require an exact coordinated answer plus a relation marker or two shared topic words.
+  if (negated(a) && /(?:\band\b|\bor\b|،| و)/iu.test(key)) {
+    const words = x=>(norm(x).match(/[\p{L}\p{N}]+/gu)||[]).join(' '), phrase=words(key);
+    const opt=(a.options||[])[a.correct_index]||'';
+    const match=(' '+words(opt)+' ').includes(' '+phrase+' ');
+    const relation=/\b(?:except|excluding|other than|apart from)\b|باستثناء|عدا|باستثنا/iu.test(opt);
+    if(match && new Set(ctoks(key)).size>=3 && (relation||st.filter(w=>ctoks(a.stem).includes(w)&&!FUNC_W.has(w)&&!DIR_W.has(w)).length>=2))return true;
+  }
   if (!K.some(rare)) return false;
   const U = new Set(texts.flatMap(ctoks));
   const cov = K.filter((w) => U.has(w)).length / K.length;
@@ -387,7 +463,7 @@ const P = {
     `SOURCE PAGES:\n${JSON.stringify(pages)}\nQUESTION type=${q.qtype}:\n${q.stem}\n${JSON.stringify(q.options)}\nReturn JSON: {"chosen_index":<0-3 or null if undecidable from the source>,"answerable_from_source":<bool>,"single_best_answer":<bool: exactly one defensible option>,"sufficient_data":<bool>,"needs_outside_knowledge":<bool>,"flaws":["<concrete defects>"],"severity":"none"|"minor"|"decisive"}`]; },
   explain(q, pages) { return ['You check whether an explanation is correct and supported by the source pages only.', `SOURCE PAGES:\n${JSON.stringify(pages)}\nQUESTION: ${q.stem}\nKEY: ${q.options[q.correct_index]}\nEXPLANATION: ${q.explanation}\nReturn JSON: {"explanation_supported":<bool>,"contradicts_source":<bool>,"notes":"<short>"}`]; },
   verifyBatch(items, pages, compact) { return ['You are a strict, independent exam reviewer and test-taker. You see only the source pages and several questions WITHOUT their keys. For EACH question: solve it using only the source, then audit it. Be skeptical; judge each question independently.' + (ownerRules() ? '\n' + ownerRules().REVIEW_CRITERIA : ''),
-    `SOURCE PAGES:\n${JSON.stringify(pages)}\nQUESTIONS:\n${JSON.stringify(items.map((x) => ({ id: x.id, type: x.c.qtype, stem: x.c.stem, options: x.c.options })))}\nReturn JSON: {"results":[{"id":<same id>,"chosen_index":<0-3 or null if undecidable from the source>,"answerable_from_source":<bool>,"single_best_answer":<bool>,"sufficient_data":<bool>,"needs_outside_knowledge":<bool>,"flaws":["<concrete defects>"],"severity":"none"|"minor"|"decisive","weak_options":[{"index":<0-3>,"why":"about_question"|"off_topic"|"absurd"|"not_parallel"|"also_correct"|"same_as_other"}]${compact ? '' : ',"cue_guess":<0-3 or null>,"cue":"stem_implies"|"odd_one_out"|"opposite_pair"|"most_complete"|"grammar"|"shares_most"|"absolute_terms"|"joins_others"|null'}}]}${compact ? '\nweak_options: only clearly weak options ([] when fine).' : AUDIT_TEXT + CUE_TEXT}`]; },
+    `SOURCE PAGES:\n${JSON.stringify(pages)}\nQUESTIONS:\n${JSON.stringify(items.map((x) => ({ id: x.id, type: x.c.qtype, stem: x.c.stem, options: x.c.options })))}\nReturn JSON: {"results":[{"id":<same id>,"chosen_index":<0-3 or null if undecidable from the source>,"answerable_from_source":<bool>,"single_best_answer":<bool>,"sufficient_data":<bool>,"needs_outside_knowledge":<bool>,"flaws":["<concrete defects>"],"severity":"none"|"minor"|"decisive","weak_options":[{"index":<0-3>,"why":"about_question"|"off_topic"|"absurd"|"not_parallel"|"also_correct"|"same_as_other"}]${compact ? '' : ',"cue_support":<short verbatim revealing phrase or null>,"cue_guess":<0-3 or null>,"cue":"stem_implies"|"odd_one_out"|"opposite_pair"|"most_complete"|"grammar"|"shares_most"|"absolute_terms"|"joins_others"|null'}}]}${compact ? '\nweak_options: only clearly weak options ([] when fine).' : AUDIT_TEXT + CUE_TEXT}`]; },
   explainBatch(items, pages, accepted = []) { return ['You check whether each explanation is correct and supported by the source pages only.' + (accepted.length || items.length > 1 ? ' Also find REPETITION: an item that asks the same fact as an ALREADY ACCEPTED question, or as an earlier item, only in other words (a trivial rewording, the same fact from the other side) - name it in duplicate_of. A different fact about the same topic is NOT a duplicate.'
       + ' Also find GIVEAWAYS between questions (they are solved in one sitting): an item whose answer a student can read off another question - an accepted one or an earlier item - because that question\'s stem, its key, or (in a NOT/EXCEPT question) one of its TRUE options states it, even in other words; or an item whose own stem, key or true option states another question\'s answer. This includes: a true statement that shows which option of a NOT/EXCEPT question is the false one (one question says «trans-placental transfer is direct transmission» while another asks which statement is NOT true and its key is «trans-placental is indirect»); a stem, key or true option that holds the missing word of another question\'s blank («… an adaptor between information and protein» beside «… messenger molecules transfer information from DNA to ___» = protein); and a stem that describes, in passing, what another question asks for («… the alveoli lack the secreted substance that reduces surface tension …» beside «Why does the fluid lining the alveolus contain surfactant?» = it reduces surface tension). Name that other question in reveals. Merely naming the same terms, or a false distractor, is NOT a giveaway.' : ''),
     `SOURCE PAGES:\n${JSON.stringify(pages)}${accepted.length ? `\nALREADY ACCEPTED:\n${JSON.stringify(accepted)}` : ''}\nITEMS:\n${JSON.stringify(items.map((x) => ({ id: x.id, question: x.c.stem, options: x.c.options, key: x.c.options[x.c.correct_index], explanation: x.c.explanation, ...(x.c.key_point ? { key_point: x.c.key_point } : {}) })))}\nReturn JSON: {"results":[{"id":<same id>,"explanation_supported":<bool>,"contradicts_source":<bool>,"key_point_supported":<bool: its key_point, if it has one, says only what the source pages say>,"corrected_explanation":<null, or - when the explanation is unsupported but the key itself is right by the source - a corrected explanation of two or three sentences from the source only>,"duplicate_of":<null, or the accepted number / earlier item id it repeats>,"reveals":<null, or the accepted number / earlier item id whose answer this item gives away or that gives this item's answer away>,"notes":"<short, ONLY when something above is wrong - otherwise leave notes out>"}]}`]; },
@@ -839,9 +915,14 @@ async function analyse(llm, pages, st, opts = {}) {
 // implying it - «During a quiet inspiration …» and «air flowing in», a real quiz -, an odd option out, a pair of opposites, the most complete option, grammar, the option
 // sharing most with the others, absolute words, the option joining two others) points to the key it names, the question tests nothing: written again
 const TW_CUES = { stem_implies: 'السؤال يدل عليها', odd_one_out: 'الخيار المختلف', opposite_pair: 'زوج متعاكس', most_complete: 'الأكمل أو الأدق', grammar: 'النحو', shares_most: 'الأكثر اشتراكًا مع البقية', absolute_terms: 'كلمات مطلقة في غيرها', joins_others: 'تجمع خيارين' };
+// A REVIEW WITHOUT ITS VERDICT IS NOT A VERDICT: the blind solver must say which option it chose (or null), whether the source answers it and whether one option is best.
+// The two other flags are read only when given (absent = no objection, as before); a flag of the wrong kind makes the review incomplete - it is asked once more, then fails closed.
+const optBool = (v) => v === undefined || typeof v === 'boolean';
+function reviewValid(r) { return !!r && (r.chosen_index === null || (Number.isInteger(r.chosen_index) && r.chosen_index >= 0 && r.chosen_index < 4)) && typeof r.answerable_from_source === 'boolean' && typeof r.single_best_answer === 'boolean' && optBool(r.sufficient_data) && optBool(r.needs_outside_knowledge); }
 function judge(r, c, st) {
   const out = [];
-  if (Number.isInteger(r.cue_guess) && r.cue_guess === c.correct_index && TW_CUES[r.cue]) out.push(iss('testwise_cue', `الإجابة تُعرف من صياغة السؤال وحدها (${TW_CUES[r.cue]}) دون فهم المحاضرة: اكتب السؤال والخيارات بحيث لا يدل على الإجابة إلا العلم بها.`));
+  if (!reviewValid(r)) return [iss('review_incomplete','بيانات التدقيق غير مكتملة؛ لم يُحكم على صحة السؤال.')];
+  if (Number.isInteger(r.cue_guess) && r.cue_guess === c.correct_index && TW_CUES[r.cue]) out.push(iss('testwise_cue', `الإجابة تُعرف من صياغة السؤال وحدها (${TW_CUES[r.cue]}) دون فهم المحاضرة: اكتب السؤال والخيارات بحيث لا يدل على الإجابة إلا العلم بها.`, r.cue_support && String(r.cue_support).trim().length>=12 && norm(c.stem+" "+c.options.join(" ")).includes(norm(r.cue_support)) ? "decisive" : "minor"));
   if (r.chosen_index !== c.correct_index) out.push(iss('solver_disagrees', 'المحلل المستقل اختار إجابة مختلفة أو لم يحسم من المصدر.'));
   if (!r.answerable_from_source && !(c.uses_external && st.external_mode === 'supplement')) out.push(iss('not_answerable', 'لا يُجاب من المصدر وحده.'));
   if (!r.single_best_answer) out.push(iss('ambiguous_key', 'أكثر من إجابة مقبولة أو لا إجابة أرجح بوضوح.'));
@@ -856,44 +937,55 @@ function judge(r, c, st) {
   // «off topic» is not decisive: the reviewer sees only the question's own pages, and an option taken from a neighbouring section looks foreign to it (a real quiz lost
   // three sound questions whose options were the thalamus, the hypothalamus and the brain stem - all of them in the lecture)
   const also = weak.filter((w) => w.why === 'also_correct'), junk = weak.filter((w) => w.why === 'absurd'), same = weak.filter((w) => w.why === 'same_as_other');
+  const reportedPair = new Set((r.weak_options||[]).filter(x=>x&&x.why==='same_as_other'&&Number.isInteger(x.index)&&x.index>=0&&x.index<=3).map(x=>x.index)).size>=2;
+  const singleBad=weak.some(w=>w.why==='absurd'||w.why==='not_parallel');
   const WHY = { about_question: 'يتكلم عن السؤال لا المادة', generic: 'يتكلم عن السؤال لا المادة', off_topic: 'خارج مادة المحاضرة', absurd: 'لا يختاره أحد', not_parallel: 'من نوع مختلف', also_correct: 'صحيح أيضًا', same_as_other: 'مكرر لخيار آخر' };
   if (weak.length) { const what = weak.map((w) => `«${String(c.options[+w.index] || '').slice(0, 40)}» (${WHY[w.why] || w.why})`).join('، ');
-    out.push(Object.assign(iss('weak_options', `خيارات ضعيفة: ${what}. اجعل كل خيار خاطئ من نوع الإجابة نفسه ومن مادة هذا القسم، قريبًا ومقنعًا، وخطؤه مبيَّن في المحاضرة.`, also.length || junk.length >= 2 || same.length >= 2 ? 'decisive' : 'minor'),
-      { kind: also.length ? 'also' : same.length >= 2 ? 'same' : 'junk' })); }      // why it was decisive (the development track files the failure by it)
+    out.push(Object.assign(iss('weak_options', `خيارات ضعيفة: ${what}. اجعل كل خيار خاطئ من نوع الإجابة نفسه ومن مادة هذا القسم، قريبًا ومقنعًا، وخطؤه مبيَّن في المحاضرة.`, also.length || singleBad || reportedPair ? 'decisive' : 'minor'),
+      { kind: also.length ? 'also' : reportedPair ? 'same' : 'junk' })); }      // why it was decisive (the development track files the failure by it)
   return out;
 }
 /* Blind solve + explanation audit for a GROUP of questions in 2 LLM calls total (instead of 2 per question). A group the provider finds too large is split in halves
  * (then its source pages shortened) rather than failed. */
 /** The blind solve (verify) and the explanation check run AT THE SAME TIME (two separate requests: the blind solver never sees the key or the explanation),
  *  so a batch costs two model round-trips in a row instead of three. The explanation verdict is applied only to questions the blind solve did not already reject. */
-async function llmCheckBatch(llm, items, pages, st, accepted = []) {
-  const res = items.map(() => []); const byId = (r) => Object.fromEntries((r.results || []).map((x) => [x.id, x])); const exp = items.map(() => []);
-  const explain = async (list, pg) => {
+async function llmCheckBatch(llm, items, pages, st, accepted = [], allowRepair = true) {
+  const res=items.map(()=>[]), exp=items.map(()=>[]);
+  const byId=r=>{const d=Object.create(null);for(const value of (Array.isArray(r?.results)?r.results:[])){if(!value||typeof value.id!=='string')continue;d[value.id]=Object.hasOwn(d,value.id)?null:value;}return d;};
+  const expValid = (r) => !!r && typeof r.explanation_supported === 'boolean' && optBool(r.contradicts_source);      // (contradicts_source absent: no contradiction, as before)
+  // AN EXPLANATION VERDICT LEFT OUT is asked once more - only for the questions the blind solver did not already reject (after both answers are in); still missing: not accepted
+  const again = new Set();
+  const explain = async (list, pg, last = false) => {
     try { const [s, p] = P.explainBatch(list.map(([it]) => it), pg, accepted); const e = byId(await llm.json('verify_explanation', s, p));
       // A GIVEAWAY BETWEEN TWO ITEMS OF THIS REQUEST rejects only the LATER of the two (a real quiz lost both of a pair: slot 25 «gives away 64» and 64 «gives away 25» -
       // each was rejected for the other, and neither was asked); a giveaway of an ALREADY ACCEPTED question rejects the item, as before
       const at = new Map(list.map(([it], i) => [String(it.id), i])), later = new Map();
+      // the reviewer names an earlier item by its number as often as by its id («1» for «q1»): an accepted number first, then the item; a name that is neither is ignored
+      const refOf = (x) => { const v = String(x); if (accepted.some((a) => String(a.n) === v) || at.has(v)) return v; return at.has('q' + v) ? 'q' + v : v; };
+      list.forEach(([it]) => { const r = e[it.id]; if (!r) return; if (r.duplicate_of != null && r.duplicate_of !== '' && r.duplicate_of !== false) r.duplicate_of = refOf(r.duplicate_of); if (r.reveals != null && r.reveals !== '' && r.reveals !== false) r.reveals = refOf(r.reveals); });
       list.forEach(([it], i) => { const r = e[it.id]; const o = r && r.reveals != null ? String(r.reveals) : ''; if (!at.has(o) || o === String(it.id)) return; const j = at.get(o); const lo = Math.max(i, j); if (!later.has(lo)) later.set(lo, String(list[Math.min(i, j)][0].id)); });
-      list.forEach(([it, k], i) => { const r = e[it.id]; if (r && r.key_point_supported === false) it.c.key_point = '';      // (the printed key's sentence not supported: the sheet falls back to the explanation)
+      list.forEach(([it, k], i) => { const r = e[it.id]; if (!expValid(r)) { if (last) exp[k].push(iss('review_incomplete', 'لم يكتمل تدقيق التفسير.')); else again.add(k); return; } if (r.key_point_supported !== true) it.c.key_point = '';      // (the printed key's sentence not supported: the sheet falls back to the explanation)
         const fix = r && typeof r.corrected_explanation === 'string' && r.corrected_explanation.trim().length >= 25 ? r.corrected_explanation.trim().slice(0, 700) : null;
         if (r && (r.contradicts_source || r.explanation_supported === false)) exp[k].push(fix ? Object.assign(iss('explanation_fixed', 'صُحِّح التفسير من المصدر.', 'minor'), { fix }) : iss('explanation_unsupported', 'التفسير غير مدعوم بالمصدر: ' + String(r.notes || '').slice(0, 150)));      // the question is sound: its explanation is repaired, not the question thrown away
         if (r && r.duplicate_of != null && r.duplicate_of !== '' && r.duplicate_of !== false && String(r.duplicate_of) !== it.id) {
           const prev = accepted.find((x) => String(x.n) === String(r.duplicate_of)) || ((list.find(([y]) => y.id === String(r.duplicate_of)) || [])[0] || {}).c;
-          const other = it.c.extra && prev && (prev.type || prev.qtype) && (prev.type || prev.qtype) !== it.c.qtype;      // a reinforcement question asking it through another kind of thinking
-          exp[k].push(iss('semantic_duplicate', 'يكرر سؤالًا سابقًا بصياغة أخرى (' + String(r.duplicate_of).slice(0, 20) + '): اسأل حقيقة أخرى أو بطريقة تفكير أخرى.', other ? 'minor' : 'decisive')); }
-        else if ((r && r.reveals != null && r.reveals !== '' && r.reveals !== false && String(r.reveals) !== it.id && !at.has(String(r.reveals))) || later.has(i)) {      // (a real quiz: «hypotonic solutions let water enter the cell and may cause lysis» in one question's key, «which conclusion: water moves in, the cell may burst» the next)
+          // Reusing a question type is allowed; reusing the very same fact is not.      // a reinforcement question asking it through another kind of thinking
+          if (!prev) return; if(at.has(String(r.duplicate_of)) && at.get(String(r.duplicate_of))>i){const laterIdx=list[at.get(String(r.duplicate_of))][1]; exp[laterIdx].push(iss('semantic_duplicate','السؤالان يختبران الحقيقة نفسها.'));return;} exp[k].push(iss('semantic_duplicate', 'يكرر سؤالًا سابقًا بصياغة أخرى (' + String(r.duplicate_of).slice(0, 20) + '): اسأل حقيقة أخرى أو بطريقة تفكير أخرى.', 'decisive')); }
+        else if ((r && r.reveals != null && r.reveals !== '' && r.reveals !== false && String(r.reveals) !== it.id && !at.has(String(r.reveals)) && accepted.some(x=>String(x.n)===String(r.reveals))) || later.has(i)) {      // (a real quiz: «hypotonic solutions let water enter the cell and may cause lysis» in one question's key, «which conclusion: water moves in, the cell may burst» the next)
           const other = later.has(i) ? later.get(i) : String(r.reveals);
           exp[k].push(iss('cross_giveaway', 'إجابته يكشفها سؤال آخر أو يكشف إجابة سؤال آخر (' + other.slice(0, 20) + '): اسأل حقيقة أخرى من صفحته، ولا تكتب في نصه أو خياراته الصحيحة ما يجيب سؤالًا آخر.', it.giveOK ? 'minor' : 'decisive')); } }); }
     catch (err) {
-      if (isTooLarge(err)) { if (list.length > 1) { const mid = Math.ceil(list.length / 2); await explain(list.slice(0, mid), pg); await explain(list.slice(mid), pg); return; } const small = shrinkPages(pg); if (small) return explain(list, small); }
-      list.forEach(([, k]) => exp[k].push(iss('verifier_error', 'تعذر تدقيق التفسير.', 'minor'))); }
+      if (isTooLarge(err)) { if (list.length > 1) { const mid = Math.ceil(list.length / 2); await explain(list.slice(0, mid), pg, last); await explain(list.slice(mid), pg, last); return; } const small = shrinkPages(pg); if (small) return explain(list, small, last); }
+      list.forEach(([, k]) => exp[k].push(iss('verifier_error', 'تعذر تدقيق التفسير.'))); }
   };
   const verify = async () => {
-    try { const [s, p] = P.verifyBatch(items, pages, scaleOf(llm) < 0.6); return { v: byId(await llm.json('verify', s, p)) }; }
+    try { const [s, p] = P.verifyBatch(items, pages, scaleOf(llm) < 0.6); const v=byId(await llm.json('verify',s,p));const missing=items.filter(it=>!reviewValid(v[it.id]));
+      if(missing.length){const [s2,p2]=P.verifyBatch(missing,pages,scaleOf(llm)<0.6);let fix={};try{fix=byId(await llm.json('verify',s2,p2));}catch(_){}for(const it of missing)v[it.id]=fix[it.id];}
+      return {v}; }
     catch (e) {
       if (isTooLarge(e)) {
-        if (items.length > 1) { const mid = Math.ceil(items.length / 2); const [a, b] = await Promise.all([llmCheckBatch(llm, items.slice(0, mid), pages, st, accepted), llmCheckBatch(llm, items.slice(mid), pages, st, accepted)]); return { done: a.concat(b) }; }
-        const small = shrinkPages(pages); if (small) return { done: await llmCheckBatch(llm, items, small, st, accepted) };
+        if (items.length > 1) { const mid = Math.ceil(items.length / 2); const [a, b] = await Promise.all([llmCheckBatch(llm, items.slice(0, mid), pages, st, accepted,allowRepair), llmCheckBatch(llm, items.slice(mid), pages, st, accepted,allowRepair)]); return { done: a.concat(b) }; }
+        const small = shrinkPages(pages); if (small) return { done: await llmCheckBatch(llm, items, small, st, accepted,allowRepair) };
       }
       return { err: e };
     }
@@ -902,9 +994,32 @@ async function llmCheckBatch(llm, items, pages, st, accepted = []) {
   if (vr.done) return vr.done;                       // the request was too large: the halves were checked (verify and explanation) on their own
   if (vr.err) return items.map(() => [iss('verifier_error', 'فشل التحقق الآلي: ' + (vr.err.message || vr.err))]);
   items.forEach((it, k) => { res[k] = vr.v[it.id] ? judge(vr.v[it.id], it.c, st) : [iss('verifier_error', 'لم يُرجع المدقق نتيجة لهذا السؤال.')]; });
+  { const retry = items.map((it, k) => [it, k]).filter(([, k]) => again.has(k) && !decisive(res[k])); if (retry.length) await explain(retry, pages, true); }
+  // A PICKY REVIEWER IS NOT A VERDICT: an option of another kind or an impossible one decides (it is replaced, or the question written again) - but a reviewer that
+  // finds such an option in most questions of a batch is judging its taste (a test reviewer marked one in every question and the quiz ended empty): there it stays a remark
+  { const picky = res.filter((r) => r.some((i) => i.code === 'weak_options' && i.kind === 'junk' && i.severity === 'decisive')); if (picky.length >= 3 && picky.length > items.length / 2) picky.forEach((r) => r.forEach((i) => { if (i.code === 'weak_options') i.severity = 'minor'; })); }
   // a reviewer that reads most of a batch «from the wording alone» is judging the keys, not the cues: its guesses stay remarks, the batch is not emptied
-  const tw = res.filter((r) => r.some((i) => i.code === 'testwise_cue')); if (tw.length >= 3 && tw.length > items.length / 2) tw.forEach((r) => r.forEach((i) => { if (i.code === 'testwise_cue') i.severity = 'minor'; }));
+  // Each cue is assessed on its own supporting phrase; other questions cannot change its severity.
   items.forEach((it, k) => { if (!decisive(res[k])) res[k].push(...exp[k]); });
+  // Edit just one demonstrably weak distractor. The key, stem, order and evidence are immutable.
+  // A fresh blind solution AND explanation check must pass; never patch a second time recursively.
+  if(allowRepair && llm.repairWeakOptions){
+    const todo=[];items.forEach((it,k)=>{const r=vr.v[it.id], hard=res[k].filter(x=>x.severity==='decisive');
+      if(!r||hard.length!==1||hard[0].code!=='weak_options'||decisive(exp[k]))return;
+      const w=(r.weak_options||[]).filter(w=>w&&Number.isInteger(w.index)&&w.index!==it.c.correct_index&&w.index>=0&&w.index<4);
+      if(w.length===1&&['not_parallel','absurd'].includes(w[0].why))todo.push({it,k,index:w[0].index,why:w[0].why});});
+    for(let off=0;off<todo.length;off+=4){const batch=todo.slice(off,off+4);try{
+      const req=batch.map(({it,index,why})=>({id:it.id,stem:it.c.stem,options:it.c.options,index,why}));
+      const rr=byId(await llm.json('repair_options','Replace only the indicated wrong option with a plausible but incorrect option of the same semantic class. Never edit the key. Keep the language. Return JSON {results:[{id,index,text}]}.', JSON.stringify({pages,items:req})));
+      const changed=[];for(const row of batch){const {it,index}=row, patch=rr[it.id];
+        if(!patch||patch.index!==index||typeof patch.text!=='string'||!patch.text.trim()||patch.text.length>220)continue;
+        const c={...it.c,options:it.c.options.slice()};c.options[index]=patch.text.trim();
+        const safety=validateQ(c,{pages,field:st.field,language:st.language,sourceAr:arRatio(Object.values(pages).join(' '))>.4,allowExternal:st.external_mode==='supplement'});
+        if(!decisive(safety))changed.push({row,item:{...it,c},safety});}
+      if(changed.length){const repaired=new Set(changed.map(v=>v.item.id)),rest=items.filter(it=>!repaired.has(it.id)).map((it,i)=>({n:'peer_'+i,purpose:it.c.purpose,stem:it.c.stem,type:it.c.qtype,key:it.c.options[it.c.correct_index],options:it.c.options}));const review=await llmCheckBatch(llm,changed.map(v=>v.item),pages,st,accepted.concat(rest),false);
+        changed.forEach(({row,item,safety},i)=>{if(decisive(review[i]))return;row.it.c.options=item.c.options;row.it.c.key_point=item.c.key_point;res[row.k]=[...safety,...review[i],iss('option_repaired','استُبدل مشتت وأُعيد التدقيق.','minor')];});}
+    }catch(_){/* keep the original rejection */}}
+  }
   return res;
 }
 /* Pipelined generation (same design as backend/app/services/generator.py): each wave runs up to `concurrency` batches IN
@@ -912,13 +1027,15 @@ async function llmCheckBatch(llm, items, pages, st, accepted = []) {
  * already accepted — is sequential, so acceptance order is deterministic. Rejected slots get one retry round. */
 async function generate(llm, plan, pagesList, st, progress, opts = {}) {
   const width = Math.max(1, opts.concurrency || 1); const base = opts.base || [];       // base = questions already accepted by earlier rounds (context for duplicates, never returned)
+  const pagePositions = new Map(pagesList.map((p,i) => [p.ref, i + 1]));
+  const multipleDocuments = new Set(pagesList.map(p => String(p.ref).replace(/p\d+$/i, ''))).size > 1;
   const pages = Object.fromEntries(pagesList.map((p) => [p.ref, p.text])); const ctx = { pages, field: st.field, language: st.language, allowExternal: st.external_mode === 'supplement', sourceAr: arRatio(pagesList.slice(0, 10).map((p) => p.text).join(' ')) > .4 };
   const acc = [], dropped = [], stats = { drafted: 0, rejected_validation: 0, rejected_verifier: 0, rejected_duplicate: 0, rejected_leak: 0, unwritable: 0, retries: 0 }, fb = {}; let pending = plan.slots.slice();
   const tries = {}, early = new Set(); let okSeen = 0;
   // (the development track) how each suggested form fared on its FIRST attempt: written as suggested and passed every check, or failed - and why. A retry (with its
   // feedback), a reinforcement slot (its angle steers the form) and a failure of the checking service itself say nothing about the form, and are not recorded.
   const outcomes = [], seenOut = new Set(), why = {};      /* why: what refused each slot last - the checks' own codes, or 'unfit' when Claude declined to write it (the caller tells unusable text from a fixable miss) */
-  const outcome = (s, c, ok, fams) => { if (ok) delete why[s.slot]; else why[s.slot] = (fams || []).filter(Boolean); if (seenOut.has(s.slot)) return; seenOut.add(s.slot); const f = (AI_FORMS[s.qtype] || []).indexOf(s.shape); if (s.extra || f < 0) return;
+  const outcome = (s, c, ok, fams) => { if(opts.event)opts.event(s.slot,ok?'accepted':((fams||[])[0]||'rejected')); if (ok) delete why[s.slot]; else why[s.slot] = (fams || []).filter(Boolean); if (seenOut.has(s.slot)) return; seenOut.add(s.slot); const f = (AI_FORMS[s.qtype] || []).indexOf(s.shape); if (s.extra || f < 0) return;
     if (c && c.switched) { ok = false; fams = ['unfit']; }      // Claude wrote another form or type: the suggested one did not fit these pages
     const fm = [...new Set((fams || []).filter(Boolean))]; if (!ok && !fm.length) return; outcomes.push({ type: s.qtype, form: f, ok: !!ok, fams: ok ? [] : fm }); };
   const pagesN = Object.values(pages).map(norm); const commonCache = new Map();
@@ -936,8 +1053,8 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
   const few = opts.served > 0 && opts.served <= 3, BS_MAX = few ? 8 : 5;
   const CHECK_MAX = few ? 16 : 10;
   const send = (groups) => { const items = groups.flatMap((g) => g.items); const pgs = {};
-    for (const g of groups) for (const [r, t] of Object.entries(g.pgs)) if (!pgs[r]) pgs[r] = t;      // every page of every group (check() keeps a shared request within MERGED_PAGES)
-    llmCheckBatch(llm, items, pgs, st, groups[0].accepted).then((checks) => { let i = 0; for (const g of groups) { g.done(checks.slice(i, i + g.items.length)); i += g.items.length; } },
+    for (const g of groups) for (const [r, t] of Object.entries(g.pgs)) if (!pgs[r]) pgs[r] = t; else if(!pgs[r].includes(t))pgs[r]+='\n…\n'+t;      // every page of every group (check() keeps a shared request within MERGED_PAGES)
+    llmCheckBatch(llm, items, pgs, st, [...new Map(groups.flatMap(g=>g.accepted).map(x=>[x.stem+'|'+x.key,x])).values()].slice(-60).map((x,i)=>({...x,n:i+1}))).then((checks) => { let i = 0; for (const g of groups) { g.done(checks.slice(i, i + g.items.length)); i += g.items.length; } },
       (e) => groups.forEach((g) => g.fail(e))); };
   const flush = () => { if (timer) { clearTimeout(timer); timer = null; } if (!queue.length) return; const groups = queue; queue = [];
     let pack = [], n = 0; for (const g of groups) { if (pack.length && n + g.items.length > CHECK_MAX) { send(pack); pack = []; n = 0; } pack.push(g); n += g.items.length; } if (pack.length) send(pack); };
@@ -947,6 +1064,13 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
     const n = queue.reduce((x, g) => x + g.items.length, 0); if (!coalesce || n >= CHECK_MIN || genActive === 0) flush(); else if (!timer) timer = setTimeout(flush, opts.checkWaitMs || 2500); });      // checkWaitMs: an account that answers two at once loses nothing by waiting for the next batch (see api-core)
   const genEnded = () => { genActive--; if (genActive === 0) setTimeout(flush, 0); };      // deferred: the batch that just ended joins the group first (its own check is queued right after)
   let roundSlots = [];      // the slots of the round being written (see alongside)
+  const reservation=new Map();
+  // ONE FACT PER SLOT (the repair kit's «fact card»): each slot of this round is pointed at a sentence of its pages no other slot of the round holds - and, in a
+  // later round, not a sentence an accepted question already quotes (a top-up slot sent back to the first sentence of its slide met the same fact again)
+  if(opts.aiOnly){const taken=new Set();const askedQ=base.flatMap(c=>(c.evidence||[]).map(e=>norm(e.quote||''))).filter(q=>q.length>=12);
+    const asked=t=>{const n=norm(t);return askedQ.some(q=>n.includes(q.slice(0,40))||q.includes(n.slice(0,40)));};
+    for(const s of plan.slots){const choices=(s.pages||[]).flatMap(r=>String(pages[r]||'').split(/\n+|(?<=[.!?؟])\s+/u).slice(1).filter(t=>t.trim().split(/\s+/).length>=5&&t.length<=220).map(t=>t.trim()));
+      const t=choices.find(t=>!taken.has(norm(t))&&!asked(t));if(t){taken.add(norm(t));reservation.set(s.slot,t);}}}
   const checking = new Map();      // slot -> a draft that passed the static checks and is being checked (the writers of the next batches see it; see ctxOf)
   const work = async (batch, known, k = 1) => {
     const sc = Math.min(k, scaleOf(llm));                       // how much of a full-size request the endpoint that will serve this can take
@@ -963,7 +1087,10 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
     // keys, and nothing of the questions written just before it and still being checked; it now sees both (stem + key), and keeps its stems and true options off them
     const ctxOf = (a) => ({ purpose: a.purpose, stem: String(a.stem).slice(0, 160), type: a.qtype, ...(sc >= 0.6 && a.options && a.options[a.correct_index] ? { key: String(a.options[a.correct_index]).slice(0, 100) } : {}) });
     const inCheck = sc >= 0.6 ? [...checking.values()].filter((c) => !batch.some((s) => s.slot === c.slot)).slice(-20).map(ctxOf) : [];
-    const [sys, pr] = P.generate(batch, pg, st, known.slice(-Math.max(6, Math.round(40 * sc))).map(ctxOf).concat(inCheck), fb, sc < 0.6, alongside); let resp;      // a small provider: the compact prompt
+    const plannedBatch=batch.map(slot=>reservation.has(slot.slot)?{...slot,objective:String(slot.objective||'')+' | Focus on this source point: '+reservation.get(slot.slot)}:slot);
+    let history=known.slice(-Math.max(6,Math.round(40*sc))).map(ctxOf).concat(inCheck),near=alongside;
+    let [sys,pr]=P.generate(plannedBatch,pg,st,history,fb,sc<0.6,near);
+    if(sc<0.6){while(sys.length+pr.length+48>8800&&(history.length||near.length)){if(near.length)near=near.slice(0,Math.floor(near.length/2));else history=history.slice(Math.max(1,Math.ceil(history.length/2)));[sys,pr]=P.generate(plannedBatch,pg,st,history,fb,true,near);}} let resp;      // a small provider: the compact prompt
     genActive++; try { resp = await llm.json('generate', sys, pr); genEnded(); }
     catch (e) { genEnded();
       if (isTooLarge(e)) {                                       // the provider refused this size: two smaller batches, or (one slot) shorter pages
@@ -977,21 +1104,32 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
       const c = { slot: s.slot, qtype: ORDER.includes(raw.type) ? raw.type : s.qtype, task: s.task,      /* the type the model actually wrote (it may adapt it to the pages) */ objective: s.objective, objective_id: s.objective_id, section_key: s.section_key || '', ai_form: String(raw.form || s.shape || '').slice(0, 160), difficulty: s.difficulty, stem: cleanStem(raw.stem), options: (raw.options || []).map((o) => String(o).trim()),
         correct_index: Number.isInteger(raw.correct_index) ? raw.correct_index : -1, explanation: String(raw.explanation || '').trim(), key_point: String(raw.key_point || '').replace(/\s+/g, ' ').trim().slice(0, 240), purpose: String(raw.purpose || '').trim(), reasoning_pattern: raw.reasoning_pattern || '',
         evidence: (raw.evidence || []).map((e) => ({ page: e.page, quote: String(e.quote || '').trim() })), uses_external: !!raw.uses_external, extra: !!s.extra, variant: s.variant || 0, angle: s.angle || null, pk: pageKey(s.pages) };
+      if(c.evidence.length){const refs=c.evidence.map(e=>e.page).filter(ref=>pagePositions.has(ref));if(refs.length)c.pk=multipleDocuments?Math.min(...refs.map(ref=>pagePositions.get(ref))):pageKey(refs);}
       const fi = (AI_FORMS[s.qtype] || []).indexOf(s.shape), used = c.qtype === s.qtype ? formIndex(c.qtype, raw.form) : -1;      // (the development track) the suggested form, and the one Claude says it wrote
       c.switched = fi >= 0 && (c.qtype !== s.qtype || (used >= 0 && used !== fi));
-      const v = validateQ(c, ctx);
+      const v = validateQ(c, ctx);const firstWords=t=>norm(t).split(' ').slice(0,4).join(' ');if(opts.aiOnly&&/^(?:a student claims|a student states|يدعي طالب|يزعم طالب)/u.test(norm(c.stem))&&known.some(x=>firstWords(x.stem)===firstWords(c.stem)))v.push(iss('repeated_frame','أسلوب الادعاء نفسه تكرر؛ غيّر زاوية السؤال.','minor'));
       // ITS OWN SLIDE: the plan aims each question at a slide, but the writer sees every page of the batch and wrote from the richest (a real quiz put eight
       // questions on one slide of disease phases, three of them twice the same fact) - a question that quotes none of its slot's pages is written again there
       if (s.pages && s.pages.length && c.evidence.length && !c.evidence.some((e) => s.pages.includes(e.page))) v.push(iss('evidence_off_slot', `Write this question from its own cited page(s) only: ${s.pages.join(', ')}.`));
       if (opts.evidenceCheck) { const why = opts.evidenceCheck(c); if (why) v.push(iss('owner_evidence', why)); } let d;
-      if (decisive(v)) { const dv = v.filter((i) => i.severity === 'decisive'); res.rejected.push([s, 'rejected_validation', dv.map((i) => i.message), dv.map(famOf), c, dv.map((i) => i.code)]); }
+      if (decisive(v)) { v.filter(i=>i.severity==='decisive').forEach(i=>{stats['rej_'+i.code]=(stats['rej_'+i.code]||0)+1;}); const dv = v.filter((i) => i.severity === 'decisive'); res.rejected.push([s, 'rejected_validation', dv.map((i) => i.message), dv.map(famOf), c, dv.map((i) => i.code)]); }
       else if ((d = dupOf(c, known, c.extra)) != null) res.rejected.push([s, 'rejected_duplicate', [`مكرر للسؤال ${d}: ${c.extra ? 'غيّر الحقيقة المسؤول عنها أو اتجاه السؤال (لا نسخة بصياغة أخرى).' : 'غيّر الحقيقة المقيسة وطريقة الاستدلال.'}`], ['repeat'], c]);
       else if ((d = leaks(c, known, c.extra, common, opts.giveOK)) != null) res.rejected.push([s, 'rejected_leak', [`يكشف إجابة سؤال آخر (${d}). أعد الصياغة.`], ['repeat'], c]);
       else res.survivors.push([s, c, v]); }
     res.survivors.forEach(([s, c]) => checking.set(s.slot, c));      // (seen by the writers of the next batches while it is checked)
     if (res.survivors.length) {
       const items = res.survivors.map(([s, c]) => ({ id: 'q' + s.slot, c, s, giveOK: !!opts.giveOK })); const pgs = {};
-      items.forEach((it) => [...it.c.evidence.map((e) => e.page), ...it.s.pages].forEach((r) => { if (pages[r] && !pgs[r] && Object.keys(pgs).length < Math.max(2, Math.round(10 * sc))) pgs[r] = pages[r].slice(0, Math.max(1500, Math.round(5000 * sc))); }));
+      const limit=Math.max(1500,Math.round(5000*sc)), refsMax=Math.max(2,Math.round(10*sc));
+      const quotes=new Map();for(const it of items)for(const e of it.c.evidence){if(pages[e.page]){if(!quotes.has(e.page))quotes.set(e.page,new Set());quotes.get(e.page).add(e.quote);}}
+      for(const [ref,qs] of quotes){const text=pages[ref];if(text.length<=limit){pgs[ref]=text;continue;}
+        const snippets=[];for(const quote of qs){const at=text.indexOf(quote);if(at>=0)snippets.push(text.slice(Math.max(0,at-160),at+quote.length+160));else {const terms=[...new Set(toks(quote))].filter(x=>x.length>=4),low=text.toLowerCase();let best=null,bestScore=0;
+            for(const term of terms.slice(0,12)){let at=low.indexOf(term),n=0;while(at>=0&&n++<6){const start=Math.max(0,at-180),slice=text.slice(start,start+Math.max(520,quote.length+360)),score=terms.filter(t=>norm(slice).includes(t)).length;
+              if(score>bestScore){best=slice;bestScore=score;}at=low.indexOf(term,at+term.length);}}if(best)snippets.push(best);}}
+        pgs[ref]=snippets.length?snippets.join(' … '):text.slice(0,limit);}
+      for(const it of items)for(const r of it.s.pages){if(pages[r]&&!pgs[r]&&Object.keys(pgs).length<refsMax)pgs[r]=pages[r].slice(0,limit);}
+      if(sc>=0.6){const terms=[...new Set(items.flatMap(it=>it.c.options.filter((o,i)=>i!==it.c.correct_index&&o.length>=6&&o.length<=80)).map(norm))];
+        let extras=0;for(const [r,t] of Object.entries(pages)){if(extras===2||Object.keys(pgs).length>=refsMax)break;if(pgs[r])continue;
+          const low=t.toLowerCase();const found=terms.find(v=>low.includes(v));if(found){const at=low.indexOf(found);pgs[r]=t.slice(Math.max(0,at-150),at+found.length+150);extras++;}}}
       const accepted = known.slice(-(sc >= 1 ? 40 : Math.max(6, Math.round(40 * sc)))).map((a, i) => ({ n: i + 1, purpose: a.purpose, stem: String(a.stem).slice(0, 160), type: a.qtype, key: String(a.options[a.correct_index] || '').slice(0, 120), ...(sc >= 0.6 ? { options: a.options.map((o) => String(o).slice(0, 90)) } : {}) }));      // (a provider that takes small requests: fewer accepted questions, their keys without the options - as its pages are shortened)      // (its key and options: the check finds an answer another question gives away)
       const checks = await check(items, pgs, accepted, sc); items.forEach((it, k) => (res.checks[it.id] = checks[k]));
     }
@@ -1008,6 +1146,7 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
       // THE COUNT IS NEVER CUT BY THE CLOCK (Claude only): a real 50-question quiz on a slow day ended at 21 because its first round ran past 100 s and this retry round
       // (33 slots) was skipped. Past the time, a round runs only for questions still missing - a section still uncovered waits for no one - and never past the hard limit
       if ((acc.length >= want && (!miss.size || (!opts.aiOnly && dl && Date.now() > dl))) || (dl && Date.now() > dl && !opts.aiOnly) || (hard && Date.now() > hard)) break;      // (Claude only: a section with text still unasked is retried whatever the time; the web edition finishes a short count locally)
+      if(opts.aiOnly && acc.length>=want && dl && Date.now()>=dl) break;
       const need = Math.max(0, want - acc.length), keep = need ? Math.max(need + Math.min(4, Math.ceil(need * .3)), Math.min(width, 2 * need + 1)) : 0;      // one question per request, side by side: asking a few more costs no time and spares a third round
       const drop = (list) => list.forEach((x) => dropped.push({ slot: x.slot, qtype: x.qtype, reasons: fb[x.slot] || ['فشل التحقق'], final: true }));
       if (!need) { drop(pending.filter((x) => !inMiss(x))); pending = pending.filter(inMiss); }
@@ -1029,23 +1168,25 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
     const mergeOne = (res) => { fromRetry = !!(res.batch && res.batch.retry); (res.survivors || []).forEach(([s]) => checking.delete(s.slot));
       for (const eb of res.errBatches || []) eb.batch.forEach((s) => { seenOut.add(s.slot); dropped.push({ slot: s.slot, qtype: s.qtype, reasons: ['خطأ في خدمة التوليد: ' + (eb.error.message || eb.error)], final: true }); });
       stats.drafted += res.survivors.length + res.rejected.length;
-      for (const [s, reason] of res.unwritable) { stats.unwritable++; outcome(s, null, false, ['unfit']); if (opts.onRefused) opts.onRefused(s.objective_id, s.qtype, reason); if (!early.has(s.slot)) dropped.push({ slot: s.slot, qtype: s.qtype, final: true, reasons: [reason] }); else dropped.push({ slot: s.slot, qtype: s.qtype, final: true, replaced: true, reasons: [reason] }); }
+      for (const [s, reason] of res.unwritable) { stats.unwritable++; outcome(s, null, false, ['unfit']); if (opts.onRefused && !res.refusalsNoted) opts.onRefused(s.objective_id, s.qtype, reason); if (!early.has(s.slot)) dropped.push({ slot: s.slot, qtype: s.qtype, final: true, reasons: [reason] }); else dropped.push({ slot: s.slot, qtype: s.qtype, final: true, replaced: true, reasons: [reason] }); }
       for (const [s, key, msgs, fams, c, codes] of res.rejected) { stats[key]++; outcome(s, c, false, fams); why[s.slot] = codes || [key]; fb[s.slot] = msgs; requeue(s); }
       for (const [s, c, v] of res.survivors) { const vi = res.checks['q' + s.slot] || [];
         if (decisive(vi)) { stats.rejected_verifier++; const dv = vi.filter((x) => x.severity === 'decisive'); dv.forEach((x) => { stats['rej_' + x.code] = (stats['rej_' + x.code] || 0) + 1; }); outcome(s, c, false, dv.map(famOf)); why[s.slot] = dv.map((x) => x.code); fb[s.slot] = dv.map((x) => x.message); requeue(s); }
         else if (dupOf(c, base.concat(acc), c.extra) != null || leaks(c, base.concat(acc), c.extra, common, opts.giveOK) != null) { stats.rejected_duplicate++; outcome(s, c, false, ['repeat']); fb[s.slot] = ['تعارض مع سؤال معتمد في الدفعة نفسها.']; requeue(s, true); }
         else { const fx = vi.find((x) => x.fix); if (fx) c.explanation = fx.fix; c.issues = v.concat(vi).map((x) => (x.fix ? { code: x.code, message: x.message, severity: x.severity } : x)); outcome(s, c, true, []); acc.push(c); if (opts.onAccept) opts.onAccept(c); } }
     };
-    const drain = () => { while (merged < batches.length && results[merged]) { mergeOne(results[merged]); results[merged] = null; merged++; progress(attempt === 1 ? 'drafting' : 'retrying', Math.round(100 * acc.length / Math.max(1, plan.slots.length))); } };
-    progress(attempt === 1 ? 'drafting' : 'retrying', Math.round(100 * acc.length / Math.max(1, plan.slots.length)));
+    const drain = () => { while (merged < batches.length && results[merged]) { mergeOne(results[merged]); results[merged] = null; merged++; progress(attempt === 1 ? 'drafting' : 'retrying', Math.min(100, Math.round(100 * acc.length / Math.max(1, want || plan.slots.length)))); } };
+    progress(attempt === 1 ? 'drafting' : 'retrying', Math.min(100, Math.round(100 * acc.length / Math.max(1, want || plan.slots.length))));
     const sendBack = (res) => {      // (pipeline) what this batch's own checks refused goes back at once - only while the round still needs questions
-      if (!pipe) return; const ok = res.survivors.filter(([s]) => !decisive(res.checks['q' + s.slot] || [])).length; okSeen += ok; if (want && okSeen >= want + 2) return;
+      if (!pipe || res.batch?.retry || (opts.stopReason && opts.stopReason())) return; const ok = res.survivors.filter(([s]) => !decisive(res.checks['q' + s.slot] || [])).length; okSeen += ok; if (want && okSeen >= want + 2) return;
       const again = []; const note = (s, msgs) => { if ((tries[s.slot] || 0) >= 1 || early.has(s.slot)) return; tries[s.slot] = 1; early.add(s.slot); fb[s.slot] = msgs; again.push(s); };
       for (const [s, , msgs] of res.rejected) note(s, msgs);
       for (const [s] of res.survivors) { const vi = res.checks['q' + s.slot] || []; if (decisive(vi)) note(s, vi.filter((x) => x.severity === 'decisive').map((x) => x.message)); }
+      if(res.unwritable.length && opts.onRefused){res.unwritable.forEach(([s,reason])=>opts.onRefused(s.objective_id,s.qtype,reason));res.refusalsNoted=true;}
       if (res.unwritable.length && opts.refill && (!want || okSeen + again.length < want + 2)) { const add = opts.refill(res.unwritable.length, acc, again, false); add.forEach((x) => { tries[x.slot] = 1; early.add(x.slot); }); again.push(...add); res.unwritable.forEach(([s]) => early.add(s.slot)); }
       if (again.length) { const nb = packBySection(again, Math.max(1, Math.min(3, Math.ceil(again.length / width)))); nb.forEach((b) => { b.retry = true; }); batches.push(...nb); results.length = batches.length; stats.early_retries = (stats.early_retries || 0) + again.length; wake(); } };
     const lane = async () => { while (true) {
+      if(opts.stopReason && opts.stopReason()){stats.stop_admission=1;break;}
       if (next < batches.length) { const k = next++; inflight++; const res = await work(batches[k], base.concat(acc)); inflight--; results[k] = res; sendBack(res); drain(); wake(); continue; }
       if (!pipe || inflight === 0) break; await new Promise((r) => waiters.push(r)); } };
     await Promise.all(Array.from({ length: Math.min(width, batches.length) }, lane)); wake();
@@ -1084,7 +1225,7 @@ const AI_FORMS = {
     'what a concept means in one sentence (other words, no name, no key words), then «Therefore, which action / example reflects it?» (options: four, each fitting a sibling concept)'],
   critical_thinking: ['inference: two findings from the pages; which state / group / conclusion follows (options: four states or conclusions from this lecture)',
     'prediction: a stated condition; which combination of findings follows (options: four combinations; wrong ones reverse or swap one element)',
-    'correct the claim: a claim with one detail altered; which corrected version matches the lecture (options: four versions of the claim, each changing a different detail; only one restores the lecture)',
+    'identify the decisive condition that makes a conclusion valid (options: four plausible conditions; one supported)',
     'best-supported conclusion from the lecture\'s evidence (options: four conclusions; wrong ones over-reach, reverse or misattribute)'],
   scenarios: ['vignette: a short case through two findings from the pages; which state / phase / category explains them (options: four sibling states)', 'prediction in a case: which further finding is expected (options: four findings)',
     'decision in context: the interpretation the lecture supports (options: four interpretations)', 'two cases: which pairing of states / groups is correct (options: four pairings of named states)',
@@ -1141,7 +1282,10 @@ const FORM_TIPS = {
   order: 'Number the items in the stem (1-4, shuffled) and make every option a complete order of the same numbers.',
   repeat: 'Ask a point of this section that no accepted question asks, and keep their answers out of the stem.',
   format: 'A full stem, four non-empty options, one key (0-3) and an explanation of two or three sentences, in the language of the pages.' };
-const cellKey = (t, f, d) => t + '|' + f + '|' + d;
+const FORM_IDS = {"term from its meaning (options: four terms of the same kind from this lecture)": "basic_recall.1", "complete a key statement with one decisive term blanked (options: four terms of the same kind)": "basic_recall.2", "which item belongs to a group the lecture lists (options: one member and three items from other groups of the lecture)": "basic_recall.3", "what a named structure / item does, as stated (options: four functions named in this lecture)": "basic_recall.4", "a member of a list the lecture gives (stages, types, roles, layers) from its distinguishing feature in other words (options: four members of that list)": "basic_recall.5", "which two items together answer it (options: four pairs of four lecture items, each item in exactly two options)": "basic_recall.6", "where a named structure lies / which part contains it (options: four locations or parts of this lecture)": "basic_recall.7", "meaning in other words (options: four paraphrases, three of them wrong in one detail)": "understanding.1", "which statement about this section is true (options: four statements, three altered in one detail)": "understanding.2", "what an abbreviation used in the pages stands for (options: four expansions)": "understanding.3", "why: which explanation of a stated point is correct (options: four explanations)": "understanding.4", "cause -> effect (options: four effects)": "mechanisms.1", "effect -> cause (options: four causes)": "mechanisms.2", "purpose of a step / structure (options: four purposes)": "mechanisms.3", "what follows when a stated step / factor is absent, only as the lecture states it (options: four outcomes)": "mechanisms.4", "classify a new example into the lecture's categories (options: four categories of the lecture)": "application.1", "apply a value / range from the lecture (options: four values or ranges)": "application.2", "which member of a family fits a description (options: four members)": "application.3", "which finding is expected in a described example (options: four findings)": "application.4", "what a concept means in one sentence (other words, no name, no key words), then «Therefore, which action / example reflects it?» (options: four, each fitting a sibling concept)": "application.5", "inference: two findings from the pages; which state / group / conclusion follows (options: four states or conclusions from this lecture)": "critical_thinking.1", "prediction: a stated condition; which combination of findings follows (options: four combinations; wrong ones reverse or swap one element)": "critical_thinking.2", "identify the decisive condition that makes a conclusion valid (options: four plausible conditions; one supported)": "critical_thinking.condition", "best-supported conclusion from the lecture's evidence (options: four conclusions; wrong ones over-reach, reverse or misattribute)": "critical_thinking.4", "vignette: a short case through two findings from the pages; which state / phase / category explains them (options: four sibling states)": "scenarios.1", "prediction in a case: which further finding is expected (options: four findings)": "scenarios.2", "decision in context: the interpretation the lecture supports (options: four interpretations)": "scenarios.3", "two cases: which pairing of states / groups is correct (options: four pairings of named states)": "scenarios.4", "a one- or two-sentence situation with ONE decisive cue from the lecture's examples -> which category / mode / stage it shows (options: four sibling categories)": "scenarios.5", "difference between two items (options: four contrasts)": "compare_contrast.1", "match items to their groups (options: four pairings of named items)": "compare_contrast.2", "which feature distinguishes A from B (options: four features)": "compare_contrast.3", "which feature is shared by both (options: four features)": "compare_contrast.4", "best description (options: four descriptions)": "best_answer.1", "most accurate statement (options: four statements)": "best_answer.2", "best example (options: four examples)": "best_answer.3", "best justification for a stated point (options: four justifications)": "best_answer.4", "all of the following EXCEPT (options: three true items of one list and one item from elsewhere in the lecture)": "not_except.1", "which is NOT true (options: three true statements and one altered)": "not_except.2", "which is LEAST related (options: four items)": "not_except.3", "which pairing is INCORRECT (options: four pairings)": "not_except.4", "correct order (options: four orders of the same steps)": "sequence.1", "what comes next (options: four steps)": "sequence.2", "what comes first (options: four steps)": "sequence.3", "which step is missing from the sequence (options: four steps)": "sequence.4"};
+const LEGACY_FORM_IDS={"basic_recall": ["basic_recall.1", "basic_recall.2", "basic_recall.3", "basic_recall.4", "basic_recall.5", "basic_recall.6", "basic_recall.7"], "understanding": ["understanding.1", "understanding.2", "understanding.3", "understanding.4"], "mechanisms": ["mechanisms.1", "mechanisms.2", "mechanisms.3", "mechanisms.4"], "application": ["application.1", "application.2", "application.3", "application.4", "application.5"], "critical_thinking": ["critical_thinking.1", "critical_thinking.2", "critical_thinking.3", "critical_thinking.4"], "scenarios": ["scenarios.1", "scenarios.2", "scenarios.3", "scenarios.4", "scenarios.5"], "compare_contrast": ["compare_contrast.1", "compare_contrast.2", "compare_contrast.3", "compare_contrast.4"], "best_answer": ["best_answer.1", "best_answer.2", "best_answer.3", "best_answer.4"], "not_except": ["not_except.1", "not_except.2", "not_except.3", "not_except.4"], "sequence": ["sequence.1", "sequence.2", "sequence.3", "sequence.4"]};
+const cellKey=(t,f,d)=>t+'|'+(FORM_IDS[(AI_FORMS[t]||[])[f]]||('text:'+String((AI_FORMS[t]||[])[f])))+'|'+d;
+function migrateCells(p){if(!p||!p.cells||p.v>=2)return p;const cells={};for(const [k,c] of Object.entries(p.cells)){const [t,f,d]=k.split('|');const id=/^\d+$/.test(f)?(LEGACY_FORM_IDS[t]||[])[+f]:f;if(id)cells[t+'|'+id+'|'+d]=c;}p.cells=cells;p.v=2;return p;}
 const formHead = (f) => norm(String(f).split(' (options:')[0]);
 /** which of the type's forms the writer's «form» names (its text, its head, or close enough; word order breaks a tie - «cause -> effect» / «effect -> cause»); -1: cannot tell */
 function formIndex(type, text) { const list = AI_FORMS[type]; const t = norm(text || ''); if (!list || t.length < 4) return -1;
@@ -1155,23 +1299,23 @@ function formIndex(type, text) { const list = AI_FORMS[type]; const t = norm(tex
  * a page, medium 37-47, light 18-25). */
 const densityOf = (pages) => { const ws = (pages || []).map((p) => (String(p.text || '').match(/\p{L}[\p{L}\p{N}'’-]*/gu) || []).length).filter((w) => w >= 8); if (!ws.length) return 'light';
   const avg = ws.reduce((a, b) => a + b, 0) / ws.length; return avg >= 45 ? 'heavy' : avg >= 30 ? 'medium' : 'light'; };
-const blankProfile = () => ({ v: 1, cells: {}, quizzes: 0 });
+const blankProfile = () => ({ v: 2, cells: {}, quizzes: 0 });
 /** add a quiz's first attempts to a profile (in place): a cell that reached FL.MAX no longer moves */
-function learnForms(profile, outcomes, dens) { const p = profile && profile.cells ? profile : Object.assign(profile || {}, blankProfile()); if (!FL.DENS.includes(dens)) return p; let n = 0;
+function learnForms(profile, outcomes, dens) { const p = profile && profile.cells ? migrateCells(profile) : Object.assign(profile || {}, blankProfile()); if (!FL.DENS.includes(dens)) return p; let n = 0;
   for (const o of outcomes || []) { const list = AI_FORMS[o && o.type]; if (!list || !(o.form >= 0 && o.form < list.length)) continue;
     const c = (p.cells[cellKey(o.type, o.form, dens)] ||= { n: 0, ok: 0, f: {} }); if (c.n >= FL.MAX) continue;
     c.n++; n++; if (o.ok) c.ok++; else (o.fams && o.fams.length ? o.fams : ['other']).forEach((x) => { c.f[x] = (c.f[x] || 0) + 1; }); }
   if (n) p.quizzes = (p.quizzes || 0) + 1; return p; }
 /** profiles added together (the one shipped with the app + this account's own), each cell scaled back to FL.MAX */
 function mergeProfiles(...ps) { const out = blankProfile();
-  for (const p of ps) for (const [k, c] of Object.entries((p && p.cells) || {})) { const o = (out.cells[k] ||= { n: 0, ok: 0, f: {} }); o.n += +c.n || 0; o.ok += +c.ok || 0; for (const [x, v] of Object.entries(c.f || {})) o.f[x] = (o.f[x] || 0) + (+v || 0); }
+  for (const p of ps) for (const [k, c] of Object.entries((migrateCells(p)?.cells) || {})) { const o = (out.cells[k] ||= { n: 0, ok: 0, f: {} }); o.n += +c.n || 0; o.ok += +c.ok || 0; for (const [x, v] of Object.entries(c.f || {})) o.f[x] = (o.f[x] || 0) + (+v || 0); }
   for (const c of Object.values(out.cells)) if (c.n > FL.MAX) { const s = FL.MAX / c.n; c.n = FL.MAX; c.ok = Math.round(c.ok * s); for (const x in c.f) c.f[x] = Math.round(c.f[x] * s); }
   return out; }
 const isUnfit = (c) => !!c && (c.f && c.f.unfit || 0) >= 3 && !c.ok;
 const topFail = (c) => { const e = Object.entries((c && c.f) || {}).sort((a, b) => b[1] - a[1])[0]; return e ? { fam: e[0], n: e[1] } : null; };
 /** what a profile says for one density, as assignForms() reads it: cost(type, form) in [0, FL.W] (Laplace: an untried form sits in the middle; a cell with little data of
  *  its own borrows half of the other densities'), tip(type, form) = the reminder of its recurring failure (at least twice, a quarter of its attempts) or null */
-function formGuide(profile, dens) { const cells = (profile && profile.cells) || {};
+function formGuide(profile, dens) { const cells = (migrateCells(profile)?.cells) || {};
   const stat = (t, i) => { const c = cells[cellKey(t, i, dens)] || { n: 0, ok: 0 }; if (c.n >= FL.READY) return c; let n = 0, ok = 0;
     FL.DENS.filter((d) => d !== dens).forEach((d) => { const x = cells[cellKey(t, i, d)]; if (x) { n += x.n; ok += x.ok; } }); return { n: c.n + n / 2, ok: c.ok + ok / 2 }; };
   return { cost: (t, i) => { const c = stat(t, i); return FL.W * (1 - (c.ok + 1) / (c.n + 2)); },
@@ -1180,7 +1324,7 @@ function formGuide(profile, dens) { const cells = (profile && profile.cells) || 
 /** how far the track is: ALL TEN TYPES x four forms x each density (`dens`, default the three) - a type the lectures do not seem to support is still a cell: it is
  *  tried, and only Claude's own refusals can settle it (unfit). Each cell: new / learning / learned (FL.READY) / settled (FL.MAX) / unfit (refused three times,
  *  never passed); pct counts a cell in learning by its share of FL.READY. Ready = every one of them learned or unfit. */
-function formsProgress(profile, dens) { const cells = (profile && profile.cells) || {}; const rows = []; let need = 0, got = 0; const ds = (dens && dens.length ? dens : FL.DENS).filter((d) => FL.DENS.includes(d));
+function formsProgress(profile, dens) { const cells = (migrateCells(profile)?.cells) || {}; const rows = []; let need = 0, got = 0; const ds = (dens && dens.length ? dens : FL.DENS).filter((d) => FL.DENS.includes(d));
   const guides = Object.fromEntries(ds.map((x) => [x, formGuide(profile, x)]));
   for (const d of ds) for (const t of ORDER) AI_FORMS[t].forEach((form, i) => {
     const c = cells[cellKey(t, i, d)] || { n: 0, ok: 0, f: {} }; const st = c.n >= FL.MAX ? 'settled' : c.n >= FL.READY ? 'learned' : isUnfit(c) ? 'unfit' : c.n ? 'learning' : 'new';
@@ -1190,7 +1334,7 @@ function formsProgress(profile, dens) { const cells = (profile && profile.cells)
  *  an objective of the lecture whose type it is (spread over the sections: at most `perSec` in one), at most n. A type no objective here supports is asked only when
  *  it is in opts.force (no lecture of this density supports it): then on the objective used least - Claude writes it if the pages carry it, or refuses, and three
  *  refusals settle the cell as unfit. Only the four fixed forms; nothing new. */
-function exploreSlots(pool, profile, dens, n, opts = {}) { const cells = (profile && profile.cells) || {}, perSec = opts.perSec || 3, force = new Set(opts.force || []);
+function exploreSlots(pool, profile, dens, n, opts = {}) { const cells = (migrateCells(profile)?.cells) || {}, perSec = opts.perSec || 3, force = new Set(opts.force || []);
   const has = (t) => (pool || []).some((o) => o.types && o.types[t]);
   const want = []; ORDER.filter((t) => has(t) || force.has(t)).forEach((t) => AI_FORMS[t].forEach((f, i) => { const c = cells[cellKey(t, i, dens)];
     if (!c || (c.n < FL.READY && !isUnfit(c))) want.push({ t, i, n: c ? c.n : 0 }); }));
@@ -1261,7 +1405,7 @@ async function generateToCount(llm, plan, pagesList, st, progress, opts = {}) {
   // retries make up a rejected slot as soon as its batch is checked: they keep the spares of one wave.
   const fit = Math.min(opts.aiOnly ? 24 : 20, Math.ceil(left * (opts.aiOnly ? 0.4 : 0.25)), Math.max(Math.ceil(left * EXTRA_SHARE), room));
   const wave = lanes * 5, waveRoom = Math.max(1, Math.ceil(plan.slots.length / wave)) * wave - plan.slots.length;      // (a batch writes at most 5)
-  const nExtra = opts.aiOnly && !opts.pipeline ? Math.max(fit, Math.min(24, Math.ceil(left * 0.4), waveRoom)) : fit;
+  const nExtra = opts.aiOnly && opts.pipeline ? Math.min(fit,Math.ceil(left*.15)) : opts.aiOnly && !opts.pipeline ? Math.max(fit, Math.min(24, Math.ceil(left * 0.4), waveRoom)) : fit;
   const wordsOf = Object.fromEntries(pagesList.map((p) => [p.ref, (String(p.text || '').match(/\p{L}{2,}/gu) || []).length]));
   let extra = [];      // (the spares are chosen below, once the slides that cannot carry a question are known)
   // THE WHOLE LECTURE, NOT ONLY THE COUNT: every section the plan gave a slot must end with a question (a real quiz of 20 for 20 sections had 4 slots refused or
@@ -1293,10 +1437,10 @@ async function generateToCount(llm, plan, pagesList, st, progress, opts = {}) {
   // a section still without a question is asked again in up to COVER_TRIES tries in all (each a slot of its own), then reported. The tries left for it go out
   // SIDE BY SIDE in the next top-up round: four rounds of two, one after the other, cost a 50-question quiz a minute at its end for one section; the same
   // eight tries in one round cost the same requests (at most) and a quarter of that time
-  const COVER_TRIES = 8, COVER_AT_ONCE = COVER_TRIES;
+  const COVER_TRIES = 8, COVER_AT_ONCE = opts.aiOnly ? 2 : COVER_TRIES;
   const EASY = ['basic_recall', 'understanding', 'mechanisms', 'compare_contrast', 'not_except', 'best_answer', 'application', 'scenarios', 'critical_thinking', 'sequence'];
   const coverSlots = (secs, per) => { const out = [];
-    for (const sec of secs) { const objs = pool.filter((o) => (o.section || '') === sec && !skip.has(o.id)); const n = Math.min(per, COVER_TRIES - (coverTries[sec] || 0)); if (!objs.length || n <= 0) continue; coverTries[sec] = (coverTries[sec] || 0) + n;
+    for (const sec of secs) { if(opts.aiOnly&&out.length>=Math.min(24,Math.max(4,left)))break;const objs = pool.filter((o) => (o.section || '') === sec && !skip.has(o.id)); const n = Math.min(per, COVER_TRIES - (coverTries[sec] || 0), opts.aiOnly ? (Math.min(24,Math.max(4,left))-out.length) : Infinity); if (!objs.length || n <= 0) continue; coverTries[sec] = (coverTries[sec] || 0) + n;
       const ranked = objs.slice().sort((a, b) => (tries[a.id] || 0) - (tries[b.id] || 0) || pageKey(a.pages) - pageKey(b.pages));
       for (let j = 0; j < n; j++) { const o = ranked[j % ranked.length]; const types = Object.keys(o.types || {}); const avail = (types.length ? types : ['basic_recall']).filter((t) => !(refusedT[o.id] && refusedT[o.id].has(t)));
         const t = EASY.find((x) => avail.includes(x) && !out.some((y) => y.objective_id === o.id && y.qtype === x)) || avail[0] || 'basic_recall'; const sup = (o.types || {})[t] || {};
@@ -1339,6 +1483,8 @@ async function generateToCount(llm, plan, pagesList, st, progress, opts = {}) {
     // THE COUNT AND THE WHOLE LECTURE ARE NEVER CUT BY THE CLOCK (Claude only): on a slow day (answers of 26 s, up to 52 s) a real 50-question quiz reached 206 s
     // after two rounds, and the round that would have finished it was skipped for a 240 s limit - it ended at 42. A round for questions still missing, or a section
     // with text still unasked, runs whatever the time; only a safety ceiling (10 minutes) stops one. (The web edition finishes a short count locally, as before.)
+    if(opts.stopReason && opts.stopReason()){all.stats.stop_admission=1;break;}
+    if(opts.aiOnly && all.accepted.length>=want && until() && Date.now()>=until()){all.stats.soft_coverage_stop=1;break;}
     if (opts.aiOnly ? (hardUntil() && Date.now() > hardUntil()) : (until() && Date.now() + est > until())) { all.stats.topup_skipped_for_time = 1; break; }
     const deficit = Math.max(0, want - all.accepted.length), n = deficit ? Math.min(40, deficit + (opts.aiOnly ? Math.max(4, Math.ceil(deficit * .8)) : Math.min(5, Math.ceil(deficit * .3)))) : 0;     // ask more than is missing: some will be rejected (Claude only: nothing is filled locally, so more)
     const cov = coverSlots([...opts.uncovered([])], COVER_AT_ONCE); cov.forEach((x) => { x.slot = ++lastNo; x.difficulty = difficultyFor(st, x.qtype); });      // the tries for a section still without a question, side by side (they cost no extra time)
@@ -1358,7 +1504,8 @@ async function generateToCount(llm, plan, pagesList, st, progress, opts = {}) {
     // THE COUNT BEFORE A GIVEAWAY, ONCE: a round that brought nothing while questions are still missing, its questions refused only for giving another's answer away
     // (a lecture of few short slides, many questions asked of each), is run once more with that rule eased - every other check unchanged - and the report says so
     if (!r.accepted.length && more.length) { const gave = (r.dropped || []).some((d) => /يكشف إجابة سؤال آخر|إجابته يكشفها سؤال آخر/.test((d.reasons || []).join(' ')));
-      if (gave && !opts.giveOK && all.accepted.length < want) { opts = { ...opts, giveOK: true }; all.stats.giveaway_eased = 1; continue; } break; }
+      if(opts.aiOnly && want-all.accepted.length===1 && !all.stats.last_slot_rescue && !(opts.stopReason&&opts.stopReason()) && [...pool].some(o=>!skip.has(o.id))){all.stats.last_slot_rescue=1;continue;}
+      if (!opts.aiOnly && gave && !opts.giveOK && all.accepted.length < want) { opts = { ...opts, giveOK: true }; all.stats.giveaway_eased = 1; continue; } break; }
   }
   if (judge.gaveUp) all.stats.cover_unaskable = judge.gaveUp.length;
   if (all.accepted.length > want) {            // exactly the count asked for: the surplus (from asking a little more) goes first among reinforcement questions that carry remarks, then the latest
@@ -1370,7 +1517,7 @@ async function generateToCount(llm, plan, pagesList, st, progress, opts = {}) {
     const keep = all.accepted.slice(); const n = {}, m = {}; const ks = (c) => { const k = [...secsOf(c)]; return k.length ? k : [secOf(c)]; };
     keep.forEach((c) => { ks(c).forEach((k) => { n[k] = (n[k] || 0) + 1; }); m[c.objective_id] = (m[c.objective_id] || 0) + 1; });
     for (const strict of [true, false]) for (let i = keep.length - 1; i >= 0 && keep.length > want; i--) { const c = keep[i];
-      if (ks(c).every((k) => n[k] > 1) && (!strict || m[c.objective_id] > 1)) { ks(c).forEach((k) => { n[k]--; }); m[c.objective_id]--; keep.splice(i, 1); } }
+      if (!was.has(c) && ks(c).every((k) => n[k] > 1) && (!strict || m[c.objective_id] > 1)) { ks(c).forEach((k) => { n[k]--; }); m[c.objective_id]--; keep.splice(i, 1); } }
     all.accepted = keep.slice(0, want);
   }
   return all;
@@ -1418,5 +1565,5 @@ function reflowLines(lines) {
   return out.join('\n');
 }
 
-window.QZE = { STEPS, STEP_TEXT, DEEP, CALIB, cleanStem, WHICH, _EXHAUSTED: EXHAUSTED, labelOnlyPages, _titleLines: titleLines, makeExplain, makeExplainBatch, checkExplain, partialExplain, makeSlideAnswer, readFigure, checkFigure, FIG, makeTutorReply, makeSimilar, checkTutor, checkSimilar, assignForms, AI_FORMS, FL, FORM_TIPS, formIndex, densityOf, learnForms, mergeProfiles, formGuide, formsProgress, exploreSlots, famOf, META_OPT, _judge: judge, reflowLines, checkCorrection, makeCorrection, cleanFix, isArabicText, normRefs, normType, normObjectives, fallbackObjectives, normProfile, mergeAgentProfiles, reconcileProfile, attachSupports, profileAgent, levelOf, STOP, llmCheckBatch, QT, ORDER, detectField, support, buildPlan, analyse, generate, generateToCount, reinforcementSlots, difficultyFor, pageKey, orderQuestions, validateQ, quoteIn, norm, toks, jac, P, mapLimit, arRatio, pn, dupOf, leaks, _answeredBy: answeredBy, _ctoks: ctoks, _trueTexts: trueTexts };
+window.QZE = { repairV1, STEPS, STEP_TEXT, DEEP, CALIB, cleanStem, WHICH, _EXHAUSTED: EXHAUSTED, labelOnlyPages, _titleLines: titleLines, makeExplain, makeExplainBatch, checkExplain, partialExplain, makeSlideAnswer, readFigure, checkFigure, FIG, makeTutorReply, makeSimilar, checkTutor, checkSimilar, assignForms, AI_FORMS, FL, FORM_TIPS, formIndex, densityOf, learnForms, mergeProfiles, formGuide, formsProgress, exploreSlots, famOf, META_OPT, _judge: judge, reflowLines, checkCorrection, makeCorrection, cleanFix, isArabicText, normRefs, normType, normObjectives, fallbackObjectives, normProfile, mergeAgentProfiles, reconcileProfile, attachSupports, profileAgent, levelOf, STOP, llmCheckBatch, QT, ORDER, detectField, support, buildPlan, analyse, generate, generateToCount, reinforcementSlots, difficultyFor, pageKey, orderQuestions, validateQ, quoteIn, norm, toks, jac, P, mapLimit, arRatio, pn, dupOf, leaks, _answeredBy: answeredBy, _ctoks: ctoks, _trueTexts: trueTexts };
 })();

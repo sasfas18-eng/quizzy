@@ -411,7 +411,11 @@ async function qCtx(x, ans) {
   return { stem: x.stem, options: x.options.map((o) => o.text), chosen: ans.sel ? txt(ans.sel) : null, correct: txt(x.correct_option_id), explanation: x.explanation || '', quote: ((x.evidence || [])[0] || {}).quote || '', pages };
 }
 async function loadSource(sources, opts = {}) {
-  if (opts.waitFigures) await figuresSettled(sources.map((s) => s.document_id));      // the quiz itself (not the read-ahead) waits a short while for pictures still being read
+  if (opts.waitFigures) {
+    const pending=[];for(const s of sources){const job=FIGJOBS.get(s.document_id);if(!job)continue;const d=await getDoc(K.doc(s.document_id));if(!d)continue;
+      const wanted=new Set(parseSpec(s.pages,d.page_count));if(!job.refs||job.refs.some(n=>wanted.has(n)))pending.push(d.id);}
+    await figuresSettled(pending);
+  }      // the quiz itself (not the read-ahead) waits a short while for pictures still being read
   const pages = [], excluded = [];
   for (let di = 0; di < sources.length; di++) { const s = sources[di]; const d = await getDoc(K.doc(s.document_id)); if (!d) throw new Error('ملف غير موجود.'); if (d.status !== 'ready') throw new Error(`الملف «${d.title}» لم تكتمل معالجته.`);
     const wanted = parseSpec(s.pages, d.page_count); const fromImage = imageTextPages(d.pages || []); const figOk = (m) => !!(m && m.figure_lines);      // a slide of a picture only, whose labels Claude read
@@ -671,6 +675,7 @@ async function quizOut(q, full) {
   if (JOBS.has(q.id)) { const k = prog.stage + '|' + prog.pct, seen = SEEN.get(q.id), now = Date.now(); if (!seen || seen.k !== k) SEEN.set(q.id, { k, t: now });      // how long nothing new has shown (no new step, no answer from Claude)
     prog.idle_s = Math.max(0, Math.round((now - Math.max(SEEN.get(q.id).t, H.lastAnswerAt ? H.lastAnswerAt() : 0)) / 1000)); } else SEEN.delete(q.id);
   const o = { id: q.id, title: q.title, status: q.status, settings: q.settings, error: q.error, is_demo: false, generator: q.generator, fallback: q.fallback || null, progress: prog, created_at: q.created_at, updated_at: q.updated_at, scoring: SCORING, error_code: q.error_code || null, ...(q._unsaved ? { unsaved: q._unsaved } : {}) };
+  if(q.failed_run)o.diagnostics_available=true;
   if (q.report) { o.report = q.report; o.question_count = q.report.delivered; }
   if (full) { o.plan = q.plan || null; if (q.analysis) o.analysis = { lecture_character: q.analysis.lecture_character, gaps: q.analysis.gaps, discipline_guess: q.analysis.discipline_guess, excluded_pages: q.analysis.excluded_pages, heuristic_support: q.analysis.heuristic_support, diagnostics: q.analysis.diagnostics, fallback: q.analysis.fallback,
       objectives: q.analysis.objectives.map((x) => ({ id: x.id, statement: x.statement, pages: x.pages, types: Object.keys(x.supports) })) }; o.source_preview = q.source_preview; }
@@ -698,7 +703,7 @@ function noObjectivesMessage(generator, d) {
 /* The AI analysis of a lecture (its objectives and its profile) depends only on the pages' text and a few settings: analysed once, it is kept (this device, the 20 most recent) and
  * reused - a second quiz from the same lecture, a retry after a failure, a different count or difficulty all skip this whole phase (several model calls). A degraded (fallback)
  * analysis is never kept. ANALYSIS_V changes whenever the analysis changes shape: older ones are then ignored. */
-const ANALYSIS_V = 'a6';      // a5: a section of short slides the first reading skipped is analysed again
+const ANALYSIS_V = 'a7-sections';      // a5: a section of short slides the first reading skipped is analysed again
 const hash53 = (str) => { let h1 = 0xdeadbeef, h2 = 0x41c6ce57; for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); } h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909); h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909); return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36); };
 const aKeyOf = (pages, st) => 'acache_' + hash53(ANALYSIS_V + '|' + (st.field || '') + '|' + (st.external_mode || '') + '|' + pages.map((p) => p.ref + '\u0001' + p.text).join('\u0002'));
 async function analyseCached(pages, st, sec) {
@@ -862,6 +867,13 @@ function lectureSections(pages) {
   // a title wrapped onto the next line is joined with it («Organization of The Nervous» + «System»); three short lines in a row are a list, and a line that is
   // itself a slide title elsewhere («Neurons») is not the second half of this one
   const wrapped = (ls, i) => { const t = ls[i], nx = ls[i + 1], after = ls[i + 2];
+    if(nx && titleLine(nx) && !bulletL(nx)){
+      let j=i+1,h=t;
+      while(j<=i+2 && j<ls.length && titleLine(ls[j]) && !runningHeader(ls[j]) && wordsL(h).length+wordsL(ls[j]).length<=17){
+        const x=ls[j],tie=OPEN_END.test(h)||/^(?:the|of|for|to|in|on|and|with|a|an)\s+\p{Lu}/u.test(x)||(j>i+1 && /^\p{Lu}/u.test(x) && capped(x));
+        if(!tie)break;h+=' '+x;j++;}
+      if(j>i+1 && (!ls[j]||bulletL(ls[j])||punctEnd(ls[j])||wordsL(ls[j]).length>=7))return h;
+    }
     if (!nx || bulletL(nx) || punctEnd(nx) || !secKeyOf(nx) || known.has(secKeyOf(nx))) return t;
     const n = wordsL(t).length + wordsL(nx).length;
     if (OPEN_END.test(t)) return wordsL(nx).length <= 4 && n <= 12 ? t + ' ' + nx : t;
@@ -881,9 +893,16 @@ function lectureSections(pages) {
     if (f && EXERCISE.test(exKey(f.t))) return;
     const t = f && f.cap ? f.t : f && !punctEnd(f.t) ? wrapped(ls, f.j) : midTitle(ls, labels[i + 1] || new Set());
     if (t && !EXERCISE.test(exKey(t))) head[i + 1] = t; });
-  const headed = pages.filter((_, i) => head[i + 1]).length; if (headed < 2 || headed / pages.length < 0.4) return null;
+  const excluded=new Map();
+  lines.forEach((ls,i)=>{const title=head[i+1], j=firsts[i]?.j??0;
+    const combined=ls.slice(j).join(' ').replace(/\s+/g,' ').trim(),t=(title||'').replace(/\s+/g,' ').trim();
+    const body=(title&&combined.startsWith(t)?combined.slice(t.length).trim():ls.slice(j+1).join(' ')).trim();
+    const onlyQuestions=ls.some(l=>/[?؟]$/.test(l))&&ls.slice(j+1).every(l=>/[?؟]$/.test(l)||(!bulletL(l)&&!punctEnd(l)&&wordsL(l).length<=4));
+    const divider=ls.length<=3 && ls.every(titleLine) && (/^(?:\d+(?:st|nd|rd|th)\s+step|part\s+\d+|الجزء|الخطوة)\b/i.test(ls[0]||'') || !!t&&!body);
+    if(onlyQuestions||divider){excluded.set(i,onlyQuestions?'prompt_only':'divider');delete head[i+1];}});
+  const headed = pages.filter((_, i) => head[i + 1]).length; if (headed < 2 || headed / Math.max(1,pages.length-excluded.size) < 0.4) return null;
   const out = {}; let cur = null, n = 0; const size = {};
-  pages.forEach((p, i) => { const h = head[i + 1]; const k = h ? secKeyOf(h) : '';
+  pages.forEach((p,i)=>{if(i&&p.ref.split('p')[0]!==pages[i-1].ref.split('p')[0])cur=null;if(excluded.has(i)){if(cur){out[p.ref]={key:cur.key,label:cur.label};size[cur.key]=(size[cur.key]||0)+1;}return;}      /* a divider or a slide of questions only starts no section: it stays with the one it is in (an exercise slide reviews it) */ const h=head[i+1]; const k = h ? secKeyOf(h) : '';
     if (k && (!cur || k !== cur.k)) { n++; cur = { k, key: 'S' + n, label: secClean(O.cleanLead ? O.cleanLead(h) : h).slice(0, 80) }; }
     else if (!cur) { n++; cur = { k: '', key: 'S' + n, label: (p.text.split('\n').find((l) => l.trim()) || '').trim().slice(0, 80) }; }
     out[p.ref] = { key: cur.key, label: cur.label }; size[cur.key] = (size[cur.key] || 0) + 1; });
@@ -897,7 +916,11 @@ function secPagesOf(analysis, pages) { const ok = new Set((pages || []).map((p) 
   for (const k in out) out[k].sort((a, b) => pnum(a) - pnum(b)).splice(6); return out; }
 function annotateSections(analysis, sec, pages) {
   const pnum = (r) => +String(r).replace(/^d\d+p/, '');
-  for (const o of analysis.objectives) { const first = (o.pages || []).slice().sort((a, b) => pnum(a) - pnum(b))[0]; const x = sec && first ? sec[first] : null;
+  const matchTerms=t=>new Set((String(t||'').toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)||[]).filter(w=>!['the','and','for','with','this','from','into'].includes(w)));
+  for (const o of analysis.objectives) {const ts=matchTerms([o.statement,...(o.key_terms||[])].join(' '));
+    const choices=(o.pages||[]).slice().sort((a,b)=>pnum(a)-pnum(b)).map(r=>sec&&sec[r]).filter(Boolean);      // (a tie - no heading names the objective's words - goes to its first page, as before)
+    const score=x=>[...matchTerms(x.label)].filter(v=>ts.has(v)).length;
+    const x=choices.sort((a,b)=>score(b)-score(a))[0];
     if (x) { o.section = x.key; o.section_label = x.label; } else { delete o.section; delete o.section_label; } }
   // EVERY SECTION WITH TEACHING TEXT IS ASKED: an objective belongs to the section of its FIRST page, so a section the analysis folded into its neighbour's objective
   // was never a target - a real CVS lecture's «REDUCED EJECTION PHASE» (one objective for slides 24-25, filed under 24) ended with no question. Such a section gets an
@@ -909,6 +932,7 @@ function annotateSections(analysis, sec, pages) {
       const donor = analysis.objectives.find((o) => (o.pages || []).some((r) => s.refs.includes(r))); const mine = donor ? s.refs.filter((r) => donor.pages.includes(r)) : s.refs;
       const sup = {}; Object.entries((donor && donor.supports) || { basic_recall: {}, understanding: {} }).forEach(([t, v]) => { sup[t] = { ...(v || {}), pages: mine.slice() }; });
       analysis.objectives.push({ ...(donor || { statement: s.label, key_terms: [], capacity: 1 }), id: (donor ? donor.id : 'S') + '·' + (++n), pages: mine.slice(), supports: sup, section: k, section_label: s.label }); } }
+  analysis.section_catalog = sec ? Object.fromEntries(Object.values(sec).map(x=>[x.key,x.label])) : {};
   analysis.lecture_sections = sec ? new Set(Object.values(sec).map((x) => x.key)).size : 0;
   analysis.page_sections = sec ? Object.fromEntries(Object.entries(sec).map(([r, x]) => [r, x.key])) : {};      // a question covers the sections of the pages it quotes too
   return analysis;
@@ -981,24 +1005,41 @@ async function switchToLocal(id, err, auto) {
 }
 // NUMBERS IN ORDER: options that are all values («5 to 10 ml», «0.3 ml», «About 15 L/min») are shown smallest first, as an exam sets them - never shuffled (a real quiz
 // showed «5 to 10 / 60 to 140 / 50 to 100 / 0.3 ml»)
-const leadNum = (t) => { const m = String(t).replace(/,(?=\d{3}\b)/g, '').match(/^\s*(?:about|approximately|approx\.?|around|nearly|almost|over|under|less than|more than|up to|حوالي|نحو|تقريبًا|~|≈|<|>|≤|≥)?\s*(-?\d+(?:\.\d+)?)/i); return m ? +m[1] : null; };
-const allNumbers = (texts) => texts.length > 1 && texts.every((t) => leadNum(t) != null);
 function assignOptions(c, targetPos, rnd) {
   const opts = c.options.map((t) => ({ id: 'o' + rid().slice(0, 8), text: t })); const key = opts[c.correct_index];
-  if (allNumbers(c.options)) return [opts.slice().sort((a, b) => leadNum(a.text) - leadNum(b.text)), key.id];
+  const order=E.repairV1.numericOrder(c.options);if(order)return [order.map(j=>opts[j]),key.id];
   const others = opts.filter((o) => o !== key);
   for (let i = others.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [others[i], others[j]] = [others[j], others[i]]; } others.splice(targetPos, 0, key); return [others, key.id];
 }
 /* A CHECKPOINT OF THE QUIZ BEING MADE: the questions accepted so far are kept on the device (every few seconds, beside the quiz) - a page closed or reloaded in the
  * middle (a phone does that to an app left in the background) takes up from there, instead of starting over and asking Claude for them again. Removed once the
  * quiz is ready, or with the quiz. */
-function checkpointer(id, sig) { let last = null, timer = null, at = 0; const key = K.ckpt(id);
-  const save = () => { timer = null; at = Date.now(); if (!last || hidden(id)) return; putDoc(key, { kind: 'ckpt', id: key, quiz: id, sig, accepted: last, at: nowS() }).catch(() => { /* the next one */ }); };
-  return { put: (list) => { last = list.slice(); if (!timer) timer = setTimeout(save, Math.max(0, 3000 - (Date.now() - at))); },
-    end: (done) => { if (timer) { clearTimeout(timer); timer = null; if (!done) save(); } if (done) delDoc(key).catch(() => { /* removed with the quiz anyway */ }); } };
+function checkpointer(id,sig){
+  let latest=null,timer=null,lastAt=0,chain=Promise.resolve();const key=K.ckpt(id);
+  function write(){timer=null;if(!latest||hidden(id))return chain; const snap=latest;latest=null;lastAt=Date.now();
+    chain=chain.catch(()=>{}).then(()=>{if(!hidden(id))return putDoc(key,{kind:'ckpt',id:key,quiz:id,sig,accepted:snap,at:nowS()});});chain.catch(()=>{});return chain;}
+  const flush=()=>{if(timer){clearTimeout(timer);timer=null;}return write();};
+  const away=()=>{if(document.visibilityState==='hidden')flush().catch(()=>{});};
+  document.addEventListener('visibilitychange',away);
+  return {put(list){latest=list.slice();if(!timer)timer=setTimeout(write,Math.max(0,3000-(Date.now()-lastAt)));},
+    async end(done,finalList){document.removeEventListener('visibilitychange',away);if(timer){clearTimeout(timer);timer=null;}
+      if(done){latest=null;await chain.catch(()=>{});await delDoc(key);}
+      else{if(finalList)latest=finalList.slice();await write();}}};
+}
+function coverageFor(analysis,pages,acc){
+  const lo=E.labelOnlyPages(pages), byRef=new Map(pages.map(p=>[p.ref,p])), byObj=new Map(analysis.objectives.map(o=>[o.id,o]));
+  const good=r=>byRef.has(r)&&!lo.has(r),ps=analysis.page_sections||{},catalog=analysis.section_catalog||{},names=new Map(),done=new Set();
+  const native=Object.keys(catalog).length>0;
+  if(native){for(const [r,k] of Object.entries(ps))if(good(r)&&catalog[k])names.set(k,catalog[k]);}
+  else{for(const o of analysis.objectives)if((o.pages||[]).some(good)){const k=o.section||String(o.statement||o.id).trim().toLowerCase();names.set(k,o.section_label||o.statement||o.id);}}
+  for(const c of acc){const refs=(c.evidence||[]).map(e=>e.page).filter(good);if(!refs.length)continue;
+    if(native){for(const r of refs)if(names.has(ps[r]))done.add(ps[r]);}
+    else{const o=byObj.get(c.objective_id);if(o&&refs.some(r=>(o.pages||[]).includes(r))){const k=o.section||String(o.statement||o.id).trim().toLowerCase();if(names.has(k))done.add(k);}}}
+  const keys=[...names.keys()], at=keys.map((k,i)=>done.has(k)?i:-1).filter(i=>i>=0),edge=Math.max(1,Math.round(keys.length/10));
+  return {basis:native?'headings':'objectives',covered:done.size,total:names.size,missing:keys.filter(k=>!done.has(k)).map(k=>names.get(k)),spread:at.length>=2&&at[0]<edge&&at.at(-1)>=keys.length-edge&&at.every((v,i)=>!i||v-at[i-1]<=Math.max(2,Math.ceil(keys.length/4)))};
 }
 async function jobGenerate(id) {
-  const q = await getDoc(K.quiz(id)); if (!q) { JOBS.delete(id); return; } JOBS.set(id, { stage: 'drafting', pct: 5 }); let fb = null, ck = null;
+  const q = await getDoc(K.quiz(id)); if (!q) { JOBS.delete(id); return; } JOBS.set(id, { stage: 'drafting', pct: 5 }); let fb=null, ck=null, finalAccepted=null, runDiag=null;const previous=q.status==='generating'&&q.report?.can_complete&&q.questions?.length?q.report:null;const history=(q.report?.run_diagnostics?.history||[]).slice(-7);if(q.report?.delivered!=null)history.push({delivered:q.report.delivered,total_ms:q.report?.timing?.total_ms??null});
   try {
     const tG = Date.now(); const src0 = await loadSource(q.settings.sources, { waitFigures: true }); const rules = q.settings.generator === 'rules' && !!E.rules && !AI_ONLY;
     const read = rules ? { src: src0, check: null, stats: null } : await readForAI(src0); const src = read.src;      // the same reading as the analysis (kept), so the plan's pages exist here
@@ -1008,7 +1049,12 @@ async function jobGenerate(id) {
     // what the quizzes so far taught about the forms in lectures like this one (the development track: the profile shipped with the app + this account's own)
     const dens = E.densityOf(src.pages); const guide = rules || !E.formGuide ? null : E.formGuide(E.mergeProfiles(await baseProfile(), await ownProfile()), dens);
     if (!rules) E.assignForms(q.plan.slots, null, guide);      // a suggested form per slot, rotated inside each section of the lecture (the writer reads the pages and may take another of the type)
-    const res = rules ? await E.rules.generate(q.plan, src.pages, q.settings, prog) : await E.generateToCount(llm, q.plan, src.pages, q.settings, prog, { concurrency: H.genConcurrency || H.concurrency || 1, extraLanes: H.concurrency || 1, served: H.served || 0, checkWaitMs: H.served && H.served <= 3 ? 6000 : 0,      /* an account that answers two at once: the checks of two batches in one request (half the check requests; nothing waits longer, the line is full) */ evidenceCheck: read.check, writerText: read.writer || null, budgetMs: AI_ONLY ? 0 : Math.max(25000, 70000 - (q.timing && q.timing.t0 ? Date.now() - q.timing.t0 : 0)), until: AI_ONLY ? quizDeadline(q) : null, hardUntil: AI_ONLY ? quizDeadline(q, QUIZ_HARD_MS) : null, topupRounds: AI_ONLY ? 6 : 1, aiOnly: AI_ONLY, sectionPages: secPagesOf(q.analysis, src.pages), pageSection: q.analysis.page_sections || {}, shape: (slots, prior) => E.assignForms(slots, prior, guide), resume, checkpoint: ck ? ck.put : null });      // Claude only: what is missing is written by Claude in a further round, never filled locally
+    const startGen=Date.now(), hard=AI_ONLY?quizDeadline(q,QUIZ_HARD_MS):()=>0, stages={},events=[],diag={stages,history,slot_events:events,stop:null};
+    runDiag=diag;const stop=()=>{const h=hard();if(H.quotaSince?.(q.timing?.t0||startGen))return 'quota';if(h&&Date.now()>=h)return 'deadline';return null;};
+    const admit=()=>{const code=stop();if(code){diag.stop=code;throw Object.assign(new Error(code),{code});}};
+    const tracked=Object.create(llm);tracked.repairWeakOptions=CFG.repairWeakOptions!==false;tracked.json=async(task,sys,pr,opt)=>{admit();const start=Date.now();const z=stages[task]||=( {calls:0,errors:0,total_ms:0,max_ms:0} );z.calls++;
+      try{return await llm.json(task,sys,pr,{...(opt||{}),admit});}catch(e){z.errors++;throw e;}finally{const d=Date.now()-start;z.total_ms+=d;z.max_ms=Math.max(z.max_ms,d);}};
+    const res = rules ? await E.rules.generate(q.plan, src.pages, q.settings, prog) : await E.generateToCount(AI_ONLY?tracked:llm, q.plan, src.pages, q.settings, prog, { concurrency: H.genConcurrency || H.concurrency || 1, extraLanes: H.concurrency || 1, served: H.served || 0, pipeline:AI_ONLY && CFG.quizPipeline!==false,stopReason:AI_ONLY?stop:null,event:AI_ONLY?(slot,reason)=>{if(events.length<400)events.push([slot,String(reason).slice(0,42),Date.now()-startGen]);}:null,checkWaitMs: H.served && H.served <= 3 ? 1200 : 0,      /* an account that answers two at once: the checks of two batches in one request (half the check requests; nothing waits longer, the line is full) */ evidenceCheck: read.check, writerText: read.writer || null, budgetMs: AI_ONLY ? 0 : Math.max(25000, 70000 - (q.timing && q.timing.t0 ? Date.now() - q.timing.t0 : 0)), until: AI_ONLY ? quizDeadline(q) : null, hardUntil: AI_ONLY ? quizDeadline(q, QUIZ_HARD_MS) : null, topupRounds: AI_ONLY ? 6 : 1, aiOnly: AI_ONLY, sectionPages: secPagesOf(q.analysis, src.pages), pageSection: q.analysis.page_sections || {}, shape: (slots, prior) => E.assignForms(slots, prior, guide), resume, checkpoint: ck ? ck.put : null });      // Claude only: what is missing is written by Claude in a further round, never filled locally
     if (!rules && res.outcomes && res.outcomes.length) learnFrom(res.outcomes, dens, { id: (q.settings.sources[0] || {}).document_id, title: (src.pages[0] || {}).doc_title }).catch(() => { /* the learning never stands in a quiz's way */ });      // every quiz teaches the forms (first attempts only)
     if (!rules && !res.accepted.length && AI_ONLY) { const bad = (res.dropped || []).find((d) => (d.reasons || []).some((r) => /^خطأ في خدمة التوليد/.test(r)));      // nothing usable from Claude: say why (no local quiz)
       throw Object.assign(new Error(H.quotaSince && H.quotaSince((q.timing && q.timing.t0) || 0) ? 'نفدت حصة Claude في حسابك قبل أن يكتب أي سؤال. تتجدد الحصة بعد مدة؛ أعد المحاولة حينها.' : bad ? bad.reasons[0] : 'لم يكتب Claude سؤالًا اجتاز الفحوص من هذا الملف. أعد المحاولة، أو جرّب نطاقًا أوسع.'), { code: 'no_questions' }); }
@@ -1019,12 +1065,13 @@ async function jobGenerate(id) {
     if (read.stats) res.stats.owner_reading = read.stats;      // what the owner's reader approved, for the operator
     const quotaHit = !rules && H.quotaSince ? H.quotaSince((q.timing && q.timing.t0) || 0) : false;      // the viewer's AI quota ran out during this quiz: the rest was made locally
     const timing = { ...(q.timing || {}), generation_ms: Date.now() - tG, total_ms: q.timing && q.timing.t0 ? Date.now() - q.timing.t0 : null, ai: !rules, calls: H.llmStats ? H.llmStats().calls - ((q.timing && q.timing.calls0) || 0) : null, log: H.llmStats && H.llmStats().log ? H.llmStats().log.filter((x) => q.timing && q.timing.t0 && x[1] * 1000 >= q.timing.t0 - 120000).slice(-200).map((x) => [({ generate: 'g', verify: 'v', verify_explanation: 'e', analyze: 'a', profile: 'p', reading: 'r' })[x[0]] || String(x[0]).slice(0, 2), Math.round((x[1] * 1000 - q.timing.t0) / 100) / 10, x[2]]) : null,      /* [g|v|e|a|p|r, start s after the quiz began, seconds] */ waits: H.llmStats ? H.llmStats().waits - ((q.timing && q.timing.waits0) || 0) : null, local_filled: res.stats.local_filled || 0, hidden_ms: q.timing && q.timing.hidden0 != null ? hiddenNow() - q.timing.hidden0 : 0 };
-    const acc = E.orderQuestions(res.accepted.slice(0, want)); const rnd = Math.random; const O = ownerRules();
+    const acc = E.orderQuestions(res.accepted.slice(0,want));finalAccepted=acc; const rnd = Math.random; const O = ownerRules();
     // SHORT BECAUSE THE SLIDES ARE ASKED OUT (most of what was not written, Claude refused as «every fact on this slide is already asked»), or because the checks or
     // the clock stopped it: only the second can be completed - a completion of the first would only meet the same refusals
-    const askedOut = (() => { const d = (res.dropped || []).filter((x) => x.final !== false); if (!d.length) return false;
-      return d.filter((x) => (x.reasons || []).some((t) => (E._EXHAUSTED && E._EXHAUSTED.test(t)) || /nothing left|no new fact|لا جمل كافية|^مكرر للسؤال|يكرر سؤالًا سابقًا/.test(t))).length >= d.length / 2; })();      // (a repeat of an asked question is the same sign: nothing new was left)
-    const pos = O ? O.balancedLetters(acc.length, rnd) : acc.map((_, i) => i % 4).sort(() => rnd() - .5);      // quiz_engine.balanced_letters: spread over A-D, never one letter three times in a row
+    // Rejections, even many duplicates, are not proof that every fact in the lecture was used.
+    const askedOut=false;
+    const priorByStem=new Map((q.questions||[]).map(x=>[x.stem,x]));
+    const pos=E.repairV1.positions(acc.map(c=>{const old=priorByStem.get(c.stem);if(old)return old.options.findIndex(x=>x.id===old.correct_option_id);const a=E.repairV1.numericOrder(c.options);return a?a.indexOf(c.correct_index):null;}),rnd);
     const labelOf = (r) => { const p = src.pages.find((x) => x.ref === r); return p ? { doc_id: p.doc_id, doc_title: p.doc_title, page: p.page_no, page_no: p.page_no, ref: r } : { ref: r }; };
     const had = new Map((q.questions || []).map((x) => [x.stem, x]));      // COMPLETING a quiz (its first run was cut short): the questions it already has stay exactly as they were - ids, options, attempts
     q.questions = acc.map((c, i) => { const was = had.get(c.stem); if (was) return { ...was, position: i + 1 }; const [opts, key] = assignOptions(c, pos[i], rnd); const ev = c.evidence.map((e) => ({ ...e, ...labelOf(e.page) })); const minor = (c.issues || []).filter((x) => x.severity === 'minor');
@@ -1032,31 +1079,22 @@ async function jobGenerate(id) {
         source_pages: [...new Set(ev.map((e) => e.page_no).filter(Boolean))].sort((a, b) => a - b), evidence: ev, version: 1, review_status: minor.length ? 'flagged' : 'machine_verified', validation: { issues: c.issues || [], verified: { static: true, blind_solver: !rules }, objective_id: c.objective_id, ...(c.ai_form ? { ai_form: c.ai_form } : {}) }, prompt_version: rules || c.local ? 'rules-1.0' : 'web-p1.0' }; });      // a question the local generator wrote says so, also inside an AI quiz
     const planned = Object.entries(q.plan.distribution).filter(([, n]) => n).map(([t]) => t), by = Object.fromEntries(E.ORDER.map((t) => [t, q.questions.filter((x) => x.qtype === t).length])); const objDone = new Set(acc.map((c) => c.objective_id));
     q.report = { requested: q.plan.requested, planned: q.plan.feasible_count, delivered: q.questions.length, by_type: by, identity_coverage: { numerator: planned.filter((t) => by[t]).length, denominator: planned.length, definition: 'أنواع الهوية المخطط لها التي سُلّم منها سؤال واحد على الأقل.' },
-      section_coverage: (() => { const t = (o) => o.section || String(o.statement || o.id || '').toLowerCase().replace(/\s*\((?:cont(?:inued)?[^)]*)\)\s*$/i, '').trim();
-        // a part whose content is a picture's labels only (a labelled diagram: no question is asked from a picture) is not one of the sections the quiz is measured on
-        const lo = E.labelOnlyPages ? E.labelOnlyPages(src.pages) : new Set(); const objs = q.analysis.objectives.filter((o) => !((o.pages || []).length && o.pages.every((r) => lo.has(r))));
-        const all = new Set(objs.map(t)); const done = new Set();
-        // a section is covered by a question that QUOTES it (where its fact really is); the section of the question's objective counts only when its quotes name none
-        const ps = q.analysis.page_sections || {}, oById = Object.fromEntries(q.analysis.objectives.map((o) => [o.id, o]));
-        acc.forEach((c) => { const ks = (c.evidence || []).map((e) => ps[e.page]).filter((k) => k && all.has(k)); if (ks.length) ks.forEach((k) => done.add(k)); else if (oById[c.objective_id]) done.add(t(oById[c.objective_id])); });
-        const missing = [...new Set(objs.filter((o) => !done.has(t(o))).map((o) => o.section_label || o.statement))].slice(0, 4);
-        // SPREAD: the sections asked reach from the start of the lecture to its end (the first within its first tenth, the last within its last tenth, no gap wider than a
-        // quarter of it) - said on the quiz's page only when true
-        const seq = [...new Set(objs.map(t))], at = seq.map((k, i) => (done.has(k) ? i : -1)).filter((i) => i >= 0), edge = Math.max(1, Math.round(seq.length / 10));
-        const spread = at.length >= 2 && at[0] < edge && at[at.length - 1] >= seq.length - edge && at.every((v, i) => !i || v - at[i - 1] <= Math.max(2, Math.ceil(seq.length / 4)));
-        return { covered: [...done].filter((k) => all.has(k)).length, total: all.size, missing, spread }; })(),
+      section_coverage:coverageFor(q.analysis,src.pages,acc),
       objective_coverage: { numerator: objDone.size, denominator: q.analysis.objectives.length, definition: 'أهداف المصدر التي غطاها سؤال مُسلَّم واحد على الأقل.' }, dropped: res.dropped, stats: res.stats, excluded_pages: src.excluded, unsupported_types: q.plan.unsupported_types,
       flagged: q.questions.filter((x) => x.review_status === 'flagged').length, extra: acc.filter((c) => c.extra).length, local_filled: rules ? 0 : acc.filter((c) => c.local).length,
       shortfall: acc.length < want ? (quotaHit ? { requested: want, possible: acc.length, quota: true, reason: 'نفدت حصة Claude في حسابك قبل اكتمال العدد.', suggestions: [] } : (AI_ONLY && !rules && !askedOut ? { requested: want, possible: acc.length, can_complete: true,      // (Claude: what its checks refused - a repeat, another question's answer given away, a fact not on the slides - or the time ceiling; the quiz can be completed)
-        reason: res.stats && res.stats.topup_skipped_for_time ? 'بلغ إنشاء الكويز حدّه الأقصى من الوقت قبل اكتمال العدد.' : 'رفض فحص الجودة بقية ما كُتب (تكرار، أو كشف إجابة سؤال آخر، أو معلومة ليست في الشرائح).', suggestions: [] }
+        reason: (stop()==='deadline' || res.stats?.topup_skipped_for_time) ? 'بلغ إنشاء الكويز حدّه الأقصى من الوقت قبل اكتمال العدد.' : 'رفض فحص الجودة بقية ما كُتب (تكرار، أو كشف إجابة سؤال آخر، أو معلومة ليست في الشرائح).', suggestions: [] }
         : { requested: want, possible: acc.length, reason: 'سُئل عن كل معلومة في هذا النطاق مرة، ولا يُكرَّر سؤال ولا تُعاد صياغة جملة لإكمال العدد.', suggestions: ['لزيادة العدد: وسّع نطاق الصفحات أو أضف لكتشرًا آخر.'] })) : q.plan.shortfall, generator: rules ? LOCAL_LABEL : H.generatorLabel, prompt_version: rules ? 'rules-1.0' : 'web-p1.0' };
+    diag.stop=acc.length>=want?'completed':(diag.stop||stop()||(res.stats?.topup_skipped_for_time?'deadline':'quality_or_scope'));if(AI_ONLY&&!rules)q.report.run_diagnostics=diag;
     q.report.timing = timing; if (quotaHit) q.report.quota = true; if (!rules && acc.length < want && (quotaHit || (AI_ONLY && !askedOut))) q.report.can_complete = true;      // (short of the count for any reason: «أكمل الأسئلة الناقصة» writes only what is missing - the student never has to accept fewer)      // its checkpoint is kept: «أكمل الأسئلة الناقصة» writes only what is missing once the quota is back
     if (res.outcomes) q.report.forms = { density: dens, first_attempts: res.outcomes.length, as_suggested: res.outcomes.filter((o) => o.ok).length, tips: (q.plan.slots || []).filter((s) => s.form_tip).length };      // (internal) how the suggested forms fared
     const allLocal = !rules && acc.length > 0 && acc.every((c) => c.local);      // the AI contributed no usable question: this IS a local quiz, and it says so
     if (allLocal) { q.settings.generator = 'rules'; q.fallback = { from: 'claude', reason: 'لم ينتج الذكاء الاصطناعي أي سؤال اجتاز التحقق من المصدر' }; q.report.generator = LOCAL_LABEL; q.report.prompt_version = 'rules-1.0'; }
-    q.generator = rules || allLocal ? LOCAL_LABEL : H.generatorLabel; q.status = q.questions.length ? 'ready' : 'insufficient'; q.error = q.questions.length ? null : 'لم ينجح أي سؤال في اجتياز التحقق.'; q.progress_pct = 100;
-  } catch (e) { if (q.settings.generator === 'claude' && E.rules && aiUnavailable(e)) fb = e; else { q.status = 'failed'; q.error = jobErr(e); q.error_code = (e && e.code) || null; } }
-  finally { if (!fb) JOBS.delete(id); if (ck) ck.end(q.status === 'ready' && !(q.report && q.report.can_complete));      // (a quiz that did not finish keeps its latest checkpoint: «retry» takes up from it)
+    delete q.failed_run;q.generator = rules || allLocal ? LOCAL_LABEL : H.generatorLabel; q.status = q.questions.length ? 'ready' : 'insufficient'; q.error = q.questions.length ? null : 'لم ينجح أي سؤال في اجتياز التحقق.'; q.progress_pct = 100;
+  } catch (e) { if(runDiag){runDiag.stop=['deadline','quota','no_questions','storage_full'].includes(e?.code)?e.code:'failed';q.failed_run=runDiag;}
+    if(previous){q.status='ready';q.report=previous;q.error=null;q.report.last_completion_failed=true;}
+    else if (!AI_ONLY && q.settings.generator === 'claude' && E.rules && aiUnavailable(e)) fb=e; else { q.status = 'failed'; q.error = jobErr(e); q.error_code = (e && e.code) || null; } }
+  finally { if (ck) {try{await ck.end(q.status==='ready'&&!q.report?.can_complete,finalAccepted);}catch(e){if(q.report?.can_complete){q.report.can_complete=false;if(q.report.shortfall)q.report.shortfall.can_complete=false;q._unsaved=jobErr(e);}}}if(!fb)JOBS.delete(id);      // (a quiz that did not finish keeps its latest checkpoint: «retry» takes up from it)
     // a finished quiz whose save failed (the device's storage out of reach, or full) is NOT thrown away: it stays ready in this page - the student can solve it now -
     // and its save is tried again each time the quiz is read, until it is kept (quizOut)
     try { await touch(q); } catch (e) { if (q.status !== 'ready') throw e; q._unsaved = jobErr(e); progress({ stage: 'quiz', id: q.id, status: q.status }); } }
@@ -1231,7 +1269,7 @@ async function handle(method, path, qs, init) {
     // only the slides whose own text is too thin to carry a question are shown to Claude, and the reading of the lecture (loadSource) waits for them a short while
     const figs = kind !== 'ppt' && pages.figureImages && H.figuresReady ? figureCandidates(pages, kind) : [];
     if (kind !== 'ppt') keepSlideImages(id, pages, kind).catch(() => {});      // the slides as they look, for the explanation (this device)
-    if (figs.length && (await H.figuresReady().catch(() => false))) { const job = { t0: Date.now(), p: null }; job.p = readFigures(d, pages, figs).catch(() => {}).finally(() => FIGJOBS.delete(id)); FIGJOBS.set(id, job); }
+    if (figs.length && (await H.figuresReady().catch(() => false))) { const job = { t0: Date.now(), p: null, refs:figs.map(x=>x.page_no) }; job.p = readFigures(d, pages, figs).catch(() => {}).finally(() => FIGJOBS.delete(id)); FIGJOBS.set(id, job); }
     return J(docSummary(d));
   }
   if (path === '/api/documents') { const l = await listKind('doc'); for (const d of l) await unstick(d); gcPages(l); return J(l.sort((a, b) => b.created_at - a.created_at).map((d) => docSummary(d))); }
@@ -1255,7 +1293,7 @@ async function handle(method, path, qs, init) {
     if (!src.pages.length) return ER(422, 'no_readable_pages', 'لا توجد صفحات مقروءة في النطاق المختار.', { excluded: src.excluded });
     st.sources = b.sources.map((s) => ({ document_id: s.document_id, pages: s.pages || null })); st.field = E.detectField(src.pages.map((p) => p.text).join(' ')); const heur = E.support(src.pages.map((p) => p.text), st.field);
     const id = rid(); const doc = await getDoc(K.doc(b.sources[0].document_id));
-    const st0 = H.llmStats ? H.llmStats() : {}; const q = { kind: 'quiz', id, title: (b.title || doc.title).slice(0, 120), settings: st, status: 'draft', created_at: nowS(), updated_at: nowS(), timing: { t0: Date.now(), calls0: st0.calls || 0, waits0: st0.waits || 0, hidden0: hiddenNow() }, progress_pct: 0, source_preview: { readable_pages: src.pages.length, excluded_pages: src.excluded, words: heur._meta.words, type_support: typeSupportOut(heur) } };
+    const st0 = H.llmStats ? H.llmStats() : {}; const q = { kind: 'quiz', id, title: b.title?String(b.title).slice(0,120):E.repairV1.shortTitle(doc.title), settings: st, status: 'draft', created_at: nowS(), updated_at: nowS(), timing: { t0: Date.now(), calls0: st0.calls || 0, waits0: st0.waits || 0, hidden0: hiddenNow() }, progress_pct: 0, source_preview: { readable_pages: src.pages.length, excluded_pages: src.excluded, words: heur._meta.words, type_support: typeSupportOut(heur) } };
     await putDoc(K.quiz(id), q); return J(await quizOut(q, true));
   }
   if (path === '/api/quizzes') return J(await Promise.all((await listKind('quiz')).sort((a, b) => b.created_at - a.created_at).map((q) => quizOut(q))));
@@ -1268,7 +1306,7 @@ async function handle(method, path, qs, init) {
     if (JOBS.has(q.id) || elsewhere(q.id)) return ER(409, 'busy', 'المعالجة جارية بالفعل.');
     const r = q.report || {}; if (q.status !== 'ready' || !r.can_complete || (q.questions || []).length >= ((q.plan && q.plan.requested) || 0)) return ER(409, 'complete', 'هذا الكويز مكتمل.');
     const c0 = await getDoc(K.ckpt(q.id)).catch(() => null); if (!c0 || !Array.isArray(c0.accepted)) return ER(409, 'cannot_complete', 'تعذّر إكمال هذا الكويز؛ أنشئ كويزًا جديدًا.');
-    q.timing = { ...(q.timing || {}), t0: Date.now(), calls0: H.llmStats ? H.llmStats().calls : 0, hidden0: 0, waits0: 0 }; q.progress_stage = 'drafting'; q.progress_pct = Math.round(100 * q.questions.length / q.plan.requested);
+    q.timing = { ...(q.timing || {}), t0: Date.now(), calls0: H.llmStats ? H.llmStats().calls : 0, hidden0: hiddenNow(), waits0: H.llmStats?.().waits||0 }; q.progress_stage = 'drafting'; q.progress_pct = Math.round(100 * q.questions.length / q.plan.requested);
     await startJob(q, 'generating', () => jobGenerate(q.id)); return J({ ok: true });
   }
   if ((m = path.match(/^\/api\/quizzes\/(\w+)\/(analyze|generate)$/))) {
@@ -1280,10 +1318,15 @@ async function handle(method, path, qs, init) {
     if (q.plan.feasible_count < q.plan.requested && !b.accept_reduced) return ER(409, 'shortfall', `المصدر يدعم ${q.plan.feasible_count} سؤالًا فقط من أصل ${q.plan.requested}. وافق على العدد الأقل أو وسّع المصدر.`, { shortfall: q.plan.shortfall });
     await startJob(q, 'generating', () => jobGenerate(q.id)); return J({ ok: true });
   }
+  if ((m=path.match(/^\/api\/quizzes\/(\w+)\/diagnostics$/))&&method==='GET'){
+    const q=await getDoc(K.quiz(m[1]));if(!q)return ER(404,'not_found','الكويز غير موجود.');
+    return J(E.repairV1.viewerDiagnostics(q.failed_run?{...q,report:{...(q.report||{}),requested:q.plan?.requested,delivered:q.questions?.length||0,run_diagnostics:q.failed_run,timing:q.timing}}:q)); // own local/account store, manual export; no slide, student, question, raw error, or identifier.
+  }
   if ((m = path.match(/^\/api\/quizzes\/(\w+)\/questions$/))) { const q = await getDoc(K.quiz(m[1])); return q ? J(q.questions || []) : ER(404, 'not_found', 'الكويز غير موجود.'); }
   if ((m = path.match(/^\/api\/quizzes\/(\w+)\/attempts$/))) {
     const q = await getDoc(K.quiz(m[1])); if (!q || q.status !== 'ready') return ER(409, 'not_ready', 'الكويز غير جاهز.'); let order = q.questions.map((x) => x.id); if (b.only_question_ids) order = order.filter((x) => b.only_question_ids.includes(x));
-    if (b.shuffle_questions) order.sort(() => Math.random() - .5); const optOrder = {}; q.questions.forEach((x) => { const ids = x.options.map((o) => o.id); if (b.shuffle_options !== false && q.settings.shuffle_options !== false && !allNumbers(x.options.map((o) => o.text))) ids.sort(() => Math.random() - .5); optOrder[x.id] = ids; });
+    if(b.shuffle_questions)order=E.repairV1.shuffle(order);const byId=new Map(q.questions.map(x=>[x.id,x]));
+    const optOrder=E.repairV1.attemptLayout(order.map(id=>byId.get(id)),b.shuffle_options??q.settings.shuffle_options??true);
     const tm = b.timer_minutes != null ? b.timer_minutes : q.settings.timer_minutes; const sim = !!b.sim && !!(pl && pl.owner && pl.devOwner);      /* المحاكي: an exam (no key until it ends) on the exam app's screen */
     const a = { kind: 'attempt', id: rid(), quiz_id: q.id, mode: sim ? 'exam' : (b.mode || q.settings.mode || 'practice'), ...(sim ? { sim: true } : {}), order, optOrder, answers: {}, idx: 0, elapsed: 0, status: 'in_progress', started: nowS(), updated: nowS(), timer: tm ? tm * 60 : null };
     await putDoc(K.att(a.id), a); return J(await attState(a));
@@ -1362,7 +1405,7 @@ async function handle(method, path, qs, init) {
       // «حدّث للجميع»: what the owner's quizzes taught the forms goes to every student's next quiz (the artifact's shared store; no new page version needed)
       if (path === '/api/dev/publish' && method === 'POST') { if (!H.sharedForms) return ER(501, 'unavailable', 'المشاركة غير متاحة في هذه النسخة.'); const own = await ownProfile();
         if (!own || !own.quizzes) return ER(409, 'nothing_learned', 'لم تتعلّم الصيغ شيئًا بعد: أنشئ كويزًا أو أكثر أولًا.');
-        const m = E.mergeProfiles(bakedProfile(), own); await H.sharedForms.set({ kind: 'fshared', v: 1, cells: m.cells, quizzes: own.quizzes, updated_at: nowS() }); return J({ ok: true, status: await devStatus() }); } }
+        const m = E.mergeProfiles(bakedProfile(), own); await H.sharedForms.set({ kind: 'fshared', v: 2, cells: m.cells, quizzes: own.quizzes, updated_at: nowS() }); return J({ ok: true, status: await devStatus() }); } }
     catch (e) { return ER(e && e.code === 'quota' ? 429 : 502, (e && e.code) || 'dev_failed', (e && e.message) || String(e)); }
     return ER(404, 'not_found', 'غير متاح.'); }
   if (path.startsWith('/api/admin')) return ER(403, 'forbidden', 'الإدارة غير متاحة في هذه النسخة.');
@@ -1390,5 +1433,5 @@ document.addEventListener('click', async (e) => {
 }, true);
 const setBanner = (p, n = 0) => { const b = document.getElementById('ce-banner'); if (!b) { if (n < 60) setTimeout(() => setBanner(p, n + 1), 50); return; } const t = H.bannerText ? H.bannerText(p) : ''; b.textContent = t; b.style.display = t ? '' : 'none'; };
 platform().then((p) => setBanner(p));
-window.QZ_API = { handle, platform, resetCache: () => forgetAll(), exportData, _sections: lectureSections, _source: loadSource, _affilLine: affilLine, _simgClose: async () => { (await simg()).close(); },      /* (tests: the browser closing the pictures' connection, as Safari does while the iPad sleeps) */ _preRead: preRead, _readForAI: readForAI, _deleting: () => [...DELETING, ...GONE] };
+window.QZ_API = { handle, platform, resetCache: () => forgetAll(), exportData, _sections: lectureSections, _coverage:coverageFor, _annotate:annotateSections, _checkpoint:checkpointer, _source: loadSource, _affilLine: affilLine, _simgClose: async () => { (await simg()).close(); },      /* (tests: the browser closing the pictures' connection, as Safari does while the iPad sleeps) */ _preRead: preRead, _readForAI: readForAI, _deleting: () => [...DELETING, ...GONE] };
 })();

@@ -12,7 +12,11 @@ const OLD = {"basic_recall": ["term from its meaning (options: four terms of the
 const ORDER = Object.keys(OLD);
 
 // 1) the forms
-for (const t of ORDER) { assert.deepStrictEqual(E.AI_FORMS[t].slice(0, 4), OLD[t], `the four forms of ${t} are untouched and in place`); }
+// (one form replaced, 29 Nov: «correct the claim … which corrected version matches the lecture» made stems that name the source and keys that echo the claim -
+//  the forms are counted by a stable id since then, so a replaced form starts its own record and the others keep theirs)
+const REPLACED = { critical_thinking: { 2: 'identify the decisive condition that makes a conclusion valid (options: four plausible conditions; one supported)' } };
+for (const t of ORDER) { const want = OLD[t].map((f, i) => (REPLACED[t] && REPLACED[t][i]) || f); assert.deepStrictEqual(E.AI_FORMS[t].slice(0, 4), want, `the four forms of ${t} are untouched and in place`); }
+assert(!Object.values(E.AI_FORMS).flat().some((f) => /matches the (?:lecture|source)/i.test(f)), 'no form asks a stem to name the source');
 const added = Object.fromEntries(ORDER.map((t) => [t, E.AI_FORMS[t].length - 4]).filter(([, n]) => n));
 assert.deepStrictEqual(added, { basic_recall: 3, application: 1, scenarios: 1 }, 'the forms the real exams asked for, appended: ' + JSON.stringify(added));
 for (const t of ORDER) for (const f of E.AI_FORMS[t]) assert(/\(options: [^)]*\)$/.test(f), 'every form says what its options are: ' + f);
