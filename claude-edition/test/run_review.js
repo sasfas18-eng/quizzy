@@ -1,0 +1,25 @@
+// node claude-edition/test/run_review.js <dist> <pdf> — THE OWNER'S DETAILED REPORT: on each quiz the owner (only) sees the run in full (time, requests, drafts,
+// why each was refused, what was repaired) and a button that sends the quiz to Claude (comments.sendToClaude): the request names the quiz in the page's own store
+// (data/users/me/quiz_<id>) and asks for a review, repairs and a publish to the owner's link only. A student sees none of it.
+const { chromium } = require('playwright'); const http = require('http'), fs = require('fs'), path = require('path'); const assert = require('assert');
+const [dist, pdf] = process.argv.slice(2), testDir = __dirname; const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2' };
+const srv = http.createServer((q, r) => { let f = path.join(dist, decodeURIComponent(q.url.split('?')[0])); if (f.endsWith('/')) f += 'index.html'; fs.readFile(f, (e, d) => { if (e) { r.writeHead(404); r.end(); return; } r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(d); }); });
+(async () => { srv.listen(8798); const b = await chromium.launch();
+  for (const [who, query] of [['owner', ''], ['student', '?notowner']]) {
+    const p = await b.newPage({ viewport: { width: 1280, height: 900 } }); const errs = []; p.on('pageerror', (e) => errs.push(e.message));
+    await p.addInitScript({ path: path.join(testDir, 'shim.js') }); await p.addInitScript('if (!sessionStorage.getItem("c")) { localStorage.clear(); sessionStorage.setItem("c", "1"); }');
+    if (who === 'owner') await p.addInitScript(`window.__comments = []; const iv = setInterval(() => { const c = window.claude; if (!c || c.__cm) return; c.__cm = 1; clearInterval(iv); const use = c.use.bind(c);
+      c.use = async (n) => n === 'comments' ? { canSendToClaude: async () => 'available', anchorFor: async () => ({ path: 'x', x: 0, y: 0 }), sendToClaude: async (t) => { window.__comments.push(t); return { threadId: 't1', commentId: 'c1' }; } } : use(n); }, 1);`);
+    await p.goto('http://localhost:8798/' + query + '#/files'); await p.setInputFiles('#file', pdf); await p.waitForSelector('table', { timeout: 30000 });
+    await p.waitForFunction(() => !/قيد القراءة/.test(document.body.textContent), null, { timeout: 60000 });
+    await p.click('tbody tr a.fquiz'); await p.waitForSelector('#create-quiz'); await p.click('.chips button:text-is("10")'); await p.click('#create-quiz');
+    await p.waitForSelector('h2:has-text("جاهز للحل")', { timeout: 90000 });
+    const n = await p.locator('#owner-review').count();
+    if (who === 'student') { assert.strictEqual(n, 0, 'a student sees no detailed report'); console.log('student: no detailed report, no send button'); }
+    else { assert.strictEqual(n, 1, 'the owner has the detailed report'); await p.click('#owner-review > summary'); const txt = await p.textContent('#owner-review');
+      assert(/المسودات/.test(txt) && /طلبات Claude/.test(txt), 'its rows'); await p.click('#send-review'); await p.waitForFunction(() => /أُرسل/.test(document.querySelector('#review-status').textContent), null, { timeout: 10000 });
+      const sent = await p.evaluate(() => window.__comments); assert.strictEqual(sent.length, 1); const t = sent[0].text; assert(/data\/users\/me\/quiz_\w+/.test(t) && /رابط المالك فقط/.test(t) && Buffer.byteLength(t) < 4096, 'the request names the quiz in the store: ' + t);
+      const q = await p.evaluate(async () => { const id = location.hash.split('/')[2]; return (await (await fetch('/api/quizzes/' + id)).json()).report; });
+      const withDraft = (q.dropped || []).filter((d) => d.draft).length; console.log(`owner: detailed report (${(txt.match(/\n/g) || []).length} lines), sent to Claude (${Buffer.byteLength(t)} bytes): ${t.split('\n')[1]}; refused slots with their draft: ${withDraft}/${(q.dropped || []).length}`); }
+    assert.deepStrictEqual(errs, []); await p.close(); }
+  await b.close(); srv.close(); })().catch((e) => { console.error(e); process.exit(1); });

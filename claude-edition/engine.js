@@ -1080,7 +1080,9 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
   const pagePositions = new Map(pagesList.map((p,i) => [p.ref, i + 1]));
   const multipleDocuments = new Set(pagesList.map(p => String(p.ref).replace(/p\d+$/i, ''))).size > 1;
   const pages = Object.fromEntries(pagesList.map((p) => [p.ref, p.text])); const ctx = { pages, field: st.field, language: st.language, allowExternal: st.external_mode === 'supplement', sourceAr: arRatio(pagesList.slice(0, 10).map((p) => p.text).join(' ')) > .4 };
-  const acc = [], dropped = [], stats = { drafted: 0, rejected_validation: 0, rejected_verifier: 0, rejected_duplicate: 0, rejected_leak: 0, unwritable: 0, retries: 0 }, fb = {}; let pending = plan.slots.slice();
+  const acc = [], dropped = [], stats = { drafted: 0, rejected_validation: 0, rejected_verifier: 0, rejected_duplicate: 0, rejected_leak: 0, unwritable: 0, retries: 0 }, fb = {};
+  // the last draft of each slot that was refused, short (the owner's review reads what was refused and why, not only the reason)
+  const drafts = {}, brief = (c, codes) => ({ stem: String(c.stem || '').slice(0, 160), options: (c.options || []).map((o) => String(o).slice(0, 70)), key: c.correct_index, codes: (codes || []).slice(0, 4) }); let pending = plan.slots.slice();
   const tries = {}, early = new Set(); let okSeen = 0;
   // (the development track) how each suggested form fared on its FIRST attempt: written as suggested and passed every check, or failed - and why. A retry (with its
   // feedback), a reinforcement slot (its angle steers the form) and a failure of the checking service itself say nothing about the form, and are not recorded.
@@ -1232,14 +1234,14 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
       for (const eb of res.errBatches || []) eb.batch.forEach((s) => { seenOut.add(s.slot); dropped.push({ slot: s.slot, qtype: s.qtype, reasons: ['خطأ في خدمة التوليد: ' + (eb.error.message || eb.error)], final: true }); });
       stats.drafted += res.survivors.length + res.rejected.length;
       for (const [s, reason] of res.unwritable) { stats.unwritable++; outcome(s, null, false, ['unfit']); if (opts.onRefused && !res.refusalsNoted) opts.onRefused(s.objective_id, s.qtype, reason); if (!early.has(s.slot)) dropped.push({ slot: s.slot, qtype: s.qtype, final: true, reasons: [reason] }); else dropped.push({ slot: s.slot, qtype: s.qtype, final: true, replaced: true, reasons: [reason] }); }
-      for (const [s, key, msgs, fams, c, codes] of res.rejected) { stats[key]++; outcome(s, c, false, fams); why[s.slot] = codes || [key]; fb[s.slot] = msgs;
+      for (const [s, key, msgs, fams, c, codes] of res.rejected) { stats[key]++; outcome(s, c, false, fams); why[s.slot] = codes || [key]; fb[s.slot] = msgs; if (c) drafts[s.slot] = brief(c, codes || [key]);
         // AN ORDERING THAT FAILED ITS FORMAT is written as another type (the same slot was written again and again as an ordering: 11 of 146 drafts in a real quiz) - once
         // its first attempt is recorded, so what the forms learn still reads «sequence»
         if (c && c.qtype === 'sequence' && (codes || []).some((x) => /^sequence_/.test(x))) { s.qtype = 'mechanisms'; s.shape = (AI_FORMS.mechanisms || [])[0]; delete s.form_tip; fb[s.slot] = msgs.concat('Write this slot as a mechanisms question (cause and effect, a step and its purpose), not an ordering.'); stats.sequence_switched = (stats.sequence_switched || 0) + 1; }
         requeue(s); }
       for (const [s, c, v] of res.survivors) { const vi = res.checks['q' + s.slot] || [];
-        if (decisive(vi)) { stats.rejected_verifier++; const dv = vi.filter((x) => x.severity === 'decisive'); dv.forEach((x) => { stats['rej_' + x.code] = (stats['rej_' + x.code] || 0) + 1; }); outcome(s, c, false, dv.map(famOf)); why[s.slot] = dv.map((x) => x.code); fb[s.slot] = dv.map((x) => x.message); requeue(s); }
-        else if (dupOf(c, base.concat(acc), c.extra) != null || leaks(c, base.concat(acc), c.extra, common, opts.giveOK) != null) { stats.rejected_duplicate++; outcome(s, c, false, ['repeat']); fb[s.slot] = ['تعارض مع سؤال معتمد في الدفعة نفسها.']; requeue(s, true); }
+        if (decisive(vi)) { stats.rejected_verifier++; const dv = vi.filter((x) => x.severity === 'decisive'); dv.forEach((x) => { stats['rej_' + x.code] = (stats['rej_' + x.code] || 0) + 1; }); outcome(s, c, false, dv.map(famOf)); why[s.slot] = dv.map((x) => x.code); drafts[s.slot] = brief(c, why[s.slot]); fb[s.slot] = dv.map((x) => x.message); requeue(s); }
+        else if (dupOf(c, base.concat(acc), c.extra) != null || leaks(c, base.concat(acc), c.extra, common, opts.giveOK) != null) { stats.rejected_duplicate++; outcome(s, c, false, ['repeat']); drafts[s.slot] = brief(c, ['repeat']); fb[s.slot] = ['تعارض مع سؤال معتمد في الدفعة نفسها.']; requeue(s, true); }
         else { const fx = vi.find((x) => x.fix); if (fx) c.explanation = fx.fix; c.issues = v.concat(vi).map((x) => (x.fix ? { code: x.code, message: x.message, severity: x.severity } : x)); outcome(s, c, true, []); acc.push(c); if (opts.onAccept) opts.onAccept(c); } }
     };
     const drain = () => { while (merged < batches.length && results[merged]) { mergeOne(results[merged]); results[merged] = null; merged++; progress(attempt === 1 ? 'drafting' : 'retrying', Math.min(100, Math.round(100 * acc.length / Math.max(1, want || plan.slots.length)))); } };
@@ -1262,6 +1264,7 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
   }
   pending.forEach((s) => dropped.push({ slot: s.slot, qtype: s.qtype, reasons: fb[s.slot] || ['فشل التحقق'], final: true }));
   stats.last_round_ms = Date.now() - tAttempt;      // how long its last round took (a top-up round of small requests takes about as long)
+  dropped.forEach((d) => { if (!d.draft && drafts[d.slot]) d.draft = drafts[d.slot]; });
   return { accepted: acc, dropped, stats, outcomes, why };
 }
 /* ONE STEP DEEPER than the owner's real exams (docs/EXAM-CALIBRATION.md): about DEEP of the questions add exactly one of these; the others are at the exam's level.

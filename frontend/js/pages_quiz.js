@@ -257,11 +257,41 @@ export async function quizPage(id) {
       if (downloads) { await downloads.save({ filename, data: blob }); toast('تم حفظ تقرير الأداء.'); return; }
       const href = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = href; a.download = filename; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(href), 2000);
     } catch (e) { toast(e.message, 'bad'); } } }, 'تنزيل تقرير الأداء'); }
+  // FOR THE OWNER ONLY: each quiz's full report (time, requests, drafts, why each was refused, what was repaired) and a button that sends the quiz to Claude. The
+  // Claude session watching this page reads the quiz from this page's own store (data/users/me/quiz_<id>: settings, analysis, questions, the refused drafts and why,
+  // every request's time), checks it from the reading to the last question, repairs and develops the engine, tests, publishes to the owner's link and answers in the
+  // comment thread on the button. Nothing is sent without the owner's press; students never see any of it.
+  const reviewText = (q) => { const r = q.report || {}, s = r.stats || {}, tm = r.timing || {};
+    return ['راجع هذا الكويز من أوله لآخره، وأصلح وطوّر دون أن تسألني.', `الكويز: «${String(q.title || '').slice(0, 80)}» - المعرّف ${q.id}`,
+      `بياناته في قاعدة هذا الرابط: data/users/me/quiz_${q.id} (الإعدادات، التحليل والأقسام، الأسئلة، المرفوض ومسوداته وأسبابه، توقيت كل طلب)، وصفحات الملف في page_ و doc_.`,
+      `أرقام سريعة: ${r.delivered ?? '?'} من ${r.requested ?? '?'} سؤالًا، ${Math.round((tm.total_ms || 0) / 1000)} ث، ${s.drafted ?? '?'} مسودة، ${tm.calls ?? '?'} طلبًا، الحالة ${q.status}.`,
+      'المطلوب: افحص القراءة والأقسام، الأسئلة والمفاتيح والخيارات والشرح، ما رُفض ولماذا، والسرعة؛ أصلح ما تجده في المحرك واختبره، ثم انشر على رابط المالك فقط (لا رابط الطلاب)، ورد هنا بملخص قصير.'].join('\n'); };
+  function ownerReview(q) { if (!(state.caps?.dev || state.caps?.sim)) return null; const r = q.report || {}, s = r.stats || {}, tm = r.timing || q.timing || {};
+    const sec = (ms) => (ms == null ? '-' : `${num(Math.round(ms / 1000))} ث`), n = (v) => (v == null ? '-' : num(v));
+    const rows = [['المطلوب / المسلَّم', `${n(r.requested)} / ${n(r.delivered)}`], ['الوقت الكلي', sec(tm.total_ms)], ['فهم اللكتشر', sec(tm.analysis_ms)], ['كتابة الأسئلة وفحصها', sec(tm.generation_ms)],
+      ['طلبات Claude', n(tm.calls)], ['المسودات', n(s.drafted)], ['رفضها الفحص الثابت', n(s.rejected_validation || 0)], ['رفضها المدقق', n(s.rejected_verifier || 0)], ['تكرار / كشف إجابة', `${n(s.rejected_duplicate || 0)} / ${n(s.rejected_leak || 0)}`],
+      ['رفض Claude كتابتها', n(s.unwritable || 0)], ['أُصلحت خياراتها', n(s.options_rewritten || 0)], ['أُصلح اقتباسها', n(s.evidence_fixed || 0)], ['أسئلة عليها ملاحظة', n(r.flagged || 0)]];
+    const rej = Object.entries(s).filter(([k, v]) => /^rej_/.test(k) && v > 0).sort((a, b) => b[1] - a[1]);
+    const drops = (r.dropped || []).filter((d) => d.final && !d.replaced);
+    const status = h('div', { class: 'small muted', id: 'review-status' });
+    const btn = h('button', { class: 'btn small primary', id: 'send-review', onclick: async () => { btn.disabled = true; status.textContent = 'يُرسل…';
+      try { const c = window.claude && window.claude.use ? await window.claude.use('comments') : null; if (!c) throw Object.assign(new Error(''), { code: 'off' });
+        const can = await c.canSendToClaude().catch(() => 'off'); if (can !== 'available') throw Object.assign(new Error(''), { code: can });
+        await c.sendToClaude({ anchor: await c.anchorFor(btn), text: reviewText(q) }); status.textContent = 'أُرسل. يراجعه Claude الآن ويرد في خيط التعليق على هذا الزر.'; }
+      catch (e) { btn.disabled = false; const code = e && e.code;
+        status.textContent = code === 'no_session' ? 'لا توجد جلسة Claude متصلة بهذه الصفحة الآن.' : code === 'consent_required' ? 'لم يُرسل: اسمح لكويزي بالتعليق باسمك ثم اضغط مرة أخرى.'
+          : code === 'rate_limited' ? 'أُرسل طلب قبل قليل؛ انتظر قليلًا ثم أعد.' : ['off', 'writers_only', 'forbidden', 'not_granted', 'capability_disabled', 'capability_removed'].includes(code) ? 'الإرسال إلى Claude غير متاح في هذه النسخة.'
+          : 'تعذّر الإرسال: ' + ((e && e.message) || code || ''); } } }, 'أرسل لـ Claude: راجع وأصلح وطوّر');
+    return h('details', { class: 'card', id: 'owner-review' }, h('summary', {}, 'التقرير المفصّل (لك فقط)'),
+      h('table', { class: 'small' }, h('tbody', {}, rows.map(([k, v]) => h('tr', {}, h('th', {}, k), h('td', {}, v))))),
+      rej.length ? h('p', { class: 'small' }, 'أسباب الرفض: ', h('bdi', { dir: 'ltr' }, rej.map(([k, v]) => `${k.slice(4)} ×${v}`).join(' · '))) : null,
+      drops.length ? h('details', {}, h('summary', {}, `خانات لم يُكتب لها سؤال (${num(drops.length)})`), h('ul', { class: 'small' }, drops.slice(0, 60).map((d) => h('li', {}, h('bdi', { dir: 'auto' }, `#${d.slot} ${d.qtype || ''}: ${String((d.reasons || [])[0] || '').slice(0, 160)}`))))) : null,
+      h('div', { class: 'row' }, btn, q.diagnostics_available || r.run_diagnostics ? diagnosticsButton(q) : null), status); }
   function failureView(q) {
     const msg = q.error || (q.plan && !q.plan.feasible_count ? 'المحتوى في هذا النطاق لا يكفي لأي سؤال موثّق بالمصدر.' : 'سبب غير معروف');
     const tips = (q.plan && q.plan.shortfall && q.plan.shortfall.suggestions) || [];
     const src = q.settings && q.settings.sources && q.settings.sources[0];
-    return h('div', {}, q.diagnostics_available ? diagnosticsButton(q):null, h('div', { class: 'alert ' + (q.status === 'insufficient' || q.status === 'planned' ? 'warn' : 'bad') }, h('strong', {}, q.status === 'insufficient' || q.status === 'planned' ? 'المصدر لا يكفي: ' : 'فشلت المعالجة: '), msg),
+    return h('div', {}, ownerReview(q) || (q.diagnostics_available ? diagnosticsButton(q) : null), h('div', { class: 'alert ' + (q.status === 'insufficient' || q.status === 'planned' ? 'warn' : 'bad') }, h('strong', {}, q.status === 'insufficient' || q.status === 'planned' ? 'المصدر لا يكفي: ' : 'فشلت المعالجة: '), msg),
       tips.length ? h('div', { class: 'alert info' }, tips.join(' ')) : null,
       h('div', { class: 'card' }, h('h3', {}, 'ماذا تفعل الآن؟'), h('ul', {},
         q.error_code === 'not_granted' ? h('li', {}, 'اسمح لكويزي باستخدام Claude ثم يبدأ الكويز من جديد. ', h('button', { class: 'btn small primary', id: 'perm-allow', onclick: () => allowClaude(q) }, 'السماح لـClaude')) : null,
@@ -306,7 +336,7 @@ export async function quizPage(id) {
             : r.delivered < c.total ? `يغطي الكويز ${arSec(c.covered)} من ${num(c.total)} في المحاضرة${c.spread ? '، موزّعة عليها من أولها لآخرها' : ''}. لتغطيتها كلها أنشئ كويزًا من ${arQ(c.total)} أو أكثر.`
             : `يغطي الكويز ${arSec(c.covered)} من ${num(c.total)} في المحاضرة.`;
           return h('div', { class: 'small muted', id: 'coverage-note' }, line, c.covered < c.total && miss.length ? h('details', { id: 'coverage-missing' }, h('summary', {}, 'الأقسام التي لم يُسأل عنها'), h('ul', {}, miss.map((n) => h('li', {}, h('bdi', { dir: 'auto' }, n))))) : null); })(),
-        r.run_diagnostics ? diagnosticsButton(q) : null,
+        ownerReview(q) || (r.run_diagnostics ? diagnosticsButton(q) : null),
         h('div', { class: 'row' }, resume, startBtn, simBtn, dl,
           h('a', { class: 'btn', href: `/api/quizzes/${q.id}/pdf?answer_key=false`, download: '' }, '⬇ PDF بدون مفتاح'),
           h('a', { class: 'btn', href: `#/cards?doc=${st.sources[0].document_id}` }, 'بطاقات المراجعة'), h('button', { class: 'btn', onclick: () => bank(q) }, 'بنك الأسئلة'),
