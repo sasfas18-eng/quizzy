@@ -57,7 +57,18 @@ async function getMany(keys) {
   if (miss.length) { const st = await store(); if (st.getMany) Object.assign(out, await st.getMany(miss)); else for (const k of miss) { const v = await st.get(k); if (v) out[k] = v; } miss.forEach((k) => out[k] && cache.set(k, out[k])); }
   return out;
 }
-const K = { doc: (id) => 'doc_' + id, page: (id, n) => `page_${id}_${n}`, quiz: (id) => 'quiz_' + id, att: (id) => 'att_' + id, card: (id) => 'card_' + id, ckpt: (id) => 'ckpt_' + id };
+const K = { doc: (id) => 'doc_' + id, page: (id, n) => `page_${id}_${n}`, quiz: (id) => 'quiz_' + id, att: (id) => 'att_' + id, card: (id) => 'card_' + id, ckpt: (id) => 'ckpt_' + id, diag: (id) => 'diag_' + id };
+/* THE OWNER'S DIAGNOSTICS OF A QUIZ, in a document of their own (diag_<quiz id>; the quiz's own document - read by every list - stays as small as it was): for each
+ * run of the quiz (the last five), which code made it, every request to Claude (when, how long, how long it waited here first, characters sent and answered, its
+ * attempt), the errors Claude answered with, how many requests the account answers at once, the drafts refused in full (with the question each repeats or gives
+ * away), the stages, why the run stopped - and the errors the page itself met. The owner's «send to Claude» points at it. Owner only; nothing is sent anywhere. */
+const PAGE_ERRS = [];
+if (typeof window !== 'undefined' && window.addEventListener) { const note = (m) => { PAGE_ERRS.push([Math.round(Date.now() / 1000), String(m || '').slice(0, 240)]); if (PAGE_ERRS.length > 30) PAGE_ERRS.shift(); };
+  window.addEventListener('error', (e) => note(e && (e.message || (e.error && e.error.message)))); window.addEventListener('unhandledrejection', (e) => note('unhandled: ' + ((e && e.reason && (e.reason.message || e.reason.code)) || e.reason))); }
+const BUILD = () => (typeof window !== 'undefined' && window.QZ_BUILD) || 'dev';
+async function saveDiag(q, run) { try { const pl = await platform(); if (!(pl && pl.owner && pl.devOwner !== false)) return;
+    const old = await getDoc(K.diag(q.id)).catch(() => null); const runs = ((old && old.runs) || []).concat(run).slice(-5);
+    await putDoc(K.diag(q.id), { kind: 'diag', id: q.id, quiz_id: q.id, title: q.title, updated_at: nowS(), runs }); } catch (_) { /* diagnostics never stand in a quiz's way */ } }
 async function listKind(kind) { let raw;
   if (MEMO_KINDS.has(kind)) { const c = LISTS.get(kind);
     if (c && Date.now() - c.at < LIST_TTL) raw = await c.p;
@@ -1075,7 +1086,7 @@ function coverageFor(analysis,pages,acc){
   return {basis:native?'headings':'objectives',covered:done.size,total:names.size,missing:keys.filter(k=>!done.has(k)).map(k=>names.get(k)),spread:at.length>=2&&at[0]<edge&&at.at(-1)>=keys.length-edge&&at.every((v,i)=>!i||v-at[i-1]<=Math.max(2,Math.ceil(keys.length/4)))};
 }
 async function jobGenerate(id) {
-  const q = await getDoc(K.quiz(id)); if (!q) { JOBS.delete(id); return; } JOBS.set(id, { stage: 'drafting', pct: 5 }); let fb=null, ck=null, finalAccepted=null, runDiag=null, autoMore=false;const previous=q.status==='generating'&&q.report?.can_complete&&q.questions?.length?q.report:null;const history=(q.report?.run_diagnostics?.history||[]).slice(-7);if(q.report?.delivered!=null)history.push({delivered:q.report.delivered,total_ms:q.report?.timing?.total_ms??null,drafted:q.report?.stats?.drafted??null,calls:q.report?.timing?.calls??null,stop:q.report?.run_diagnostics?.stop||null,eased:!!q.report?.stats?.giveaway_eased});      // (each earlier run of this quiz, for the owner's report: its time, drafts, requests and why it stopped)
+  const q = await getDoc(K.quiz(id)); if (!q) { JOBS.delete(id); return; } JOBS.set(id, { stage: 'drafting', pct: 5 }); let fb=null, ck=null, finalAccepted=null, runDiag=null, autoMore=false, diagRun=null;const previous=q.status==='generating'&&q.report?.can_complete&&q.questions?.length?q.report:null;const history=(q.report?.run_diagnostics?.history||[]).slice(-7);if(q.report?.delivered!=null)history.push({delivered:q.report.delivered,total_ms:q.report?.timing?.total_ms??null,drafted:q.report?.stats?.drafted??null,calls:q.report?.timing?.calls??null,stop:q.report?.run_diagnostics?.stop||null,eased:!!q.report?.stats?.giveaway_eased});      // (each earlier run of this quiz, for the owner's report: its time, drafts, requests and why it stopped)
   try {
     const tG = Date.now(); const src0 = await loadSource(q.settings.sources, { waitFigures: true }); const rules = q.settings.generator === 'rules' && !!E.rules && !AI_ONLY;
     const read = rules ? { src: src0, check: null, stats: null } : await readForAI(src0); const src = read.src;      // the same reading as the analysis (kept), so the plan's pages exist here
@@ -1122,6 +1133,12 @@ async function jobGenerate(id) {
         reason: (stop()==='deadline' || res.stats?.topup_skipped_for_time) ? 'بلغ إنشاء الكويز حدّه الأقصى من الوقت قبل اكتمال العدد.' : 'رفض فحص الجودة بقية ما كُتب (تكرار، أو كشف إجابة سؤال آخر، أو معلومة ليست في الشرائح).', suggestions: [] }
         : { requested: want, possible: acc.length, reason: 'سُئل عن كل معلومة في هذا النطاق مرة، ولا يُكرَّر سؤال ولا تُعاد صياغة جملة لإكمال العدد.', suggestions: ['لزيادة العدد: وسّع نطاق الصفحات أو أضف لكتشرًا آخر.'] })) : q.plan.shortfall, generator: rules ? LOCAL_LABEL : H.generatorLabel, prompt_version: rules ? 'rules-1.0' : 'web-p1.0' };
     diag.stop=acc.length>=want?'completed':(diag.stop||stop()||(res.stats?.topup_skipped_for_time?'deadline':'quality_or_scope'));if(AI_ONLY&&!rules)q.report.run_diagnostics=diag;
+    { const st = H.llmStats ? H.llmStats() : {}; const t0s = ((q.timing && q.timing.t0) || startGen) / 1000 - 5;
+      diagRun = { at: nowS(), build: BUILD(), stop: diag.stop, requested: want, delivered: acc.length, resumed_with: resume.length, timing: { total_ms: timing.total_ms, generation_ms: timing.generation_ms, analysis_ms: timing.analysis_ms, hidden_ms: timing.hidden_ms, calls: timing.calls },
+        stats: Object.fromEntries(Object.entries(res.stats || {}).filter(([, v]) => typeof v === 'number')), stages: diag.stages, slot_events: diag.slot_events,
+        log: (st.log || []).filter((x) => x[1] >= t0s).slice(-400), errs: (st.errs || []).filter((x) => x[2] >= t0s).slice(-60), host: { served: st.served ?? H.served ?? null, cap: st.cap ?? null, learned: st.learned ?? null, gen_lanes: H.genConcurrency || null, lanes: H.concurrency || null },
+        page_errors: PAGE_ERRS.slice(-20), settings: { count: q.settings.count, difficulty: q.settings.difficulty, language: q.settings.language }, dropped: res.dropped }; }
+    q.report.dropped = (res.dropped || []).map((d) => (d.draft ? { ...d, draft: { stem: String(d.draft.stem || '').slice(0, 160), codes: d.draft.codes, ...(d.draft.partner != null ? { partner: d.draft.partner } : {}) } } : d));      // (in full in diag_<id>)
     q.report.timing = timing; if (quotaHit) q.report.quota = true; if (!rules && acc.length < want && (quotaHit || (AI_ONLY && !askedOut))) q.report.can_complete = true;      // (short of the count for any reason: «أكمل الأسئلة الناقصة» writes only what is missing - the student never has to accept fewer)      // its checkpoint is kept: «أكمل الأسئلة الناقصة» writes only what is missing once the quota is back
     if (res.outcomes) q.report.forms = { density: dens, first_attempts: res.outcomes.length, as_suggested: res.outcomes.filter((o) => o.ok).length, tips: (q.plan.slots || []).filter((s) => s.form_tip).length };      // (internal) how the suggested forms fared
     const allLocal = !rules && acc.length > 0 && acc.every((c) => c.local);      // the AI contributed no usable question: this IS a local quiz, and it says so
@@ -1135,12 +1152,14 @@ async function jobGenerate(id) {
       const s0 = H.llmStats ? H.llmStats() : {}; q.timing = { ...(q.timing || {}), t0: Date.now(), calls0: s0.calls || 0, waits0: s0.waits || 0, hidden0: hiddenNow() }; }      // (a new time window for the missing questions)
     else { q.status = q.questions.length ? 'ready' : 'insufficient'; q.error = q.questions.length ? null : 'لم ينجح أي سؤال في اجتياز التحقق.'; q.progress_pct = 100; }
   } catch (e) { if(runDiag){runDiag.stop=['deadline','quota','no_questions','storage_full'].includes(e?.code)?e.code:'failed';q.failed_run=runDiag;}
+    { const st = H.llmStats ? H.llmStats() : {}; const t0s = ((q.timing && q.timing.t0) || Date.now()) / 1000 - 5; diagRun = { at: nowS(), build: BUILD(), stop: (runDiag && runDiag.stop) || 'failed', error: String((e && e.message) || e).slice(0, 300), error_code: (e && e.code) || null, stages: runDiag && runDiag.stages, log: (st.log || []).filter((x) => x[1] >= t0s).slice(-400), errs: (st.errs || []).filter((x) => x[2] >= t0s).slice(-60), page_errors: PAGE_ERRS.slice(-20) }; }
     if(previous){q.status='ready';q.report=previous;q.error=null;q.report.last_completion_failed=true;}
     else if (!AI_ONLY && q.settings.generator === 'claude' && E.rules && aiUnavailable(e)) fb=e; else { q.status = 'failed'; q.error = jobErr(e); q.error_code = (e && e.code) || null; } }
   finally { if (ck) {try{await ck.end(q.status==='ready'&&!q.report?.can_complete,finalAccepted);}catch(e){if(q.report?.can_complete){q.report.can_complete=false;if(q.report.shortfall)q.report.shortfall.can_complete=false;q._unsaved=jobErr(e);}}}if(!fb && !autoMore)JOBS.delete(id);      // (a quiz that did not finish keeps its latest checkpoint: «retry» takes up from it; one that goes on by itself stays busy)
     // a finished quiz whose save failed (the device's storage out of reach, or full) is NOT thrown away: it stays ready in this page - the student can solve it now -
     // and its save is tried again each time the quiz is read, until it is kept (quizOut)
     try { await touch(q); } catch (e) { if (q.status !== 'ready') throw e; q._unsaved = jobErr(e); progress({ stage: 'quiz', id: q.id, status: q.status }); } }
+  if (diagRun) saveDiag(q, diagRun);      // (not awaited: the quiz is ready first)
   if (fb) return switchToLocal(id, fb, true);
   if (autoMore) return jobGenerate(id);
 }
@@ -1379,11 +1398,11 @@ async function handle(method, path, qs, init) {
     const ids = new Set((Array.isArray(b.ids) ? b.ids : []).map(String).filter((x) => /^\w+$/.test(x))); if (!ids.size) return ER(422, 'validation', 'لم يُحدَّد أي كويز.');
     return deleting([...ids], async () => { const [allAtt, found] = await Promise.all([listKind('attempt'), Promise.all([...ids].map((id) => getDoc(K.quiz(id))))]);
       const atts = allAtt.filter((a) => ids.has(a.quiz_id)).map((a) => K.att(a.id)), quizzes = found.filter(Boolean).map((q) => K.quiz(q.id));
-      await delMany([...atts, ...quizzes]); delMany(found.filter(Boolean).map((q) => K.ckpt(q.id))).catch(() => { /* there were none */ }); return J({ deleted: quizzes.length, attempts_deleted: atts.length }); });
+      await delMany([...atts, ...quizzes]); delMany(found.filter(Boolean).flatMap((q) => [K.ckpt(q.id), K.diag(q.id)])).catch(() => { /* there were none */ }); return J({ deleted: quizzes.length, attempts_deleted: atts.length }); });
   }
   if ((m = path.match(/^\/api\/quizzes\/(\w+)\/pdf$/))) return ER(501, 'pdf_unavailable', H.pdfMessage || 'تنزيل PDF غير متاح في هذه النسخة.');
   if ((m = path.match(/^\/api\/quizzes\/(\w+)$/))) { const q = await getDoc(K.quiz(m[1])); if (!q || (hidden(m[1]) && method !== 'DELETE')) return ER(404, 'not_found', 'الكويز غير موجود.');
-    if (method === 'DELETE') { await deleting([q.id], async () => delMany([...(await listKind('attempt')).filter((x) => x.quiz_id === q.id).map((a) => K.att(a.id)), K.quiz(q.id)])); delDoc(K.ckpt(q.id)).catch(() => { /* there was none */ }); return J({ ok: true }); }
+    if (method === 'DELETE') { await deleting([q.id], async () => delMany([...(await listKind('attempt')).filter((x) => x.quiz_id === q.id).map((a) => K.att(a.id)), K.quiz(q.id)])); delDoc(K.ckpt(q.id)).catch(() => { /* there was none */ }); delDoc(K.diag(q.id)).catch(() => { /* none */ }); return J({ ok: true }); }
     if (method === 'PATCH') {
       if (b.title) q.title = String(b.title).slice(0, 120);
       if (b.settings && ['claude', 'rules'].includes(b.settings.generator) && !JOBS.has(q.id) && q.status !== 'ready') { q.settings.generator = b.settings.generator; q.status = 'draft'; q.plan = null; q.analysis = null; q.error = null; }

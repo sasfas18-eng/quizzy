@@ -26,5 +26,8 @@ banner = """
 h = h.replace("</body>", banner + "\n</body>")
 # KaTeX (~280 KB) is loaded the first time a text with $…$ is shown (frontend/js/core.js typeset), as on the web edition - not on every visit (measured)
 h = h.replace('<script src="./vendor/katex/katex.min.js"></script>', '').replace('<script src="./vendor/katex/auto-render.min.js"></script>', '')
+import hashlib, datetime
+bid = hashlib.sha1(b"".join((out / f).read_bytes() for f in ("engine.js", "api-core.js", "host.js", "js/pages_quiz.js"))).hexdigest()[:8]
+h = h.replace("<head>", '<head>\n  <script>window.QZ_BUILD="' + bid + '";</script>', 1)      # which code made a quiz (the owner's report)
 idx.write_text(h)
-print("built", out)
+print("built", out, bid)

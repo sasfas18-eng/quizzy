@@ -267,7 +267,7 @@ export async function quizPage(id) {
     return { n: hist.length + 1, total: hist.reduce((a, x) => a + x.total_ms, 0) + (tm.total_ms || 0), hist }; };
   const reviewText = (q) => { const r = q.report || {}, s = r.stats || {}, tm = r.timing || {}, R = runsOf(q);
     return ['راجع هذا الكويز من أوله لآخره، وأصلح وطوّر دون أن تسألني.', `الكويز: «${String(q.title || '').slice(0, 80)}» - المعرّف ${q.id}`,
-      `بياناته في قاعدة هذا الرابط: data/users/me/quiz_${q.id} (الإعدادات، التحليل والأقسام، الأسئلة، المرفوض ومسوداته وأسبابه، توقيت كل طلب)، وصفحات الملف في page_ و doc_.`,
+      `بياناته في قاعدة هذا الرابط: data/users/me/quiz_${q.id} (الإعدادات، التحليل والأقسام، الأسئلة)، وتشخيص كل جولة في data/users/me/diag_${q.id} (نسخة الكود، كل طلب ووقته وانتظاره، أخطاء Claude والصفحة، المسودات المرفوضة كاملة ومع أي سؤال تعارضت)، وصفحات الملف في page_ و doc_.`,
       `أرقام سريعة: ${r.delivered ?? '?'} من ${r.requested ?? '?'} سؤالًا، الوقت الكلي ${Math.round(R.total / 1000)} ث في ${R.n} جولة (الأخيرة ${Math.round((tm.total_ms || 0) / 1000)} ث، ${s.drafted ?? '?'} مسودة، ${tm.calls ?? '?'} طلبًا)، الحالة ${q.status}.`,
       'المطلوب: افحص القراءة والأقسام، الأسئلة والمفاتيح والخيارات والشرح، ما رُفض ولماذا، والسرعة؛ أصلح ما تجده في المحرك واختبره، ثم انشر على رابط المالك فقط (لا رابط الطلاب)، ورد هنا بملخص قصير.'].join('\n'); };
   function ownerReview(q) { if (!(state.caps?.dev || state.caps?.sim)) return null; const r = q.report || {}, s = r.stats || {}, tm = r.timing || q.timing || {}, R = runsOf(q);

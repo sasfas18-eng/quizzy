@@ -20,6 +20,13 @@ const srv = http.createServer((q, r) => { let f = path.join(dist, decodeURICompo
       assert(/المسودات/.test(txt) && /طلبات Claude/.test(txt), 'its rows'); await p.click('#send-review'); await p.waitForFunction(() => /أُرسل/.test(document.querySelector('#review-status').textContent), null, { timeout: 10000 });
       const sent = await p.evaluate(() => window.__comments); assert.strictEqual(sent.length, 1); const t = sent[0].text; assert(/data\/users\/me\/quiz_\w+/.test(t) && /رابط المالك فقط/.test(t) && Buffer.byteLength(t) < 4096, 'the request names the quiz in the store: ' + t);
       const q = await p.evaluate(async () => { const id = location.hash.split('/')[2]; return (await (await fetch('/api/quizzes/' + id)).json()).report; });
+      // its diagnostics, in a document of their own: which code made it, every request (its wait, sizes, attempt), the account's state, the refused drafts in full
+      const dg = await p.evaluate(async () => { const id = location.hash.split('/')[2]; for (let i = 0; i < 50; i++) { const o = JSON.parse(localStorage.getItem('qz_shim_db') || '{}'); const d = o['data/users/u1/diag_' + id]; if (d) return d; await new Promise((r) => setTimeout(r, 100)); } return null; });
+      assert(dg && dg.runs && dg.runs.length === 1, 'the run is in diag_<id>'); const run = dg.runs[0];
+      assert(run.build && run.log.length > 0 && run.log.every((x) => x.length === 7), 'the build and each request with its wait, sizes and attempt: ' + JSON.stringify(run.log[0]));
+      assert(run.host && 'served' in run.host && Array.isArray(run.page_errors) && Array.isArray(run.dropped), 'the account state, the page errors, the refused drafts');
+      const quizDoc = await p.evaluate(() => { const id = location.hash.split('/')[2]; return JSON.stringify(JSON.parse(localStorage.getItem('qz_shim_db'))['data/users/u1/quiz_' + id]).length; });
+      console.log(`owner: diagnostics in their own document (build ${run.build}, ${run.log.length} requests, ${run.dropped.length} refused slots); the quiz document ${Math.round(quizDoc / 1024)} KB`);
       const withDraft = (q.dropped || []).filter((d) => d.draft).length; console.log(`owner: detailed report (${(txt.match(/\n/g) || []).length} lines), sent to Claude (${Buffer.byteLength(t)} bytes): ${t.split('\n')[1]}; refused slots with their draft: ${withDraft}/${(q.dropped || []).length}`); }
     assert.deepStrictEqual(errs, []); await p.close(); }
   await b.close(); srv.close(); })().catch((e) => { console.error(e); process.exit(1); });

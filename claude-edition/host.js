@@ -115,7 +115,7 @@ const gate = { cap: learned, busy: 0, ok: 0, q: [], pq: [], before: null };     
  * in a row for the same request (about 25 s of waiting), is treated as the quota: every request stops at once (the other lanes too, for a minute), the student is told
  * plainly, and the quiz is completed from the lecture's own text. The short waits before that are shown on the progress screen. */
 const QUOTA_RX = /quota|usage[_ ]?limit|limit[_ ]?(reached|exceeded)|exceeded|exhausted|out of (credits|messages|usage)|insufficient|billing/i;
-let quotaAt = 0, waitNote = null; const stats = { calls: 0, waits: 0, wait_ms: 0, log: [] };      // log: [task, start s, seconds] of every answered request (the quiz's own report keeps its part)
+let quotaAt = 0, waitNote = null; const stats = { calls: 0, waits: 0, wait_ms: 0, log: [], errs: [] };      // log: [task, start s, seconds] of every answered request (the quiz's own report keeps its part)
 function quotaError(cause) { quotaAt = Date.now(); if (gate.before != null) { gate.cap = learned = Math.max(gate.before, MIN_LANES); gate.before = null; remember(); }      // those refusals were the quota, not a limit
   const e = new Error('نفدت حصة Claude في حسابك الآن (أو بلغت حد الاستخدام المؤقت).'); e.code = 'quota'; e.cause = cause; return e; }
 /* THE VIEWER'S PERMISSION FOR CLAUDE: claude.ai asks it at the first request of a view, and that request WAITS while the viewer decides - a student who did not see
@@ -157,12 +157,12 @@ const llm = {
     let away = 0;      // waits for a lost connection (a request is not spent on them)
     for (let a = 0; a < 7; a++) {
       opts?.admit?.();if (!isOnline() && away < 3) { away++; await backOnline(120000); }
-      await acquire(!!(opts && (opts.onText || opts.priority))); let limited = false;try{opts?.admit?.();}catch(e){release();throw e;} stats.calls++;
+      const tq = Date.now(); await acquire(!!(opts && (opts.onText || opts.priority))); let limited = false;try{opts?.admit?.();}catch(e){release();throw e;} stats.calls++;
       const tc = Date.now(); asking++; if (!firstAsk) firstAsk = tc;
       try { const input = system + '\n\n' + prompt + '\n\nReturn ONLY one valid JSON value, no prose.', o = { modelTier: 'default', cache: false, ...(opts && opts.images && opts.images.length ? { images: opts.images } : {}) };
         // opts.onText: the answer is followed AS IT IS WRITTEN (the slide explanation shows its idea and points while the rest is still coming), then parsed whole
-        const r = opts && opts.onText && !noStream ? jsonOf((await p.sample(input, { ...o, onText: ({ text }) => opts.onText(text) })).text) : await p.sample.json(input, o); answered++; lastAnswer = Date.now(); permState = 'granted'; stats.log.push([task, Math.round(tc / 100) / 10, Math.round((Date.now() - tc) / 100) / 10]); if (stats.log.length > 400) stats.log.splice(0, 100); learnServed(tc); gate.before = null; ++gate.ok; if (gate.busy >= gate.cap && gate.cap < LANES && gate.ok >= (gate.cap < DEF_LANES ? 6 : 25)) { gate.cap++; learned = gate.cap; gate.ok = 0; remember(); } return r; }      // back to the measured limit after a few answers; beyond it, one more only after a long calm run
-      catch (e) { last = e;
+        const r = opts && opts.onText && !noStream ? jsonOf((await p.sample(input, { ...o, onText: ({ text }) => opts.onText(text) })).text) : await p.sample.json(input, o); answered++; lastAnswer = Date.now(); permState = 'granted'; stats.log.push([task, Math.round(tc / 100) / 10, Math.round((Date.now() - tc) / 100) / 10, Math.round((tc - tq) / 100) / 10, input.length, (() => { try { return JSON.stringify(r).length; } catch (_) { return 0; } })(), a]);      /* [task, start s, seconds, seconds waited here before it was sent, characters sent, characters answered, attempt] */ if (stats.log.length > 400) stats.log.splice(0, 100); learnServed(tc); gate.before = null; ++gate.ok; if (gate.busy >= gate.cap && gate.cap < LANES && gate.ok >= (gate.cap < DEF_LANES ? 6 : 25)) { gate.cap++; learned = gate.cap; gate.ok = 0; remember(); } return r; }      // back to the measured limit after a few answers; beyond it, one more only after a long calm run
+      catch (e) { last = e; stats.errs.push([task, (e && e.code) || 'error', Math.round(Date.now() / 100) / 10]); if (stats.errs.length > 100) stats.errs.splice(0, 50);
         // the answer followed as it is written was refused for a reason that is not the viewer's or the quota's: the same request without following it, and never followed again this visit
         if (opts && opts.onText && !noStream && !(e && STREAM_KEEP.has(e.code))) { noStream = true; a--; continue; }
         // a visitor of someone else's page whom claude.ai gives no Claude (not a permission they declined - that one has its own way back): their own copy is the way
@@ -201,7 +201,7 @@ window.QZ_HOST = {
   sharedForms: { get: () => sharedGet(SHARED_FORMS), set: (v) => sharedSet(SHARED_FORMS, v) },
   waitState: () => (offline ? { kind: 'offline' } : waitNote && waitNote.until > Date.now() ? { kind: 'busy', seconds: Math.ceil((waitNote.until - Date.now()) / 1000) } : !answered && asking > 0 && (permState === 'prompt' || (permState == null && firstAsk && Date.now() - firstAsk > 15000)) ? { kind: 'consent', sure: permState === 'prompt' } : null),      // (a viewer that cannot tell: after 15 s without a first answer, said as a possibility)
   lastAnswerAt: () => lastAnswer, claudePermission, managePermission, isVolatile: () => VOLATILE,
-  quotaSince: (t) => quotaAt >= t, llmStats: () => ({ ...stats, log: stats.log.slice() }),
+  quotaSince: (t) => quotaAt >= t, llmStats: () => ({ ...stats, log: stats.log.slice(), errs: stats.errs.slice(), served, cap: gate.cap, learned }),
   aiOnly: true,      /* every question, plan and analysis is Claude's: the local generator is not part of this edition */
   platform, store, llm, requireAuth: false, get concurrency() { return learned; }, get genConcurrency() { return Math.min(learned, Math.max(GEN_LANES, served + 2)); }, get served() { return served; }, _servedAtOnce: servedAtOnce, analysisChunkChars: 2500,      /* the lecture analysed in parts of ~2500 characters side by side: the planner waits for the slowest part, not for one long answer */ generatorLabel: 'claude (sample)',
   get aiMissingMessage() { return PL && PL.needCopy ? COPY_MSG : SIGNIN_MSG; },

@@ -1082,7 +1082,11 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
   const pages = Object.fromEntries(pagesList.map((p) => [p.ref, p.text])); const ctx = { pages, field: st.field, language: st.language, allowExternal: st.external_mode === 'supplement', sourceAr: arRatio(pagesList.slice(0, 10).map((p) => p.text).join(' ')) > .4 };
   const acc = [], dropped = [], stats = { drafted: 0, rejected_validation: 0, rejected_verifier: 0, rejected_duplicate: 0, rejected_leak: 0, unwritable: 0, retries: 0 }, fb = {};
   // the last draft of each slot that was refused, short (the owner's review reads what was refused and why, not only the reason)
-  const drafts = {}, brief = (c, codes) => ({ stem: String(c.stem || '').slice(0, 160), options: (c.options || []).map((o) => String(o).slice(0, 70)), key: c.correct_index, codes: (codes || []).slice(0, 4) }); let pending = plan.slots.slice();
+  const drafts = {}, stemOf = (slot) => { const x = base.concat(acc).find((y) => y.slot === slot) || checking.get(slot); return x ? String(x.stem || '').slice(0, 200) : null; };
+  const brief = (c, codes) => ({ stem: String(c.stem || '').slice(0, 400), options: (c.options || []).map((o) => String(o).slice(0, 160)), key: c.correct_index, codes: (codes || []).slice(0, 6),
+    quote: String(((c.evidence || [])[0] || {}).quote || '').slice(0, 220), page: ((c.evidence || [])[0] || {}).page || null, explanation: String(c.explanation || '').slice(0, 300),
+    ...(c._partner != null ? { partner: c._partner, partner_stem: stemOf(c._partner) } : {}) });      // (partner: the question it repeats or whose answer it gives away)
+  let pending = plan.slots.slice();
   const tries = {}, early = new Set(); let okSeen = 0;
   // (the development track) how each suggested form fared on its FIRST attempt: written as suggested and passed every check, or failed - and why. A retry (with its
   // feedback), a reinforcement slot (its angle steers the form) and a failure of the checking service itself say nothing about the form, and are not recorded.
@@ -1174,8 +1178,8 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
         if (why) v.push(iss('owner_evidence', why)); } let d;
       if (decisive(v) && llm.repairWeakOptions && v.filter((i) => i.severity === 'decisive').every((i) => OPT_FIX.has(i.code))) fixList.push([s, c, v]);      // (its options only: written again below)
       else if (decisive(v)) { v.filter(i=>i.severity==='decisive').forEach(i=>{stats['rej_'+i.code]=(stats['rej_'+i.code]||0)+1;}); const dv = v.filter((i) => i.severity === 'decisive'); res.rejected.push([s, 'rejected_validation', dv.map((i) => i.message), dv.map(famOf), c, dv.map((i) => i.code)]); }
-      else if ((d = dupOf(c, known, c.extra)) != null) res.rejected.push([s, 'rejected_duplicate', [`مكرر للسؤال ${d}: ${c.extra ? 'غيّر الحقيقة المسؤول عنها أو اتجاه السؤال (لا نسخة بصياغة أخرى).' : 'غيّر الحقيقة المقيسة وطريقة الاستدلال.'}`], ['repeat'], c]);
-      else if ((d = leaks(c, known, c.extra, common, opts.giveOK)) != null) res.rejected.push([s, 'rejected_leak', [`يكشف إجابة سؤال آخر (${d}). أعد الصياغة.`], ['repeat'], c]);
+      else if ((d = dupOf(c, known, c.extra)) != null && ((c._partner = d), true)) res.rejected.push([s, 'rejected_duplicate', [`مكرر للسؤال ${d}: ${c.extra ? 'غيّر الحقيقة المسؤول عنها أو اتجاه السؤال (لا نسخة بصياغة أخرى).' : 'غيّر الحقيقة المقيسة وطريقة الاستدلال.'}`], ['repeat'], c]);
+      else if ((d = leaks(c, known, c.extra, common, opts.giveOK)) != null && ((c._partner = d), true)) res.rejected.push([s, 'rejected_leak', [`يكشف إجابة سؤال آخر (${d}). أعد الصياغة.`], ['repeat'], c]);
       else res.survivors.push([s, c, v]); }
     if (fixList.length) { let fixed = []; try { fixed = await rewriteOptions(llm, fixList.map(([s, c, v]) => ({ id: 'q' + s.slot, c, problems: v.filter((i) => i.severity === 'decisive').map((i) => [i.code, i.message]) })), pages); } catch (_) { fixed = []; }
       fixList.forEach(([s, c, v], j) => { const dv = v.filter((i) => i.severity === 'decisive'), c2 = fixed[j]; const v2 = c2 ? validateQ(c2, ctx).concat(v.filter((i) => i.code === 'evidence_off_slot' || i.code === 'owner_evidence')) : null;      // (the evidence is unchanged: its own findings stand)
@@ -1241,7 +1245,7 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
         requeue(s); }
       for (const [s, c, v] of res.survivors) { const vi = res.checks['q' + s.slot] || [];
         if (decisive(vi)) { stats.rejected_verifier++; const dv = vi.filter((x) => x.severity === 'decisive'); dv.forEach((x) => { stats['rej_' + x.code] = (stats['rej_' + x.code] || 0) + 1; }); outcome(s, c, false, dv.map(famOf)); why[s.slot] = dv.map((x) => x.code); drafts[s.slot] = brief(c, why[s.slot]); fb[s.slot] = dv.map((x) => x.message); requeue(s); }
-        else if (dupOf(c, base.concat(acc), c.extra) != null || leaks(c, base.concat(acc), c.extra, common, opts.giveOK) != null) { stats.rejected_duplicate++; outcome(s, c, false, ['repeat']); drafts[s.slot] = brief(c, ['repeat']); fb[s.slot] = ['تعارض مع سؤال معتمد في الدفعة نفسها.']; requeue(s, true); }
+        else if ((c._partner = dupOf(c, base.concat(acc), c.extra) ?? leaks(c, base.concat(acc), c.extra, common, opts.giveOK)) != null) { stats.rejected_duplicate++; outcome(s, c, false, ['repeat']); drafts[s.slot] = brief(c, ['repeat']); fb[s.slot] = ['تعارض مع سؤال معتمد في الدفعة نفسها.']; requeue(s, true); }
         else { const fx = vi.find((x) => x.fix); if (fx) c.explanation = fx.fix; c.issues = v.concat(vi).map((x) => (x.fix ? { code: x.code, message: x.message, severity: x.severity } : x)); outcome(s, c, true, []); acc.push(c); if (opts.onAccept) opts.onAccept(c); } }
     };
     const drain = () => { while (merged < batches.length && results[merged]) { mergeOne(results[merged]); results[merged] = null; merged++; progress(attempt === 1 ? 'drafting' : 'retrying', Math.min(100, Math.round(100 * acc.length / Math.max(1, want || plan.slots.length)))); } };
