@@ -19,7 +19,7 @@ const ready = (p, timeout = 120000) => p.waitForSelector('h2:has-text("جاهز 
   srv.listen(8810); const b = await chromium.launch(); const errs = [];
   const ctx = await b.newContext({ viewport: { width: 390, height: 844 } }); await ctx.addInitScript({ path: path.join(__dirname, 'shim.js') }); await ctx.addInitScript({ content: RECORD });
   const p = await ctx.newPage(); p.on('pageerror', (e) => errs.push(e.message));
-  await p.goto('http://localhost:8810/?viewer&lat=150#/files'); await p.waitForSelector('#file', { state: 'attached', timeout: 20000 });
+  await p.goto('http://localhost:8810/?viewer&lat=150&slowverify&rejectsome#/files');      // (a round's questions are accepted together: three sent back make a second round, and the slow checks keep the quiz in its middle long enough to reload it, however fast it writes) await p.waitForSelector('#file', { state: 'attached', timeout: 20000 });
   await p.setInputFiles('#file', PDF); await p.waitForSelector('tbody tr a.fquiz', { timeout: 30000 }); await p.waitForFunction(() => !/قيد القراءة/.test(document.body.textContent), null, { timeout: 30000 });
 
   // 1) reloaded in the middle of the quiz
