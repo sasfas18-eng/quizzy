@@ -1509,7 +1509,9 @@ async function generateToCount(llm, plan, pagesList, st, progress, opts = {}) {
       // (Claude only) a round that brought nothing is tried ONCE more on fresh facts (its slots point at sentences no accepted question quotes) - the giveaway rule
       // is never eased to fill the count; a second empty round ends the rounds, and the quiz says what is missing («أكمل الأسئلة الناقصة»)
       if(opts.aiOnly && !all.stats.empty_round_retry && !(opts.stopReason&&opts.stopReason()) && [...pool].some(o=>!skip.has(o.id))){all.stats.empty_round_retry=1;continue;}
-      if (!opts.aiOnly && gave && !opts.giveOK && all.accepted.length < want) { opts = { ...opts, giveOK: true }; all.stats.giveaway_eased = 1; continue; } break; }
+      // ...then, the count before a giveaway, as a last resort: a round still empty for questions refused only for giving another's answer away is run once more with that
+      // rule eased (it becomes a remark on the question; every other check unchanged) - the count asked is delivered
+      if (gave && !opts.giveOK && all.accepted.length < want) { opts = { ...opts, giveOK: true }; all.stats.giveaway_eased = 1; continue; } break; }
   }
   if (judge.gaveUp) all.stats.cover_unaskable = judge.gaveUp.length;
   if (all.accepted.length > want) {            // exactly the count asked for: the surplus (from asking a little more) goes first among reinforcement questions that carry remarks, then the latest
