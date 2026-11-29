@@ -208,6 +208,7 @@ const ANT = new Set(); [['increase', 'decrease'], ['increase', 'reduce'], ['incr
   ['stimulates', 'inhibits'], ['stimulated', 'inhibited'], ['activates', 'inhibits'], ['excitatory', 'inhibitory'], ['dilation', 'constriction'], ['dilates', 'constricts'], ['vasodilation', 'vasoconstriction'], ['depolarization', 'repolarization'], ['contraction', 'relaxation'], ['contracts', 'relaxes'],
   ['inspiration', 'expiration'], ['influx', 'efflux'], ['positive', 'negative'], ['left', 'right'], ['superior', 'inferior'], ['anterior', 'posterior'], ['medial', 'lateral'], ['proximal', 'distal'], ['internal', 'external'], ['afferent', 'efferent'],
   ['sympathetic', 'parasympathetic'], ['systole', 'diastole'], ['systolic', 'diastolic'], ['acidosis', 'alkalosis'], ['hypertonic', 'hypotonic'], ['opens', 'closes'], ['opening', 'closure'], ['early', 'late'], ['fast', 'slow'], ['faster', 'slower'], ['shorter', 'longer'], ['maximum', 'minimum'], ['gain', 'loss'], ['hyperkalemia', 'hypokalemia'],
+  ['promotes', 'opposes'], ['favours', 'opposes'], ['favors', 'opposes'], ['passive', 'active'], ['passively', 'actively'], ['acidic', 'alkaline'], ['acid', 'alkali'],
   ['compatible','incompatible'], ['stable','unstable'], ['possible','impossible'], ['موجب','سالب'], ['داخل','خارج'], ['سريع','بطيء'], ['يزيد', 'يقلل'], ['زيادة', 'نقص'], ['ارتفاع', 'انخفاض'], ['أعلى', 'أقل'], ['تمدد', 'تضيق'], ['انقباض', 'انبساط'], ['شهيق', 'زفير'], ['يمين', 'يسار']].forEach(([a, b]) => { const x = stemW(a), y = stemW(b); ANT.add(x + '|' + y); ANT.add(y + '|' + x); });
 const ABS_W = /\b(?:always|never|all|none|every|only|completely|entirely|solely|exclusively|must|cannot|totally|absolutely)\b|دائمًا|دائما|أبدًا|أبدا|فقط|مطلقًا|جميع/i;
 // the same option twice, but for an article or a full stop («The thalamus» / «Thalamus»)
@@ -239,8 +240,11 @@ const repairV1 = (() => {
     let a=atom(range[1]),b=atom(range[2]);if(!a||!b)return null;
     if(a.dim==='count'&&b.dim!=='count')a={...a,k:b.k,dim:b.dim};if(b.dim==='count'&&a.dim!=='count')b={...b,k:a.k,dim:a.dim};
     const lo=a.v*a.k,hi=b.v*b.k;return a.dim===b.dim&&lo<=hi?{lo,hi,dim:a.dim,range:true}:null; }
+  const MULT={million:1e6,thousand:1e3,billion:1e9,'مليون':1e6,'ألف':1e3};
+  const loose=(t)=>{const m=digits(t).replace(/^(?:(?:about|approximately|approx\.?|nearly|around|حوالي|نحو|تقريبًا)\s+|[~≈]\s*)/i,'').match(/^([+-]?\d+(?:\.\d+)?)\s*(?:(million|thousand|billion|مليون|ألف)\s*)?([^\d\s][^\d]{0,20})?$/i);
+    return m?{v:+m[1]*(MULT[(m[2]||'').toLowerCase()]||1),u:(m[3]||'').trim().toLowerCase()}:null;};
   function numericOrder(texts){if(!Array.isArray(texts)||texts.length!==4)return null;let p=texts.map(parse);
-    if(p.some(x=>!x)){// The identical verbal frame may be stripped, never four unrelated phrases.
+    if(p.some(x=>!x)){const L=texts.map(loose);if(L.every(Boolean)&&new Set(L.map(x=>x.u)).size===1)return L.map((_,i)=>i).sort((a,b)=>L[a].v-L[b].v||a-b);      // (one unit, unknown to the parser: «500 mg/dl»…)// The identical verbal frame may be stripped, never four unrelated phrases.
       const split=texts.map(t=>digits(t).match(/^([\p{L}][\p{L}\s]{1,45}?)\s+(?=[+\-.\d])(.+)$/u));
       if(!split.every(Boolean)||new Set(split.map(m=>m[1].toLowerCase())).size!==1)return null;p=split.map(m=>parse(m[2]));}
     if(!p.every(x=>x&&x.dim===p[0].dim&&x.range===p[0].range))return null;
@@ -273,7 +277,7 @@ function validateQ(q, ctx) {
   if (opts.length !== 4 || opts.some((o) => !o)) { out.push(iss('options_count', 'يجب 4 خيارات غير فارغة.')); return out; }
   if (!Number.isInteger(ci) || ci < 0 || ci > 3) { out.push(iss('key_invalid', 'مفتاح غير صالح.')); return out; }
   if (!ctx.local) {
-    if (/\b(?:match(?:es)?|consistent with|as (?:described|stated) in)\s+(?:the|this)\s+(?:source|lecture|slides?)\b|(?:يطابق|تطابق|كما ورد في)\s+(?:المصدر|المحاضرة|الشرائح)/iu.test(stem)) out.push(iss('source_meta','اسأل عن الفكرة مباشرة دون الإشارة إلى المصدر.'));
+    if (/\b(?:planned discussion|(?:will be|are|is) (?:discussed|covered) in (?:this|the) (?:section|lecture)|part of the (?:planned )?(?:discussion|outline|lecture plan))\b|\b(?:match(?:es)?|consistent with|as (?:described|stated) in)\s+(?:the|this)\s+(?:source|lecture|slides?)\b|(?:يطابق|تطابق|كما ورد في)\s+(?:المصدر|المحاضرة|الشرائح)/iu.test(stem)) out.push(iss('source_meta','اسأل عن الفكرة مباشرة دون الإشارة إلى المصدر.'));
     const wc=x=>(x.match(/[\p{L}\p{N}]+/gu)||[]).length;
     if(wc(stem)>(['scenarios','critical_thinking','application','sequence'].includes(q.qtype)?70:38)||opts.some(o=>wc(o)>19))out.push(iss('wordy','اختصر معطيات لا يحتاجها الحل مع إبقاء المعطيات الفارقة.','minor'));
     const starts=opts.map(o=>norm(o).split(' ').slice(0,2).join(' '));
@@ -284,6 +288,13 @@ function validateQ(q, ctx) {
     if(kc && kc.dim==='count' && !kc.range && named.some(x=>x&&x.lo===kc.lo))out.push(iss('number_echo','قيمة المفتاح ظاهرة في السؤال؛ تحقق أنها معطى مطلوب وليست الحل.','minor'));
   }
   const n = opts.map(optKey); if (new Set(n).size < 4) out.push(iss('options_duplicate', 'خياران متطابقان.'));
+  { // THE KEY ALONE ECHOES THE STEM'S TERM IN ANOTHER FORM («The glomerulus … is best described as» - «The glomerular capillary tuft»: a real quiz): the one option
+    // that sounds like the question is picked without knowing it. (The same word repeated is not counted: «hormone» in a stem and in «parathyroid hormone». Claude's questions:
+    // the local generator's definitions name their term on purpose.)
+    const W = (t) => toks(t).filter((w) => w.length >= 7 && !/^\d/.test(w) && !QWORDS.has(w)), sw = W(stem), root = (w) => w.slice(0, 6);
+    const echo = (o) => W(o).filter((w) => sw.some((x) => x !== w && root(x) === root(w)));
+    if (!ctx.local && opts.length === 4 && !negated({ qtype: q.qtype, stem }) && echo(opts[ci]).length && opts.every((o, i) => i === ci || !W(o).some((w) => sw.some((x) => root(x) === root(w)))))
+      out.push(iss('testwise_cue', `The key alone echoes the stem's term («${echo(opts[ci])[0]}»): word the stem or the options so that no option is picked by its sound.`)); }
   if (keyInStem(stem, opts, ci)) out.push(iss('key_in_stem', `نص السؤال يكشف الإجابة: كلمات الخيار الصحيح «${opts[ci].slice(0, 60)}» (أو مشتقاتها) مذكورة في السؤال نفسه. صِف المفهوم دون أن تذكر اسمه أو كلمات الإجابة.`));
   if (opts.some((o) => ALLNONE.test(o))) out.push(iss('all_none_above', 'خيارات «كل ما سبق/لا شيء» غير مسموحة.'));
   if (opts.some((o) => META_OPT.test(o))) out.push(iss('meta_options', 'خيار يصف السؤال أو العبارة بدل أن يكون من محتوى المحاضرة: اكتب الخيارات مصطلحات أو قيمًا أو عبارات من مادة هذا القسم.'));
@@ -353,10 +364,10 @@ function validateQ(q, ctx) {
   if (q.uses_external && !ctx.allowExternal) out.push(iss('external_not_allowed', 'يستعين بمعلومة خارج المصدر.'));
   if ((q.explanation || '').trim().length < 25) out.push(iss('explanation_missing', 'التفسير مفقود أو قصير.'));
   if (q.qtype === 'not_except' && !NOTRX.test(stem)) out.push(iss('not_marker_missing', 'سؤال NOT/EXCEPT بلا صيغة نفي واضحة.'));
-  if (q.qtype === 'sequence') { const sets = opts.map((o) => [...new Set(o.replace(/[→>\-,،]/g, ' ').match(/\d+|[A-Za-z؀-ۿ]+/g) || [])].sort().join('|'));
+  if (q.qtype === 'sequence') { const sets = opts.map((o) => [...new Set(o.toLowerCase().replace(/[→>\-,،;]|\bthen\b/g, ' ').match(/\d+|[A-Za-z؀-ۿ]+/g) || [])].sort().join('|'));
     if (new Set(sets).size !== 1 || sets[0].split('|').length < 3) out.push(iss('sequence_options_invalid', 'خيارات الترتيب يجب أن تكون ترتيبات كاملة لنفس العناصر.'));
-    const chains = opts.every((o) => /→/.test(o) && /\p{L}{2}/u.test(o));      // the options ARE the orders of named steps («Lag → Log → …»): nothing to number in the stem
-    if (!chains && !/(?:^|\n)\s*[(\[]?\d+[)\].:]/.test(stem)) out.push(iss('sequence_items_missing', 'عناصر الترتيب غير مرقمة في السؤال.')); }
+    const chains = opts.every((o) => /\p{L}{2}/u.test(o) && o.split(/\s*(?:→|->|=>|>|;|,|،|\bthen\b)\s*/i).filter((x) => /\p{L}/u.test(x)).length >= 3);      // the options ARE the orders of named steps («Lag → Log → …»): nothing to number in the stem
+    if (!chains && !/(?:^|\n)\s*[(\[]?\d+[)\].:]/.test(stem) && (stem.match(/(?:^|[\s(\[])\d{1,2}[)\].:]\s*\p{L}/gu) || []).length < 3) out.push(iss('sequence_items_missing', 'عناصر الترتيب غير مرقمة في السؤال.')); }
   if (ctx.field !== 'health') { const src = Object.values(ctx.pages).join(' '); const m = (stem + ' ' + opts.join(' ')).match(CLIN); if (m && !new RegExp(m[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i').test(src)) out.push(iss('cross_field_import', `مصطلح طبي «${m[0]}» غير موجود في المصدر.`)); }
   const ar = arRatio(stem), wantAr = ctx.language === 'ar' || (ctx.language === 'source' && ctx.sourceAr), wantEn = ctx.language === 'en' || (ctx.language === 'source' && !ctx.sourceAr);
   if (wantAr && ar < .3) out.push(iss('language_mismatch', 'السؤال ليس بالعربية كما طُلب.')); if (wantEn && ar > .15) out.push(iss('language_mismatch', 'السؤال ليس بالإنجليزية كما طُلب.'));
@@ -417,9 +428,20 @@ function answeredBy(c, a, common) {
   if (m && K.length <= 2) { const all = ' ' + toks(texts.join(' ')).join(' ') + ' ', k = toks(key).join(' ');
     for (const ph of [m[1] && toks(m[1])[0] && toks(m[1])[0] + ' ' + k, m[2] && toks(m[2])[0] && k + ' ' + toks(m[2])[0]]) if (ph && k && all.includes(' ' + ph + ' ')) return true; }
   return false; }
+/* ABBREVIATIONS THE LECTURE DEFINES («renal blood flow (RBF)», «GFR (glomerular filtration rate)»): a question that names one way gives the answer to a question that
+ * names it the other way just the same (a real quiz: «… RBF …» beside an answer «renal blood flow»). Each abbreviation is read as its words before the comparison. */
+function abbrExpander(texts) { const map = new Map(), W = '[A-Za-z][A-Za-z-]*';
+  const fits = (ab, words) => { const a = ab.toLowerCase().replace(/[^a-z]/g, ''); for (let k = 1; k <= Math.min(6, words.length); k++) { const ws = words.slice(-k);
+      if (ws[0][0].toLowerCase() !== a[0]) continue; let j = 0; for (const ch of ws.join(' ').toLowerCase()) if (ch === a[j]) j++; if (j === a.length) return ws.join(' '); } return null; };
+  for (const t of texts) { const x = String(t || '');
+    for (const m of x.matchAll(new RegExp(`(${W}(?:\\s+${W}){0,5})\\s*\\(([A-Z][A-Za-z]{0,5}[A-Z])\\)`, 'g'))) { const ph = fits(m[2], m[1].split(/\s+/)); if (ph && !map.has(m[2])) map.set(m[2], ph); }
+    for (const m of x.matchAll(new RegExp(`\\b([A-Z][A-Za-z]{0,5}[A-Z])\\s*\\((${W}(?:\\s+${W}){1,5})\\)`, 'g'))) { const ph = fits(m[1], m[2].split(/\s+/)); if (ph && ph === m[2] && !map.has(m[1])) map.set(m[1], ph); } }
+  if (!map.size) return null; const re = new RegExp('\\b(' + [...map.keys()].sort((a, b) => b.length - a.length).join('|') + ')s?\\b', 'g');
+  return (t) => String(t || '').replace(re, (_, ab) => map.get(ab)); }
 // common(phrase): the lecture uses it on many pages - naming such a phrase gives nothing away
 function leaks(c, acc, relaxed, common, giveOK) { const cs = norm(c.stem), ck = norm(c.options[c.correct_index]); const cev = new Set((c.evidence || []).map((e) => norm(e.quote).slice(0, 80)));
-  for (const a of acc) { if (common && !giveOK && (answeredBy(c, a, common) || answeredBy(a, c, common))) return a.slot;      // (Claude's questions - each is written again; the local generator, which asks the items of one list on purpose, passes no `common`)
+  const E = common && common.expand, ex = (q) => (E ? { ...q, stem: E(q.stem), options: (q.options || []).map(E) } : q), cx = ex(c);
+  for (const a of acc) { if (common && !giveOK && (answeredBy(cx, ex(a), common) || answeredBy(ex(a), cx, common))) return a.slot;      // (Claude's questions - each is written again; the local generator, which asks the items of one list on purpose, passes no `common`)
     if (relaxed && (a.evidence || []).some((e) => cev.has(norm(e.quote).slice(0, 80)))) continue;      // two questions about the same sentence necessarily share its words
     const ak = norm(a.options[a.correct_index]), as = norm(a.stem);
     if (clozePair(cs, ak, as) || clozePair(as, ck, cs)) return a.slot;      // one sentence asked twice, a different word blanked: each stem holds the other's answer («relaxation called diastole … contraction called ___»)
@@ -1041,7 +1063,7 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
     if (c && c.switched) { ok = false; fams = ['unfit']; }      // Claude wrote another form or type: the suggested one did not fit these pages
     const fm = [...new Set((fams || []).filter(Boolean))]; if (!ok && !fm.length) return; outcomes.push({ type: s.qtype, form: f, ok: !!ok, fams: ok ? [] : fm }); };
   const pagesN = Object.values(pages).map(norm); const commonCache = new Map();
-  const common = (k) => { if (!commonCache.has(k)) commonCache.set(k, pagesN.filter((t) => t.includes(k)).length >= Math.max(3, Math.ceil(pagesN.length * 0.15))); return commonCache.get(k); };      // (pipeline) how often each slot was sent back, which were sent back early, how many passed so far
+  const common = (k) => { if (!commonCache.has(k)) commonCache.set(k, pagesN.filter((t) => t.includes(k)).length >= Math.max(3, Math.ceil(pagesN.length * 0.15))); return commonCache.get(k); }; common.expand = abbrExpander(Object.values(pages));      // (pipeline) how often each slot was sent back, which were sent back early, how many passed so far
   const merge = (batch, a, b) => ({ batch, error: null, errBatches: [...(a.errBatches || []), ...(b.errBatches || [])], unwritable: [...a.unwritable, ...b.unwritable], rejected: [...a.rejected, ...b.rejected], survivors: [...a.survivors, ...b.survivors], checks: { ...a.checks, ...b.checks } });
   // CHECKS OF NEIGHBOURING BATCHES TOGETHER: batches written side by side finish together; their questions are checked in one blind-solve request and one explanation
   // request (the same checks, the same rules - only fewer, slightly longer requests), so the checks of a whole round fit the lanes at once instead of queueing behind each other.
@@ -1171,7 +1193,11 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
       for (const eb of res.errBatches || []) eb.batch.forEach((s) => { seenOut.add(s.slot); dropped.push({ slot: s.slot, qtype: s.qtype, reasons: ['خطأ في خدمة التوليد: ' + (eb.error.message || eb.error)], final: true }); });
       stats.drafted += res.survivors.length + res.rejected.length;
       for (const [s, reason] of res.unwritable) { stats.unwritable++; outcome(s, null, false, ['unfit']); if (opts.onRefused && !res.refusalsNoted) opts.onRefused(s.objective_id, s.qtype, reason); if (!early.has(s.slot)) dropped.push({ slot: s.slot, qtype: s.qtype, final: true, reasons: [reason] }); else dropped.push({ slot: s.slot, qtype: s.qtype, final: true, replaced: true, reasons: [reason] }); }
-      for (const [s, key, msgs, fams, c, codes] of res.rejected) { stats[key]++; outcome(s, c, false, fams); why[s.slot] = codes || [key]; fb[s.slot] = msgs; requeue(s); }
+      for (const [s, key, msgs, fams, c, codes] of res.rejected) { stats[key]++; outcome(s, c, false, fams); why[s.slot] = codes || [key]; fb[s.slot] = msgs;
+        // AN ORDERING THAT FAILED ITS FORMAT is written as another type (the same slot was written again and again as an ordering: 11 of 146 drafts in a real quiz) - once
+        // its first attempt is recorded, so what the forms learn still reads «sequence»
+        if (c && c.qtype === 'sequence' && (codes || []).some((x) => /^sequence_/.test(x))) { s.qtype = 'mechanisms'; s.shape = (AI_FORMS.mechanisms || [])[0]; delete s.form_tip; fb[s.slot] = msgs.concat('Write this slot as a mechanisms question (cause and effect, a step and its purpose), not an ordering.'); stats.sequence_switched = (stats.sequence_switched || 0) + 1; }
+        requeue(s); }
       for (const [s, c, v] of res.survivors) { const vi = res.checks['q' + s.slot] || [];
         if (decisive(vi)) { stats.rejected_verifier++; const dv = vi.filter((x) => x.severity === 'decisive'); dv.forEach((x) => { stats['rej_' + x.code] = (stats['rej_' + x.code] || 0) + 1; }); outcome(s, c, false, dv.map(famOf)); why[s.slot] = dv.map((x) => x.code); fb[s.slot] = dv.map((x) => x.message); requeue(s); }
         else if (dupOf(c, base.concat(acc), c.extra) != null || leaks(c, base.concat(acc), c.extra, common, opts.giveOK) != null) { stats.rejected_duplicate++; outcome(s, c, false, ['repeat']); fb[s.slot] = ['تعارض مع سؤال معتمد في الدفعة نفسها.']; requeue(s, true); }

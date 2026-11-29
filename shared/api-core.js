@@ -97,7 +97,7 @@ function stripBoiler(pages) {
  * The cover (title, the lecturer's name, the university, the book / chapter), the objectives and the outline ("Objectives", "At the end of this lecture the
  * students will be able to…", "Outline", "الأهداف"), and the closing slide ("Thank you", "Questions?", "References"); and, inside a content page, a line that
  * only names the lecturer or the institution. Returns Map(page_no -> reason) for one document's pages (in order); the lines are removed in place. */
-const FM_HEAD_STRONG = /^(?:learning|lecture|session|course|intended\s+learning)\s+(?:objectives?|outcomes?|goals?|aims?)\s*:?$|^ilos?\b|^(?:at|by)\s+the\s+end\s+of\s+(?:this|the)\s+(?:lecture|session|chapter|class|unit|module)|^(?:students?|you)\s+(?:will|should)\s+be\s+able\s+to|^(?:الأهداف|أهداف\s+(?:المحاضرة|الدرس|التعلم)|مخرجات\s+التعلم|محاور\s+المحاضرة|في\s+نهاية\s+(?:هذه\s+)?(?:المحاضرة|الدرس))/i;      // objectives wherever they are
+const FM_HEAD_STRONG = /^(?:learning|lecture|session|course|intended\s+learning)\s+(?:objectives?|outcomes?|goals?|aims?)\s*:?$|^ilos?\b|^(?:at|by)\s+the\s+end\s+of\s+(?:this|the)\s+(?:lecture|session|chapter|class|unit|module)|^(?:students?|you)\s+(?:will|should)\s+be\s+able\s+to|^what\s+(?:are|will)\s+we\s+(?:going\s+to\s+)?(?:discuss|cover|learn|study)|^in\s+this\s+(?:section|lecture|chapter)\s+we\s+will|^(?:الأهداف|أهداف\s+(?:المحاضرة|الدرس|التعلم)|مخرجات\s+التعلم|محاور\s+المحاضرة|في\s+نهاية\s+(?:هذه\s+)?(?:المحاضرة|الدرس))/i;      // objectives wherever they are
 const FM_HEAD_WEAK = /^(?:objectives?|outcomes?|goals?|aims?|out\s*-?\s*lines?|(?:table\s+of\s+)?contents?|agenda|lecture\s+(?:plan|outline|overview)|المحتويات|محتوى\s+المحاضرة)\s*:?$/i;      // the same words as a page's own heading: only at the start of the file (a nursing page titled «Goals» is content)
 const FM_HEAD = { test: (l) => FM_HEAD_STRONG.test(l) || FM_HEAD_WEAK.test(l) };
 const FM_END = /^(?:thank(?:s|\s+you)(?:\s+for\s+(?:your\s+)?(?:attention|listening))?|any\s+questions|questions|the\s+end|references?|bibliography|further\s+reading|شكرا|شكرًا|شكراً|نهاية\s+المحاضرة|المراجع|أسئلة)\s*[.!?؟:]*$/i;
@@ -703,7 +703,7 @@ function noObjectivesMessage(generator, d) {
 /* The AI analysis of a lecture (its objectives and its profile) depends only on the pages' text and a few settings: analysed once, it is kept (this device, the 20 most recent) and
  * reused - a second quiz from the same lecture, a retry after a failure, a different count or difficulty all skip this whole phase (several model calls). A degraded (fallback)
  * analysis is never kept. ANALYSIS_V changes whenever the analysis changes shape: older ones are then ignored. */
-const ANALYSIS_V = 'a7-sections';      // a5: a section of short slides the first reading skipped is analysed again
+const ANALYSIS_V = 'a6';      // a5: a section of short slides the first reading skipped is analysed again (the sections are applied after the cache: a change in them needs no new analysis)
 const hash53 = (str) => { let h1 = 0xdeadbeef, h2 = 0x41c6ce57; for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); } h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909); h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909); return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36); };
 const aKeyOf = (pages, st) => 'acache_' + hash53(ANALYSIS_V + '|' + (st.field || '') + '|' + (st.external_mode || '') + '|' + pages.map((p) => p.ref + '\u0001' + p.text).join('\u0002'));
 async function analyseCached(pages, st, sec) {
@@ -724,7 +724,8 @@ let HIDDEN_MS = 0, hiddenAt = null; const hiddenNow = () => HIDDEN_MS + (hiddenA
  * requests then). A further round of top-ups starts only when it can end inside it; the rounds before it are planned to deliver the count. */
 const CFG = (typeof window !== 'undefined' && window.QZ_CONFIG) || {};      // (tests may shorten the two limits)
 const QUIZ_LIMIT_MS = +CFG.quizLimitMs || 97000, QUIZ_HARD_MS = +CFG.quizHardMs || 600000;      // the time a quiz is given; the time it may never pass - a safety ceiling only (10 min): the count is never cut by the clock
-const quizDeadline = (q, ms = QUIZ_LIMIT_MS) => { const t0 = (q.timing && q.timing.t0) || Date.now(), h0 = (q.timing && q.timing.hidden0) || 0; return () => t0 + ms + Math.max(0, hiddenNow() - h0); };
+const quizDeadline = (q, ms = QUIZ_LIMIT_MS) => { const t0 = (q.timing && q.timing.t0) || Date.now(), h0 = (q.timing && q.timing.hidden0) || 0; return () => t0 + (typeof ms === 'function' ? ms() : ms) + Math.max(0, hiddenNow() - h0); };
+const hardMs = () => +CFG.quizHardMs || QUIZ_HARD_MS;      // (read as it runs: a test widens it once a run has been cut)
 try { if (typeof document !== 'undefined') { if (document.visibilityState === 'hidden') hiddenAt = Date.now(); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') hiddenAt = Date.now(); else if (hiddenAt) { HIDDEN_MS += Date.now() - hiddenAt; hiddenAt = null; } }); } } catch (_) { /* no document */ }
 /* ---- The owner's lecture_reader on the AI path (shared/owner_rules.js, a faithful port of lecture_reader.py). Before the AI analyses or writes anything,
  * every part of every page is classified by the owner's rules: assessable (include), context only (headings, objectives heading, closing), excluded (lecturer,
@@ -841,8 +842,13 @@ const exKey = (t) => secKeyOf(t).replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه')
 const SEC_FN = new Set('of the and in on for to with a an from by at or vs vs. versus its their between into within'.split(' '));
 const bulletL = (l) => /^[-–—•●▪◦*>➢✓]|^\(?\d+\s*[.)\-]|^\(?[a-z][.)]\s/i.test(l), wordsL = (l) => l.split(/\s+/).filter(Boolean), punctEnd = (l) => /[.!?;:؟،,]$/.test(l);
 const FIGCAP = /^(?:fig(?:ure)?s?\.?|شكل|صورة)\s*[\d٠-٩]/iu;      // «Fig.10: …», «Figure 17–3»: a caption, never a title
-const titleLine = (l) => l.length <= 80 && wordsL(l).length <= 10 && !punctEnd(l) && !bulletL(l) && !!secKeyOf(l) && /\p{L}{2}/u.test(l) && !FIGCAP.test(l);      // a bare page number («23») is not a title either
+const titleEnd = (l) => /[.!;:،,]$/.test(l);      // a title may be a question («How Does the PG Affect GFR?»): only a sentence end or a list's comma ends it
+const CONNECTOR = /^(?:except|but|and|or|not|only|also|however|therefore|thus|hence|then|so|vs\.?|versus)$/i;      // a lone connector line («EXCEPT» set apart on a slide) is not a title
+const titleLine = (l) => l.length <= 80 && wordsL(l).length <= 10 && !titleEnd(l) && !bulletL(l) && !!secKeyOf(l) && /\p{L}{2}/u.test(l) && !FIGCAP.test(l) && /^[\p{L}\p{N}(\[«"']/u.test(l) && !CONNECTOR.test(l.trim());      // (a line opening with an arrow or a sign - «↓↓ GFR» - is a diagram's label)      // a bare page number («23») is not a title either
 // Title Case: most of its words (not «of», «the»…) start with a capital
+// every word of it that names something starts with a capital: the second half of a wrapped title («… the Definition of Renal» + «Clearance»), never a
+// diagram's label under it («… Tubular Reabsorption» + «Adrenal gland»)
+const allCapped = (l) => { const w = wordsL(l).filter((x) => /^\p{L}/u.test(x) && !SEC_FN.has(x.toLowerCase())); return w.length > 0 && w.every((x) => /^\p{Lu}/u.test(x)); };
 const capped = (l) => { const w = wordsL(l).filter((x) => /^\p{L}/u.test(x) && !SEC_FN.has(x.toLowerCase())); return w.length > 0 && w.filter((x) => /^\p{Lu}/u.test(x)).length / w.length >= .5; };
 /* a heading in capitals that opens the slide's first sentence, before a colon: two to six words, no small letter («ADH: …» is a term, not a heading) */
 const capsLead = (l) => { const m = /^([^:]{4,60}):\s*\S/u.exec(String(l || '')); if (!m) return null; const h = m[1].trim(), w = wordsL(h);
@@ -867,20 +873,26 @@ function lectureSections(pages) {
   // a title wrapped onto the next line is joined with it («Organization of The Nervous» + «System»); three short lines in a row are a list, and a line that is
   // itself a slide title elsewhere («Neurons») is not the second half of this one
   const wrapped = (ls, i) => { const t = ls[i], nx = ls[i + 1], after = ls[i + 2];
-    if(nx && titleLine(nx) && !bulletL(nx)){
+    if (CONNECTOR.test(String(t).trim())) return null;      // «EXCEPT» set apart over a sentence in capitals: no title here
+    const asked = /[?؟]$/.test(t);      // a title that is a question is complete: what follows it is the slide's own text
+    if(!asked && nx && titleLine(nx) && !bulletL(nx)){
       let j=i+1,h=t;
       while(j<=i+2 && j<ls.length && titleLine(ls[j]) && !runningHeader(ls[j]) && wordsL(h).length+wordsL(ls[j]).length<=17){
         const x=ls[j],tie=OPEN_END.test(h)||/^(?:the|of|for|to|in|on|and|with|a|an)\s+\p{Lu}/u.test(x)||(j>i+1 && /^\p{Lu}/u.test(x) && capped(x));
         if(!tie)break;h+=' '+x;j++;}
       if(j>i+1 && (!ls[j]||bulletL(ls[j])||punctEnd(ls[j])||wordsL(ls[j]).length>=7))return h;
     }
+    if (!asked && nx && /[?؟]$/.test(nx) && !bulletL(nx) && (OPEN_END.test(t) ? wordsL(nx).length <= 4 : capped(t) && wordsL(nx).length <= 2)) return t + ' ' + nx;      // a question title over two lines: «What Determines the Composition of» + «Filtrate?», «How Does the Nephron Reabsorb» + «Substances?»
     if (!nx || bulletL(nx) || punctEnd(nx) || !secKeyOf(nx) || known.has(secKeyOf(nx))) return t;
     const n = wordsL(t).length + wordsL(nx).length;
+    const caps = (x) => /\p{Lu}{2}/u.test(x) && !/\p{Ll}/u.test(x);
+    if (!asked && caps(t) && caps(nx) && wordsL(nx).length <= 4 && n <= 10) return t + ' ' + nx;      // a title in capitals over two lines («TUBULOGLOMERULAR» + «FEEDBACK»)
     if (OPEN_END.test(t)) return wordsL(nx).length <= 4 && n <= 12 ? t + ' ' + nx : t;
     if (wordsL(t).length < 2 || !capped(t) || !/^\p{Lu}/u.test(nx) || OPEN_END.test(nx)) return t;
-    if (after && bulletL(after) && wordsL(nx).length <= 6 && n <= 12) return t + ' ' + nx;      // the lines above the first bullet are the title («…Rehabilitation, Health» + «Restoration, and Palliative Care»)
+    if (!asked && after && bulletL(after) && wordsL(nx).length <= 6 && n <= 12 && allCapped(nx)) return t + ' ' + nx;
+    if (!asked && wordsL(t).length >= 5 && wordsL(nx).length <= 2 && allCapped(nx) && /^[\p{L}\s'’-]+$/u.test(nx)) return t + ' ' + nx;      // (plain words only: «Basolateral Na⁺-K⁺» under a title is a diagram's label)      // a long title's last word or two on the next line («Trying to Visualize the Definition of Renal» + «Clearance»)      // the lines above the first bullet are the title («…Rehabilitation, Health» + «Restoration, and Palliative Care»)
     const listy = shortItem(after) && /^\p{Lu}/u.test(after);
-    return !listy && wordsL(nx).length <= 2 && n <= 10 ? t + ' ' + nx : t; };
+    return !asked && !listy && wordsL(nx).length <= 2 && n <= 10 && allCapped(nx) ? t + ' ' + nx : t; };
   // when the text puts the title lower down (a text box read out of order: «• Damage to…» / «Frontal Lobe» / «• …»): a short line the reader calls a label, or a
   // Title Case line, that stands alone between bullets or broken sentences - not an item of a list of short lines, not a running header
   const midTitle = (ls, lab) => { for (let i = 1; i < ls.length; i++) { const l = ls[i]; if (!titleLine(l) || wordsL(l).length > 6 || /:/.test(l) || !/^[^\p{L}]*(?:\p{Lu}|[؀-ۿ])/u.test(l) || runningHeader(l)) continue;      // «Dorsal horn: responsible» is a term and its definition
@@ -891,19 +903,19 @@ function lectureSections(pages) {
   const head = {};
   lines.forEach((ls, i) => { const f = firsts[i];
     if (f && EXERCISE.test(exKey(f.t))) return;
-    const t = f && f.cap ? f.t : f && !punctEnd(f.t) ? wrapped(ls, f.j) : midTitle(ls, labels[i + 1] || new Set());
+    const t = f && f.cap ? f.t : f && !titleEnd(f.t) ? wrapped(ls, f.j) : midTitle(ls, labels[i + 1] || new Set());
     if (t && !EXERCISE.test(exKey(t))) head[i + 1] = t; });
   const excluded=new Map();
   lines.forEach((ls,i)=>{const title=head[i+1], j=firsts[i]?.j??0;
     const combined=ls.slice(j).join(' ').replace(/\s+/g,' ').trim(),t=(title||'').replace(/\s+/g,' ').trim();
     const body=(title&&combined.startsWith(t)?combined.slice(t.length).trim():ls.slice(j+1).join(' ')).trim();
-    const onlyQuestions=ls.some(l=>/[?؟]$/.test(l))&&ls.slice(j+1).every(l=>/[?؟]$/.test(l)||(!bulletL(l)&&!punctEnd(l)&&wordsL(l).length<=4));
+    const onlyQuestions=ls.some(l=>/[?؟]$/.test(l))&&ls.slice(j+1).every(l=>/[?؟]$/.test(l)||/^\(.*\)\.?$/.test(l)||/^[\d\s.,%/-]+$/.test(l)||(!bulletL(l)&&!punctEnd(l)&&wordsL(l).length<=4));      /* (a source in brackets, a graph's axis numbers) */
     const divider=ls.length<=3 && ls.every(titleLine) && (/^(?:\d+(?:st|nd|rd|th)\s+step|part\s+\d+|الجزء|الخطوة)\b/i.test(ls[0]||'') || !!t&&!body);
     if(onlyQuestions||divider){excluded.set(i,onlyQuestions?'prompt_only':'divider');delete head[i+1];}});
   const headed = pages.filter((_, i) => head[i + 1]).length; if (headed < 2 || headed / Math.max(1,pages.length-excluded.size) < 0.4) return null;
   const out = {}; let cur = null, n = 0; const size = {};
   pages.forEach((p,i)=>{if(i&&p.ref.split('p')[0]!==pages[i-1].ref.split('p')[0])cur=null;if(excluded.has(i)){if(cur){out[p.ref]={key:cur.key,label:cur.label};size[cur.key]=(size[cur.key]||0)+1;}return;}      /* a divider or a slide of questions only starts no section: it stays with the one it is in (an exercise slide reviews it) */ const h=head[i+1]; const k = h ? secKeyOf(h) : '';
-    if (k && (!cur || k !== cur.k)) { n++; cur = { k, key: 'S' + n, label: secClean(O.cleanLead ? O.cleanLead(h) : h).slice(0, 80) }; }
+    if (k && (!cur || k.replace(/ /g, '') !== cur.k.replace(/ /g, ''))) { n++; cur = { k, key: 'S' + n, label: secClean(O.cleanLead ? O.cleanLead(h) : h).slice(0, 80) }; }
     else if (!cur) { n++; cur = { k: '', key: 'S' + n, label: (p.text.split('\n').find((l) => l.trim()) || '').trim().slice(0, 80) }; }
     out[p.ref] = { key: cur.key, label: cur.label }; size[cur.key] = (size[cur.key] || 0) + 1; });
   const biggest = Math.max(...Object.values(size)); if (n < 2 || (pages.length >= 8 && biggest > 0.6 * pages.length)) return null;
@@ -1049,12 +1061,12 @@ async function jobGenerate(id) {
     // what the quizzes so far taught about the forms in lectures like this one (the development track: the profile shipped with the app + this account's own)
     const dens = E.densityOf(src.pages); const guide = rules || !E.formGuide ? null : E.formGuide(E.mergeProfiles(await baseProfile(), await ownProfile()), dens);
     if (!rules) E.assignForms(q.plan.slots, null, guide);      // a suggested form per slot, rotated inside each section of the lecture (the writer reads the pages and may take another of the type)
-    const startGen=Date.now(), hard=AI_ONLY?quizDeadline(q,QUIZ_HARD_MS):()=>0, stages={},events=[],diag={stages,history,slot_events:events,stop:null};
+    const startGen=Date.now(), hard=AI_ONLY?quizDeadline(q,hardMs):()=>0, stages={},events=[],diag={stages,history,slot_events:events,stop:null};
     runDiag=diag;const stop=()=>{const h=hard();if(H.quotaSince?.(q.timing?.t0||startGen))return 'quota';if(h&&Date.now()>=h)return 'deadline';return null;};
     const admit=()=>{const code=stop();if(code){diag.stop=code;throw Object.assign(new Error(code),{code});}};
     const tracked=Object.create(llm);tracked.repairWeakOptions=CFG.repairWeakOptions!==false;tracked.json=async(task,sys,pr,opt)=>{admit();const start=Date.now();const z=stages[task]||=( {calls:0,errors:0,total_ms:0,max_ms:0} );z.calls++;
       try{return await llm.json(task,sys,pr,{...(opt||{}),admit});}catch(e){z.errors++;throw e;}finally{const d=Date.now()-start;z.total_ms+=d;z.max_ms=Math.max(z.max_ms,d);}};
-    const res = rules ? await E.rules.generate(q.plan, src.pages, q.settings, prog) : await E.generateToCount(AI_ONLY?tracked:llm, q.plan, src.pages, q.settings, prog, { concurrency: H.genConcurrency || H.concurrency || 1, extraLanes: H.concurrency || 1, served: H.served || 0, pipeline:AI_ONLY && CFG.quizPipeline!==false,stopReason:AI_ONLY?stop:null,event:AI_ONLY?(slot,reason)=>{if(events.length<400)events.push([slot,String(reason).slice(0,42),Date.now()-startGen]);}:null,checkWaitMs: H.served && H.served <= 3 ? 1200 : 0,      /* an account that answers two at once: the checks of two batches in one request (half the check requests; nothing waits longer, the line is full) */ evidenceCheck: read.check, writerText: read.writer || null, budgetMs: AI_ONLY ? 0 : Math.max(25000, 70000 - (q.timing && q.timing.t0 ? Date.now() - q.timing.t0 : 0)), until: AI_ONLY ? quizDeadline(q) : null, hardUntil: AI_ONLY ? quizDeadline(q, QUIZ_HARD_MS) : null, topupRounds: AI_ONLY ? 8 : 1, aiOnly: AI_ONLY, sectionPages: secPagesOf(q.analysis, src.pages), pageSection: q.analysis.page_sections || {}, shape: (slots, prior) => E.assignForms(slots, prior, guide), resume, checkpoint: ck ? ck.put : null });      // Claude only: what is missing is written by Claude in a further round, never filled locally
+    const res = rules ? await E.rules.generate(q.plan, src.pages, q.settings, prog) : await E.generateToCount(AI_ONLY?tracked:llm, q.plan, src.pages, q.settings, prog, { concurrency: H.genConcurrency || H.concurrency || 1, extraLanes: H.concurrency || 1, served: H.served || 0, pipeline:AI_ONLY && CFG.quizPipeline!==false,stopReason:AI_ONLY?stop:null,event:AI_ONLY?(slot,reason)=>{if(events.length<400)events.push([slot,String(reason).slice(0,42),Date.now()-startGen]);}:null,checkWaitMs: H.served && H.served <= 3 ? 1200 : 0,      /* an account that answers two at once: the checks of two batches in one request (half the check requests; nothing waits longer, the line is full) */ evidenceCheck: read.check, writerText: read.writer || null, budgetMs: AI_ONLY ? 0 : Math.max(25000, 70000 - (q.timing && q.timing.t0 ? Date.now() - q.timing.t0 : 0)), until: AI_ONLY ? quizDeadline(q) : null, hardUntil: AI_ONLY ? quizDeadline(q, hardMs) : null, topupRounds: AI_ONLY ? 8 : 1, aiOnly: AI_ONLY, sectionPages: secPagesOf(q.analysis, src.pages), pageSection: q.analysis.page_sections || {}, shape: (slots, prior) => E.assignForms(slots, prior, guide), resume, checkpoint: ck ? ck.put : null });      // Claude only: what is missing is written by Claude in a further round, never filled locally
     if (!rules && res.outcomes && res.outcomes.length) learnFrom(res.outcomes, dens, { id: (q.settings.sources[0] || {}).document_id, title: (src.pages[0] || {}).doc_title }).catch(() => { /* the learning never stands in a quiz's way */ });      // every quiz teaches the forms (first attempts only)
     if (!rules && !res.accepted.length && AI_ONLY) { const bad = (res.dropped || []).find((d) => (d.reasons || []).some((r) => /^خطأ في خدمة التوليد/.test(r)));      // nothing usable from Claude: say why (no local quiz)
       throw Object.assign(new Error(H.quotaSince && H.quotaSince((q.timing && q.timing.t0) || 0) ? 'نفدت حصة Claude في حسابك قبل أن يكتب أي سؤال. تتجدد الحصة بعد مدة؛ أعد المحاولة حينها.' : bad ? bad.reasons[0] : 'لم يكتب Claude سؤالًا اجتاز الفحوص من هذا الملف. أعد المحاولة، أو جرّب نطاقًا أوسع.'), { code: 'no_questions' }); }
@@ -1091,11 +1103,11 @@ async function jobGenerate(id) {
     const allLocal = !rules && acc.length > 0 && acc.every((c) => c.local);      // the AI contributed no usable question: this IS a local quiz, and it says so
     if (allLocal) { q.settings.generator = 'rules'; q.fallback = { from: 'claude', reason: 'لم ينتج الذكاء الاصطناعي أي سؤال اجتاز التحقق من المصدر' }; q.report.generator = LOCAL_LABEL; q.report.prompt_version = 'rules-1.0'; }
     // THE COUNT ASKED IS THE COUNT GIVEN: a run that ended short (the time ceiling, or rounds that brought nothing) goes on by itself, once, from where it stopped - a new
-    // run on the missing questions only (its checkpoint), the questions it already has kept exactly as they are - before the quiz is shown ready. Only the quota (nothing
+    // run on the missing questions only (its checkpoint), the questions it already has kept exactly as they are - before the quiz is shown ready; once more if that run added questions. Only the quota (nothing
     // can be written now) waits for «أكمل الأسئلة الناقصة».
-    autoMore = AI_ONLY && !rules && acc.length > 0 && acc.length < want && !quotaHit && !!q.report.can_complete && (q.auto_more || 0) < 1;
+    autoMore = AI_ONLY && !rules && acc.length > 0 && acc.length < want && !quotaHit && !!q.report.can_complete && (q.auto_more || 0) < 2 && (!q.auto_more || acc.length > (q.auto_from || 0));      // (twice at most, the second time only after a run that added questions)
     delete q.failed_run; q.generator = rules || allLocal ? LOCAL_LABEL : H.generatorLabel;
-    if (autoMore) { q.auto_more = (q.auto_more || 0) + 1; q.status = 'generating'; q.error = null; q.progress_stage = 'retrying'; q.progress_pct = Math.round(100 * acc.length / want); JOBS.set(id, { stage: 'retrying', pct: q.progress_pct });
+    if (autoMore) { q.auto_more = (q.auto_more || 0) + 1; q.auto_from = acc.length; q.status = 'generating'; q.error = null; q.progress_stage = 'retrying'; q.progress_pct = Math.round(100 * acc.length / want); JOBS.set(id, { stage: 'retrying', pct: q.progress_pct });
       const s0 = H.llmStats ? H.llmStats() : {}; q.timing = { ...(q.timing || {}), t0: Date.now(), calls0: s0.calls || 0, waits0: s0.waits || 0, hidden0: hiddenNow() }; }      // (a new time window for the missing questions)
     else { q.status = q.questions.length ? 'ready' : 'insufficient'; q.error = q.questions.length ? null : 'لم ينجح أي سؤال في اجتياز التحقق.'; q.progress_pct = 100; }
   } catch (e) { if(runDiag){runDiag.stop=['deadline','quota','no_questions','storage_full'].includes(e?.code)?e.code:'failed';q.failed_run=runDiag;}
@@ -1324,7 +1336,7 @@ async function handle(method, path, qs, init) {
     if (q.status === 'ready') return ER(409, 'already_ready', 'الكويز جاهز بالفعل؛ أنشئ كويزًا جديدًا.'); if (!['planned', 'failed', 'insufficient'].includes(q.status) || !q.plan) return ER(409, 'not_planned', 'حلّل المحتوى وأكّد الخطة أولًا.');
     if (!q.plan.feasible_count) return ER(409, 'nothing_feasible', 'المصدر لا يدعم أي سؤال؛ وسّع المصدر.');
     if (q.plan.feasible_count < q.plan.requested && !b.accept_reduced) return ER(409, 'shortfall', `المصدر يدعم ${q.plan.feasible_count} سؤالًا فقط من أصل ${q.plan.requested}. وافق على العدد الأقل أو وسّع المصدر.`, { shortfall: q.plan.shortfall });
-    await startJob(q, 'generating', () => jobGenerate(q.id)); return J({ ok: true });
+    q.auto_more = 0; await startJob(q, 'generating', () => jobGenerate(q.id)); return J({ ok: true });
   }
   if ((m=path.match(/^\/api\/quizzes\/(\w+)\/diagnostics$/))&&method==='GET'){
     const q=await getDoc(K.quiz(m[1]));if(!q)return ER(404,'not_found','الكويز غير موجود.');

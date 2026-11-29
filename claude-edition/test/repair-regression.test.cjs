@@ -86,3 +86,24 @@ test('quiz order follows the cited page in one document and across nonconsecutiv
   }
 });
 test('semantic sibling links: reciprocal duplicate retains one question; unknown giveaway ID does not veto',async()=>{const ll=provider(ids=>ids.map(id=>({...full,id})),ids=>ids.map(id=>({id,explanation_supported:true,contradicts_source:false,duplicate_of:id==='q1'?'q2':id==='q2'?'q1':null,reveals:id==='q3'?'phantom':null})));const r=await E.llmCheckBatch(ll,[item('q1'),item('q2'),item('q3')],pg,vx);assert.deepEqual(native(r.map(x=>x.some(i=>i.severity==='decisive'))),[false,true,false]);});
+// ---- from the review of a real renal quiz (50 questions, its key and its run report)
+const V=(qtype,stem,options,k,ctx={pages:{1:'x'}})=>E.validateQ({qtype,stem,options,correct_index:k,evidence:[{page:1,quote:'x'}],explanation:'An explanation long enough for the validator to accept it.'},ctx).map(i=>i.code+':'+i.severity);
+test('one unit the parser does not know: «500 / 200 / 100 / 375 mg/dl» shown in order; mixed units are not',()=>{assert.deepEqual(sort(['500 mg/dl','200 mg/dl','100 mg/dl','375 mg/dl']),[2,1,3,0]);
+  assert.deepEqual(sort(['about 40 mEq/L','10 mEq/L','~25 mEq/L','5 mEq/L']),[3,1,2,0]);assert.equal(R.numericOrder(['500 mg/dl','200 mg','100 mg/dl','375 mg/dl']),null);});
+test('a stem about the lecture plan («part of the planned discussion of …») is source_meta',()=>assert.ok(V('recall','Which question is part of the planned discussion of glomerular filtration?',['What is the role of the loop of Henle?','What is the normal tubular transport maximum?','What determines the renal threshold for glucose?','What are the determinants of GFR?'],3).includes('source_meta:decisive')));
+test('the key alone echoes the stem term in another form (glomerulus / glomerular); the same word repeated does not count; local questions are exempt',()=>{
+  const q6=['The glomerulus of the nephron is best described as:',['The cup-like capsule enclosing the capillaries','The glomerular capillary tuft','The segment connecting the loop of Henle to the collecting duct',"The first segment of the tubule after Bowman's capsule"],1];
+  assert.ok(V('recall',...q6).includes('testwise_cue:decisive'));assert.ok(!V('recall',...q6,{pages:{1:'x'},local:true}).includes('testwise_cue:decisive'));
+  assert.ok(!V('recall','Which hormone regulates plasma calcium?',['Parathyroid hormone','Calcitonin only','Aldosterone','Insulin'],0).some(x=>/testwise/.test(x)));});
+test('ordering: orders of named steps written with commas are complete orders; numbers alone need numbered items in the stem',()=>{
+  const opts=['Bowman capsule, proximal tubule, loop of Henle','Proximal tubule, Bowman capsule, loop of Henle','Loop of Henle, proximal tubule, Bowman capsule','Bowman capsule, loop of Henle, proximal tubule'];
+  assert.ok(!V('sequence','Order the parts the filtrate passes through.',opts,0).some(x=>/^sequence_/.test(x)));
+  assert.ok(!V('sequence','Put in order: (1) filtration (2) reabsorption (3) excretion',['1, 2, 3','2, 1, 3','3, 2, 1','1, 3, 2'],0).some(x=>/^sequence_/.test(x)));
+  assert.ok(V('sequence','Order the steps.',['1, 2, 3','2, 1, 3','3, 2, 1','1, 3, 2'],0).includes('sequence_items_missing:decisive'));});
+test('an abbreviation the lecture defines gives the answer away like its words (RBF / renal blood flow)',()=>{
+  const q20={slot:20,qtype:'mechanisms',stem:'What is the role of the juxtaglomerular apparatus in the kidney?',options:['It mediates a feedback from the distal tubule to the glomerulus to modify RBF and GFR','It mediates a feedback from the collecting duct to the afferent arteriole to modify plasma osmolarity',"It filters plasma from the glomerular capillaries into Bowman's capsule",'It mediates a feedback from the glomerulus to the distal tubule to modify tubular secretion'],correct_index:0,evidence:[{page:1,quote:'a'}]};
+  const q21={slot:21,qtype:'mechanisms',stem:'What is the effect of tubulo-glomerular feedback, which begins at the first part of the distal tubule?',options:["It changes the proximal tubule's reabsorption of glucose","It changes the loop of Henle's permeability to water","It modifies the colloid osmotic pressure of Bowman's capsule proteins",'It modifies renal blood flow and GFR at the glomerulus'],correct_index:3,evidence:[{page:2,quote:'b'}]};
+  const common=()=>false;assert.equal(E.leaks(q21,[q20],false,common,false),null,'(without the lecture\'s abbreviations the two read apart)');
+  const lect=['Renal blood flow (RBF) is about 1.1 L/min; the glomerular filtration rate (GFR) is 125 ml/min.'];const src=fs.readFileSync(path.join(root,'claude-edition/engine.js'),'utf8');
+  const ab=vm.runInNewContext(src.slice(src.indexOf('function abbrExpander'),src.indexOf('// common(phrase)'))+';abbrExpander');common.expand=ab(lect);
+  assert.equal(common.expand('RBF and GFRs'),'Renal blood flow and glomerular filtration rate');assert.equal(E.leaks(q21,[q20],false,common,false),20);});
