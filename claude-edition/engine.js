@@ -1465,6 +1465,11 @@ async function generateToCount(llm, plan, pagesList, st, progress, opts = {}) {
   // had already written and checked are kept, their slots are not written again, and only what is still missing is asked
   const prior = (opts.resume || []).filter((c) => c && c.stem && Array.isArray(c.options) && Array.isArray(c.evidence)); const plan0 = plan;      // plan0: the whole plan (what the coverage is measured on)
   if (prior.length) { const done = new Set(prior.map((c) => c.slot)); plan = { ...plan, slots: plan.slots.filter((s) => !done.has(s.slot)) }; }
+  // ...and only as many of its slots as the missing questions need (a margin for what the checks refuse), the sections the kept questions do not reach first: a
+  // real quiz resumed with 47 of 50 wrote 40 drafts - every slot of the plan still open - for its last 3 questions
+  if (prior.length && opts.aiOnly) { const need = Math.max(0, (plan.requested || plan0.slots.length) - prior.length), keepN = Math.max(need + 2, Math.ceil(need * 1.6));
+    if (plan.slots.length > keepN) { const have = new Set(prior.map((c) => c.section_key || '')); const order = plan.slots.slice().sort((a, b) => (have.has(a.section_key || '') ? 1 : 0) - (have.has(b.section_key || '') ? 1 : 0) || a.slot - b.slot);
+      plan = { ...plan, slots: order.slice(0, keepN) }; } }
   let lastNo = Math.max(0, ...plan0.slots.map((s) => s.slot), ...prior.map((c) => +c.slot || 0)); const left = Math.max(0, want - prior.length);
   // ask a few more than requested IN THE FIRST ROUND (other angles on the least-covered parts): what the checks reject is usually made up at once, without a second and a third
   // round of requests one after the other (each round = write + check, the slowest part of a quiz). The surplus is dropped below, reinforcement questions first.
@@ -1549,6 +1554,12 @@ async function generateToCount(llm, plan, pagesList, st, progress, opts = {}) {
   const down = (r) => r.dropped.length > 0 && r.accepted.length === 0 && r.dropped.every((d) => (d.reasons || []).some((x) => /^خطأ في خدمة التوليد/.test(x)));
   if (down(first) || (left > 0 && !first.accepted.length)) return all;               // the service failed, or nothing the model wrote was usable: more rounds would only repeat that (the caller finishes locally)
   judge(first); base0 = all.accepted;
+  // A LECTURE ASKED FOR MORE THAN IT HOLDS (a real one: 1,200 words for 50 hard questions - its first run got 26 in ten minutes): when most of what the checks
+  // refuse is «gives away another question's answer», the rounds only meet that again; the count asked comes first, so that rule becomes a remark on the question
+  // (every other check unchanged) and the report says so - instead of after an empty round, ten minutes later
+  const saturated = (st) => { const gave = (st.rej_cross_giveaway || 0) + (st.rejected_leak || 0), refused = (st.rejected_validation || 0) + (st.rejected_verifier || 0) + (st.rejected_duplicate || 0) + (st.rejected_leak || 0); return gave >= 4 && gave >= 0.4 * refused; };
+  const ease = () => { if (opts.aiOnly && !opts.giveOK && all.accepted.length < want && saturated(all.stats)) { opts = { ...opts, giveOK: true }; all.stats.giveaway_eased = 1; } };
+  ease();
   for (let round = 1; round <= (opts.topupRounds || TOPUP_ROUNDS) && (all.accepted.length < want || opts.uncovered([]).size); round++) {      // (Claude only: up to four rounds - nothing is finished locally there)
     const est = first.stats.last_round_ms && first.stats.last_round_ms < roundMs ? first.stats.last_round_ms : roundMs / 2;      // a top-up of small requests lasts about as long as the retry round did
     // THE COUNT AND THE WHOLE LECTURE ARE NEVER CUT BY THE CLOCK (Claude only): on a slow day (answers of 26 s, up to 52 s) a real 50-question quiz reached 206 s
@@ -1568,7 +1579,7 @@ async function generateToCount(llm, plan, pagesList, st, progress, opts = {}) {
     const sub = (stage, pct) => progress('retrying', Math.min(99, Math.round(100 * (all.accepted.length + (pct / 100) * deficit) / want)));
     const r = await generate(llm, { ...plan, slots, requested: want }, pagesList, st, sub, { ...opts, base: all.accepted, want: deficit, pipeline: !!opts.pipeline, deadline: until, hardDeadline: hardUntil });
     all.accepted.push(...r.accepted); all.dropped.push(...r.dropped); all.outcomes.push(...(r.outcomes || [])); for (const k in r.stats) all.stats[k] = (all.stats[k] || 0) + r.stats[k]; all.stats.topup_rounds = round;
-    judge({ ...r, accepted: all.accepted });
+    judge({ ...r, accepted: all.accepted }); ease();
     // nothing usable from a round for the count: more would only repeat that. A round that only tried a section still without a question goes on (once the count
     // was met, one failed try used to end the rounds and leave that section out with tries to spare); its tries are counted, so it still ends
     if (down(r)) break;
