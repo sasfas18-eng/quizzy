@@ -261,16 +261,20 @@ export async function quizPage(id) {
   // Claude session watching this page reads the quiz from this page's own store (data/users/me/quiz_<id>: settings, analysis, questions, the refused drafts and why,
   // every request's time), checks it from the reading to the last question, repairs and develops the engine, tests, publishes to the owner's link and answers in the
   // comment thread on the button. Nothing is sent without the owner's press; students never see any of it.
-  const reviewText = (q) => { const r = q.report || {}, s = r.stats || {}, tm = r.timing || {};
+  // A QUIZ MADE IN SEVERAL RUNS (the first cut by the time ceiling, then it goes on by itself, or «أكمل الأسئلة الناقصة»): each run's clock starts again, so its own
+  // time alone said «204 s» for a quiz the owner waited a quarter of an hour for - the whole is every run added up
+  const runsOf = (q) => { const r = q.report || {}, tm = r.timing || q.timing || {}, hist = ((r.run_diagnostics || {}).history || []).filter((x) => x && x.total_ms != null);
+    return { n: hist.length + 1, total: hist.reduce((a, x) => a + x.total_ms, 0) + (tm.total_ms || 0), hist }; };
+  const reviewText = (q) => { const r = q.report || {}, s = r.stats || {}, tm = r.timing || {}, R = runsOf(q);
     return ['راجع هذا الكويز من أوله لآخره، وأصلح وطوّر دون أن تسألني.', `الكويز: «${String(q.title || '').slice(0, 80)}» - المعرّف ${q.id}`,
       `بياناته في قاعدة هذا الرابط: data/users/me/quiz_${q.id} (الإعدادات، التحليل والأقسام، الأسئلة، المرفوض ومسوداته وأسبابه، توقيت كل طلب)، وصفحات الملف في page_ و doc_.`,
-      `أرقام سريعة: ${r.delivered ?? '?'} من ${r.requested ?? '?'} سؤالًا، ${Math.round((tm.total_ms || 0) / 1000)} ث، ${s.drafted ?? '?'} مسودة، ${tm.calls ?? '?'} طلبًا، الحالة ${q.status}.`,
+      `أرقام سريعة: ${r.delivered ?? '?'} من ${r.requested ?? '?'} سؤالًا، الوقت الكلي ${Math.round(R.total / 1000)} ث في ${R.n} جولة (الأخيرة ${Math.round((tm.total_ms || 0) / 1000)} ث، ${s.drafted ?? '?'} مسودة، ${tm.calls ?? '?'} طلبًا)، الحالة ${q.status}.`,
       'المطلوب: افحص القراءة والأقسام، الأسئلة والمفاتيح والخيارات والشرح، ما رُفض ولماذا، والسرعة؛ أصلح ما تجده في المحرك واختبره، ثم انشر على رابط المالك فقط (لا رابط الطلاب)، ورد هنا بملخص قصير.'].join('\n'); };
-  function ownerReview(q) { if (!(state.caps?.dev || state.caps?.sim)) return null; const r = q.report || {}, s = r.stats || {}, tm = r.timing || q.timing || {};
+  function ownerReview(q) { if (!(state.caps?.dev || state.caps?.sim)) return null; const r = q.report || {}, s = r.stats || {}, tm = r.timing || q.timing || {}, R = runsOf(q);
     const sec = (ms) => (ms == null ? '-' : `${num(Math.round(ms / 1000))} ث`), n = (v) => (v == null ? '-' : num(v));
-    const rows = [['المطلوب / المسلَّم', `${n(r.requested)} / ${n(r.delivered)}`], ['الوقت الكلي', sec(tm.total_ms)], ['فهم اللكتشر', sec(tm.analysis_ms)], ['كتابة الأسئلة وفحصها', sec(tm.generation_ms)],
+    const rows = [['المطلوب / المسلَّم', `${n(r.requested)} / ${n(r.delivered)}`], ['الوقت الكلي (من أول ضغطة)', sec(R.total)], ['الجولات', R.n > 1 ? `${num(R.n)}: ` + R.hist.map((x) => `${num(x.delivered)} في ${sec(x.total_ms)}`).concat(`${n(r.delivered)} في ${sec(tm.total_ms)}`).join(' ← ') : '1'], ['فهم اللكتشر', sec(tm.analysis_ms)], ['كتابة الأسئلة وفحصها (آخر جولة)', sec(tm.generation_ms)],
       ['طلبات Claude', n(tm.calls)], ['المسودات', n(s.drafted)], ['رفضها الفحص الثابت', n(s.rejected_validation || 0)], ['رفضها المدقق', n(s.rejected_verifier || 0)], ['تكرار / كشف إجابة', `${n(s.rejected_duplicate || 0)} / ${n(s.rejected_leak || 0)}`],
-      ['رفض Claude كتابتها', n(s.unwritable || 0)], ['أُصلحت خياراتها', n(s.options_rewritten || 0)], ['أُصلح اقتباسها', n(s.evidence_fixed || 0)], ['أسئلة عليها ملاحظة', n(r.flagged || 0)]];
+      ['رفض Claude كتابتها', n(s.unwritable || 0)], ['أُصلحت خياراتها', n(s.options_rewritten || 0)], ['أُصلح اقتباسها', n(s.evidence_fixed || 0)], ['خُففت قاعدة كشف الإجابة', s.giveaway_eased ? 'نعم (اللكتشر أصغر من العدد)' : 'لا'], ['أسئلة عليها ملاحظة', n(r.flagged || 0)]];
     const rej = Object.entries(s).filter(([k, v]) => /^rej_/.test(k) && v > 0).sort((a, b) => b[1] - a[1]);
     const drops = (r.dropped || []).filter((d) => d.final && !d.replaced);
     const status = h('div', { class: 'small muted', id: 'review-status' });

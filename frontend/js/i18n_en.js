@@ -1110,5 +1110,11 @@ export default {
 "لم يُرسل: اسمح لكويزي بالتعليق باسمك ثم اضغط مرة أخرى.": "Not sent: allow Quizzy to comment as you, then press again.",
 "أُرسل طلب قبل قليل؛ انتظر قليلًا ثم أعد.": "A request was just sent; wait a little and try again.",
 "الإرسال إلى Claude غير متاح في هذه النسخة.": "Sending to Claude is not available in this edition.",
-"تعذّر الإرسال: {0}": "Could not send: {0}"
+"تعذّر الإرسال: {0}": "Could not send: {0}",
+"الوقت الكلي (من أول ضغطة)": "Total time (from the first press)",
+"الجولات": "Runs",
+"كتابة الأسئلة وفحصها (آخر جولة)": "Writing and checking (last run)",
+"خُففت قاعدة كشف الإجابة": "Give-away rule eased",
+"نعم (اللكتشر أصغر من العدد)": "Yes (the lecture is smaller than the count)",
+"لا": "No"
 };
