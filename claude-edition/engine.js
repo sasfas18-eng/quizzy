@@ -969,6 +969,23 @@ function judge(r, c, st) {
       { kind: also.length ? 'also' : reportedPair ? 'same' : 'junk' })); }      // why it was decisive (the development track files the failure by it)
   return out;
 }
+/* A SOUND QUESTION WHOSE OPTIONS ARE ITS ONLY DEFECT is not written again whole: its three wrong options (and the explanation that names them) are, in one small
+ * request for several questions, and the result goes through every check again - the static ones, then a fresh blind solve and explanation check. A real Renal quiz
+ * wrote 146 drafts for 50 questions; a third of the refusals were about the options alone (a pair of opposites holding the key, the only longer option, a weak or
+ * test-wise option) - each cost a whole question written again, its checks, and a round of waiting. */
+const OPT_FIX = new Set(['convergence_cue', 'length_cue', 'options_duplicate', 'meta_options', 'all_none_above', 'ambiguous_range']);      // (static checks about the options only)
+const OPT_CUES = new Set(['odd_one_out', 'opposite_pair', 'most_complete', 'grammar', 'shares_most', 'absolute_terms', 'joins_others']);      // (test-wise cues that sit in the options; «the stem implies it» is the stem's)
+const FIX_TEXT = { convergence_cue: 'the options form a pattern that points to the key (the key in the only pair of opposites, alone in its form or label, joining two "X only" options, or the only one fitting the grammar)', length_cue: 'the key is much longer than the other options', options_duplicate: 'two options are the same', meta_options: 'an option talks about the question instead of naming lecture content', all_none_above: '"all / none of the above" is not allowed', ambiguous_range: 'numeric ranges overlap', weak_options: 'weak wrong options (of another kind, impossible, also correct, or the same as another)', testwise_cue: 'a student who never studied picks the key from the wording of the options alone' };
+const REWRITE_SYS = 'You repair the WRONG options of exam questions written from these lecture pages. For each item keep the stem and the key exactly as they are, and write THREE NEW wrong options that fix the listed problems: each of the same kind as the key (a term among terms, a value among values, a mechanism among mechanisms), taken from these pages, plausible to a student who has not studied, and wrong for a reason the pages state; the four options parallel in form and similar in length; no pair of opposites that holds the key, no option the stem rules out, no absolute words, no two options meaning the same, none also correct. Then rewrite the explanation for the new options: two or three sentences (<=70 words), why the key is right and why the tempting wrong options are wrong, from the pages. Keep the language of the item. Return JSON {"results":[{"id":"...","distractors":["...","...","..."],"explanation":"..."}]}.';
+async function rewriteOptions(llm, list, pages) {      // list: [{ id, c, problems: [[code, message]] }] -> the repaired copies (null where the answer is unusable)
+  const refs = [...new Set(list.flatMap(({ c }) => (c.evidence || []).map((e) => e.page)))]; const pg = Object.fromEntries(refs.filter((r) => pages[r]).map((r) => [r, String(pages[r]).slice(0, 4000)]));
+  const items = list.map(({ id, c, problems }) => ({ id, rewrite: true, stem: c.stem, key: c.options[c.correct_index], options: c.options, problems: problems.map(([code, msg]) => (FIX_TEXT[code] || code) + (msg ? ' - ' + String(msg).slice(0, 160) : '')) }));
+  const r = await llm.json('repair_options', REWRITE_SYS, JSON.stringify({ pages: pg, items }));
+  const by = Object.create(null); for (const x of (r && Array.isArray(r.results) ? r.results : [])) if (x && typeof x.id === 'string') by[x.id] = x;
+  return list.map(({ id, c }) => { const x = by[id]; const d = x && Array.isArray(x.distractors) ? x.distractors.map((t) => String(t || '').trim()) : []; const key = c.options[c.correct_index];
+    if (d.length !== 3 || d.some((t) => !t || t.length > 220) || new Set([key, ...d].map(norm)).size !== 4) return null;
+    const options = []; let j = 0; for (let i = 0; i < 4; i++) options.push(i === c.correct_index ? key : d[j++]);
+    return { ...c, options, explanation: typeof x.explanation === 'string' && x.explanation.trim().length >= 25 ? x.explanation.trim().slice(0, 700) : c.explanation }; }); }
 /* Blind solve + explanation audit for a GROUP of questions in 2 LLM calls total (instead of 2 per question). A group the provider finds too large is split in halves
  * (then its source pages shortened) rather than failed. */
 /** The blind solve (verify) and the explanation check run AT THE SAME TIME (two separate requests: the blind solver never sees the key or the explanation),
@@ -1042,6 +1059,15 @@ async function llmCheckBatch(llm, items, pages, st, accepted = [], allowRepair =
         if(!decisive(safety))changed.push({row,item:{...it,c},safety});}
       if(changed.length){const repaired=new Set(changed.map(v=>v.item.id)),rest=items.filter(it=>!repaired.has(it.id)).map((it,i)=>({n:'peer_'+i,purpose:it.c.purpose,stem:it.c.stem,type:it.c.qtype,key:it.c.options[it.c.correct_index],options:it.c.options}));const review=await llmCheckBatch(llm,changed.map(v=>v.item),pages,st,accepted.concat(rest),false);
         changed.forEach(({row,item,safety},i)=>{if(decisive(review[i]))return;row.it.c.options=item.c.options;row.it.c.key_point=item.c.key_point;res[row.k]=[...safety,...review[i],iss('option_repaired','استُبدل مشتت وأُعيد التدقيق.','minor')];});}
+    }catch(_){/* keep the original rejection */}}
+    // ...and a question refused ONLY for its options (several weak ones, or a test-wise cue that sits in them): its three wrong options are written again, then checked
+    const all3=[];items.forEach((it,k)=>{const r=vr.v[it.id],hard=res[k].filter(x=>x.severity==='decisive');if(!r||!hard.length||decisive(exp[k])||todo.some(t=>t.k===k)||res[k].some(x=>x.code==='option_repaired'))return;
+      if(hard.every(x=>x.code==='weak_options'||(x.code==='testwise_cue'&&OPT_CUES.has(String(r.cue||'')))))all3.push({it,k,problems:hard.map(x=>[x.code,x.message])});});
+    for(let off=0;off<all3.length;off+=6){const batch=all3.slice(off,off+6);try{
+      const fixed=await rewriteOptions(llm,batch.map(({it,problems})=>({id:it.id,c:it.c,problems})),pages);const changed=[];
+      batch.forEach((row,j)=>{const c=fixed[j];if(!c)return;const safety=validateQ(c,{pages,field:st.field,language:st.language,sourceAr:arRatio(Object.values(pages).join(' '))>.4,allowExternal:st.external_mode==='supplement'});if(!decisive(safety))changed.push({row,item:{...row.it,c},safety});});
+      if(changed.length){const repaired=new Set(changed.map(v=>v.item.id)),rest=items.filter(it=>!repaired.has(it.id)).map((it,i)=>({n:'peer_'+i,purpose:it.c.purpose,stem:it.c.stem,type:it.c.qtype,key:it.c.options[it.c.correct_index],options:it.c.options}));const review=await llmCheckBatch(llm,changed.map(v=>v.item),pages,st,accepted.concat(rest),false);
+        changed.forEach(({row,item,safety},i)=>{if(decisive(review[i]))return;row.it.c.options=item.c.options;row.it.c.explanation=item.c.explanation;res[row.k]=[...safety,...review[i],iss('option_repaired','كُتبت المشتتات من جديد وأُعيد التدقيق.','minor')];});}
     }catch(_){/* keep the original rejection */}}
   }
   return res;
@@ -1122,7 +1148,7 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
         if (sc > 0.15) return work(batch, known, sc / 2);
       }
       res.errBatches.push({ batch, error: e }); return res; }
-    const bySlot = Object.fromEntries((resp.questions || []).map((q) => [q.slot, q]));
+    const bySlot = Object.fromEntries((resp.questions || []).map((q) => [q.slot, q])); const fixList = [];
     for (const s of batch) { const raw = bySlot[s.slot];
       if (!raw || raw.unwritable_reason) { res.unwritable.push([s, raw ? 'المولّد رفض كتابة السؤال: ' + raw.unwritable_reason : 'لم يُرجع المولّد سؤالًا لهذه الخانة.']); continue; }
       const c = { slot: s.slot, qtype: ORDER.includes(raw.type) ? raw.type : s.qtype, task: s.task,      /* the type the model actually wrote (it may adapt it to the pages) */ objective: s.objective, objective_id: s.objective_id, section_key: s.section_key || '', ai_form: String(raw.form || s.shape || '').slice(0, 160), difficulty: s.difficulty, stem: cleanStem(raw.stem), options: (raw.options || []).map((o) => String(o).trim()),
@@ -1134,12 +1160,25 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
       const v = validateQ(c, ctx);const firstWords=t=>norm(t).split(' ').slice(0,4).join(' ');if(opts.aiOnly&&/^(?:a student claims|a student states|يدعي طالب|يزعم طالب)/u.test(norm(c.stem))&&known.some(x=>firstWords(x.stem)===firstWords(c.stem)))v.push(iss('repeated_frame','أسلوب الادعاء نفسه تكرر؛ غيّر زاوية السؤال.','minor'));
       // ITS OWN SLIDE: the plan aims each question at a slide, but the writer sees every page of the batch and wrote from the richest (a real quiz put eight
       // questions on one slide of disease phases, three of them twice the same fact) - a question that quotes none of its slot's pages is written again there
-      if (s.pages && s.pages.length && c.evidence.length && !c.evidence.some((e) => s.pages.includes(e.page))) v.push(iss('evidence_off_slot', `Write this question from its own cited page(s) only: ${s.pages.join(', ')}.`));
-      if (opts.evidenceCheck) { const why = opts.evidenceCheck(c); if (why) v.push(iss('owner_evidence', why)); } let d;
-      if (decisive(v)) { v.filter(i=>i.severity==='decisive').forEach(i=>{stats['rej_'+i.code]=(stats['rej_'+i.code]||0)+1;}); const dv = v.filter((i) => i.severity === 'decisive'); res.rejected.push([s, 'rejected_validation', dv.map((i) => i.message), dv.map(famOf), c, dv.map((i) => i.code)]); }
+      // ...unless its page is in the slot's own section and not yet asked twice: the question is sound and the section is still the one planned (written again it cost
+      // a whole question for nothing - 7 of 146 drafts of a real quiz); a page already asked twice, or another section, is written again as before
+      if (s.pages && s.pages.length && c.evidence.length && !c.evidence.some((e) => s.pages.includes(e.page))) { const ps = opts.pageSection || {}, sk = s.section_key || '', others = known.concat([...checking.values()]);
+        const load = (r) => others.filter((x) => (x.evidence || []).some((e) => e.page === r)).length;
+        if (sk && c.evidence.every((e) => ps[e.page] === sk && load(e.page) < 2)) stats.off_slot_kept = (stats.off_slot_kept || 0) + 1; else v.push(iss('evidence_off_slot', `Write this question from its own cited page(s) only: ${s.pages.join(', ')}.`)); }
+      if (opts.evidenceCheck) { let why = opts.evidenceCheck(c);
+        // A QUOTE THAT STRAYS out of the approved part of its slide (a heading or a label run into the sentence - 22 of 146 drafts of a real quiz were written again
+        // for it alone) is moved onto the approved sentence it was taken from, when one holds most of it; the question itself is unchanged and checked as any other
+        if (why && opts.evidenceFix) { const was = c.evidence.map((e) => ({ ...e })); if (opts.evidenceFix(c) && c.evidence.every((e) => quoteIn(e.quote, pages[e.page]))) why = opts.evidenceCheck(c); if (why) c.evidence = was; else stats.evidence_fixed = (stats.evidence_fixed || 0) + 1; }
+        if (why) v.push(iss('owner_evidence', why)); } let d;
+      if (decisive(v) && llm.repairWeakOptions && v.filter((i) => i.severity === 'decisive').every((i) => OPT_FIX.has(i.code))) fixList.push([s, c, v]);      // (its options only: written again below)
+      else if (decisive(v)) { v.filter(i=>i.severity==='decisive').forEach(i=>{stats['rej_'+i.code]=(stats['rej_'+i.code]||0)+1;}); const dv = v.filter((i) => i.severity === 'decisive'); res.rejected.push([s, 'rejected_validation', dv.map((i) => i.message), dv.map(famOf), c, dv.map((i) => i.code)]); }
       else if ((d = dupOf(c, known, c.extra)) != null) res.rejected.push([s, 'rejected_duplicate', [`مكرر للسؤال ${d}: ${c.extra ? 'غيّر الحقيقة المسؤول عنها أو اتجاه السؤال (لا نسخة بصياغة أخرى).' : 'غيّر الحقيقة المقيسة وطريقة الاستدلال.'}`], ['repeat'], c]);
       else if ((d = leaks(c, known, c.extra, common, opts.giveOK)) != null) res.rejected.push([s, 'rejected_leak', [`يكشف إجابة سؤال آخر (${d}). أعد الصياغة.`], ['repeat'], c]);
       else res.survivors.push([s, c, v]); }
+    if (fixList.length) { let fixed = []; try { fixed = await rewriteOptions(llm, fixList.map(([s, c, v]) => ({ id: 'q' + s.slot, c, problems: v.filter((i) => i.severity === 'decisive').map((i) => [i.code, i.message]) })), pages); } catch (_) { fixed = []; }
+      fixList.forEach(([s, c, v], j) => { const dv = v.filter((i) => i.severity === 'decisive'), c2 = fixed[j]; const v2 = c2 ? validateQ(c2, ctx).concat(v.filter((i) => i.code === 'evidence_off_slot' || i.code === 'owner_evidence')) : null;      // (the evidence is unchanged: its own findings stand)
+        if (c2 && !decisive(v2) && dupOf(c2, known, c2.extra) == null && leaks(c2, known, c2.extra, common, opts.giveOK) == null) { stats.options_rewritten = (stats.options_rewritten || 0) + 1; res.survivors.push([s, c2, v2.concat(iss('option_repaired', 'كُتبت المشتتات من جديد وأُعيد التدقيق.', 'minor'))]); }
+        else { dv.forEach((i) => { stats['rej_' + i.code] = (stats['rej_' + i.code] || 0) + 1; }); res.rejected.push([s, 'rejected_validation', dv.map((i) => i.message), dv.map(famOf), c, dv.map((i) => i.code)]); } }); }
     res.survivors.forEach(([s, c]) => checking.set(s.slot, c));      // (seen by the writers of the next batches while it is checked)
     if (res.survivors.length) {
       const items = res.survivors.map(([s, c]) => ({ id: 'q' + s.slot, c, s, giveOK: !!opts.giveOK })); const pgs = {};
@@ -1181,7 +1220,7 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
     // batch size: the SMALLEST that lets the whole round be written at once by the lanes (3-5 slots; a model's answer time grows with what it writes in one request);
     // the retry round, small by design, one question per request while the lanes allow it, so that it ends quickly
     if (attempt === 2) pending.forEach((x) => { tries[x.slot] = (tries[x.slot] || 0) + 1; });
-    const bs = Math.max(1, Math.round(Math.min(BS_MAX, Math.max(attempt === 1 ? 3 : 1, Math.ceil(pending.length / (few ? Math.min(width, opts.served) : width)))) * scaleOf(llm))); const batches = packBySection(pending, bs); roundSlots = batches.flat(); pending = []; coalesce = scaleOf(llm) >= 1 && 2 * batches.length > width;      /* a provider that takes full-size requests only (a small one gets its checks as before) */ CHECK_MIN = Math.min(CHECK_MAX, Math.max(6, Math.ceil(batches.reduce((n, b) => n + b.length, 0) / Math.max(1, Math.floor(width / 2)))));      // one verify + one explanation request per group: the round's checks fit the lanes at once
+    const bs = Math.max(1, Math.round(Math.min(BS_MAX, Math.max(attempt === 1 ? 3 : 1, Math.ceil(pending.length / (few ? Math.min(width, opts.served) : width)))) * scaleOf(llm))); const batches = packBySection(pending, bs); roundSlots = batches.flat(); pending = []; coalesce = scaleOf(llm) >= 1 && (few || 2 * batches.length > width);      /* (an account that answers few at once is always busy: a check request saved is worth the short wait - retries included) */      /* a provider that takes full-size requests only (a small one gets its checks as before) */ CHECK_MIN = Math.min(CHECK_MAX, Math.max(6, Math.ceil(batches.reduce((n, b) => n + b.length, 0) / Math.max(1, Math.floor(width / 2)))));      // one verify + one explanation request per group: the round's checks fit the lanes at once
     // A ROLLING pool: as soon as one of the `width` lanes finishes a batch it takes the next one (a wave used to wait for its slowest batch). Results are merged strictly in batch order
     // (a finished batch waits until the ones before it have been merged), so the questions accepted - and their order - do not depend on which call happened to be quicker.
     const results = new Array(batches.length); let next = 0, merged = 0, inflight = 0; const waiters = []; const wake = () => { while (waiters.length) waiters.shift()(); };
@@ -1212,7 +1251,7 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
       for (const [s] of res.survivors) { const vi = res.checks['q' + s.slot] || []; if (decisive(vi)) note(s, vi.filter((x) => x.severity === 'decisive').map((x) => x.message)); }
       if(res.unwritable.length && opts.onRefused){res.unwritable.forEach(([s,reason])=>opts.onRefused(s.objective_id,s.qtype,reason));res.refusalsNoted=true;}
       if (res.unwritable.length && opts.refill && (!want || okSeen + again.length < want + 2)) { const add = opts.refill(res.unwritable.length, acc, again, false); add.forEach((x) => { tries[x.slot] = 1; early.add(x.slot); }); again.push(...add); res.unwritable.forEach(([s]) => early.add(s.slot)); }
-      if (again.length) { const nb = packBySection(again, Math.max(1, Math.min(3, Math.ceil(again.length / width)))); nb.forEach((b) => { b.retry = true; }); batches.push(...nb); results.length = batches.length; stats.early_retries = (stats.early_retries || 0) + again.length; wake(); } };
+      if (again.length) { const nb = packBySection(again, few ? Math.min(BS_MAX, again.length) : Math.max(1, Math.min(3, Math.ceil(again.length / width))));      /* (an account that answers few at once: one request for what this batch sent back - each request's fixed part is what costs there) */ nb.forEach((b) => { b.retry = true; }); batches.push(...nb); results.length = batches.length; stats.early_retries = (stats.early_retries || 0) + again.length; wake(); } };
     const lane = async () => { while (true) {
       if(opts.stopReason && opts.stopReason()){stats.stop_admission=1;break;}
       if (next < batches.length) { const k = next++; inflight++; const res = await work(batches[k], base.concat(acc)); inflight--; results[k] = res; sendBack(res); drain(); wake(); continue; }
@@ -1433,7 +1472,8 @@ async function generateToCount(llm, plan, pagesList, st, progress, opts = {}) {
   // retries make up a rejected slot as soon as its batch is checked: they keep the spares of one wave.
   const fit = Math.min(opts.aiOnly ? 24 : 20, Math.ceil(left * (opts.aiOnly ? 0.4 : 0.25)), Math.max(Math.ceil(left * EXTRA_SHARE), room));
   const wave = lanes * 5, waveRoom = Math.max(1, Math.ceil(plan.slots.length / wave)) * wave - plan.slots.length;      // (a batch writes at most 5)
-  const nExtra = opts.aiOnly && opts.pipeline ? Math.min(fit,Math.ceil(left*.15)) : opts.aiOnly && !opts.pipeline ? Math.max(fit, Math.min(24, Math.ceil(left * 0.4), waveRoom)) : fit;
+  const fewAcc = opts.served > 0 && opts.served <= 3;      // an account that answers few at once is busy all the time: a spare written for nothing is time lost (what is rejected is written again at once, or its options repaired)
+  const nExtra = opts.aiOnly && opts.pipeline ? Math.min(fit, Math.ceil(left * (fewAcc ? +(opts.spareShare ?? 0.05) : .15))) : opts.aiOnly && !opts.pipeline ? Math.max(fit, Math.min(24, Math.ceil(left * 0.4), waveRoom)) : fit;
   const wordsOf = Object.fromEntries(pagesList.map((p) => [p.ref, (String(p.text || '').match(/\p{L}{2,}/gu) || []).length]));
   let extra = [];      // (the spares are chosen below, once the slides that cannot carry a question are known)
   // THE WHOLE LECTURE, NOT ONLY THE COUNT: every section the plan gave a slot must end with a question (a real quiz of 20 for 20 sections had 4 slots refused or
