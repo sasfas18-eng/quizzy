@@ -23,8 +23,8 @@ const store = () => H.store();
 const llm = H.llm;
 const cache = new Map(); // doc id -> object (reads are frequent: polling)
 async function getDoc(k) { if (cache.has(k)) return cache.get(k); const v = await (await store()).get(k); if (v) cache.set(k, v); return v; }
-async function putDoc(k, v) { cache.set(k, v); touchList(k); try { await (await store()).set(k, v); } finally { touchList(k); } }
-async function delDoc(k) { cache.delete(k); touchList(k); try { await (await store()).del(k); } finally { touchList(k); } }
+async function putDoc(k, v) { cache.set(k, v); patchList(k, v); try { await (await store()).set(k, v); } finally { patchList(k, v); } }      // (again once stored: a list read while it was being written has it too)
+async function delDoc(k) { cache.delete(k); patchList(k, null); try { await (await store()).del(k); } finally { patchList(k, null); } }
 /* THE LISTS OF A VISIT (files, quizzes, attempts, cards): every page read them again from the store - the home page and «كويزاتي» the whole of every quiz (about
  * 300 KB each with its questions, plan and report: a real account's four quizzes were 1.2 MB a visit of the home page, and it grows with every quiz). A list read is
  * kept for the visit and served again for up to LIST_TTL; any save or delete of that kind on this page drops it at once (the next read is fresh), so what the student
@@ -33,7 +33,12 @@ const LISTS = new Map(), LGEN = new Map(), LIST_TTL = 60000, MEMO_KINDS = new Se
 const KIND_OF = (k) => { const m = /^(doc|quiz|att|card)_/.exec(String(k)); return m ? ({ doc: 'doc', quiz: 'quiz', att: 'attempt', card: 'card' })[m[1]] : null; };
 const forgetAll = () => { cache.clear(); LISTS.clear(); MEMO_KINDS.forEach((kd) => LGEN.set(kd, (LGEN.get(kd) || 0) + 1)); };      // another account (or none): nothing read for the one before is served
 function touchList(k) { const kd = KIND_OF(k); if (kd) { LISTS.delete(kd); LGEN.set(kd, (LGEN.get(kd) || 0) + 1); } }
-async function putMany(entries) { entries.forEach(([k, v]) => { cache.set(k, v); touchList(k); }); const st = await store(); try { if (st.setMany) await st.setMany(entries); else for (const [k, v] of entries) await st.set(k, v); } finally { entries.forEach(([k]) => touchList(k)); } }
+/* A SAVE OR A DELETE ON THIS PAGE IS APPLIED TO THE LIST KEPT IN MEMORY, in place: it used to drop the whole list, and the next click on a menu read every quiz again
+ * (a save happens all the time - each answer, each step of a quiz being made - and a real account's quizzes are about 300 KB each: seconds per click). */
+const ID_OF = (k) => String(k).replace(/^(doc|quiz|att|card)_/, '');
+function patchList(k, v) { const kd = KIND_OF(k); if (!kd) return; LGEN.set(kd, (LGEN.get(kd) || 0) + 1); const c = LISTS.get(kd); if (!c) return; const id = ID_OF(k), copy = v ? JSON.parse(JSON.stringify(v)) : null;
+  c.p = c.p.then((list) => { const out = (list || []).filter((x) => !(x && String(x.id) === id)); if (copy) out.push(copy); return out; }); }
+async function putMany(entries) { entries.forEach(([k, v]) => { cache.set(k, v); patchList(k, v); }); const st = await store(); try { if (st.setMany) await st.setMany(entries); else for (const [k, v] of entries) await st.set(k, v); } finally { entries.forEach(([k, v]) => patchList(k, v)); } }
 /* PAGES WITHOUT THEIR FILE (a page reloaded in the middle of an upload, after the pages and before the file record): nothing reaches them, and they fill the
  * viewer's storage. Once a session, in the background, they are removed - never the pages of an upload still running here, nor any written in the last hour. */
 const UPLOADING = new Set(); let gcRan = false;
@@ -45,7 +50,7 @@ async function gcPages(docs) { if (gcRan) return; gcRan = true;
   try { if (!docs.length) return; const ids = new Set(docs.map((d) => d.id)), old = nowS() - 3600; const st = await store(); const pages = (await st.list('page')) || [];
     const by = {}; for (const p of pages) if (p && p.doc && !ids.has(p.doc) && !UPLOADING.has(p.doc) && !(p.at > old)) (by[p.doc] ||= []).push(K.page(p.doc, p.page_no));
     for (const did in by) if (!(await st.get(K.doc(did)))) await delMany(by[did]); } catch (_) { gcRan = false; } }      // each file asked for once more: a short list never costs a page
-async function delMany(keys) { keys.forEach((k) => { cache.delete(k); touchList(k); }); const st = await store(); try { if (st.delMany) await st.delMany(keys); else for (const k of keys) await st.del(k); } finally { keys.forEach(touchList); } }
+async function delMany(keys) { keys.forEach((k) => { cache.delete(k); patchList(k, null); }); const st = await store(); try { if (st.delMany) await st.delMany(keys); else for (const k of keys) await st.del(k); } finally { keys.forEach((k) => patchList(k, null)); } }
 /** read many documents with ONE round trip when the store can (network stores), cache-first */
 async function getMany(keys) {
   const out = {}; const miss = []; keys.forEach((k) => (cache.has(k) ? (out[k] = cache.get(k)) : miss.push(k)));
@@ -56,6 +61,10 @@ const K = { doc: (id) => 'doc_' + id, page: (id, n) => `page_${id}_${n}`, quiz: 
 async function listKind(kind) { let raw;
   if (MEMO_KINDS.has(kind)) { const c = LISTS.get(kind);
     if (c && Date.now() - c.at < LIST_TTL) raw = await c.p;
+    // OLDER THAN LIST_TTL: shown as it is at once (with this page's own saves in it), and read again from the store behind it - what another device did shows at the
+    // next click, and no click waits for every quiz to be read again
+    else if (c) { raw = await c.p; if (!c.refreshing) { c.refreshing = true; const g = LGEN.get(kind) || 0;
+      (async () => { try { const fresh = (await (await store()).list(kind)) || []; if ((LGEN.get(kind) || 0) === g && LISTS.get(kind) === c) LISTS.set(kind, { at: Date.now(), p: Promise.resolve(fresh) }); else c.refreshing = false; } catch (_) { c.refreshing = false; } })(); } }
     else { const g = LGEN.get(kind) || 0; const p = (async () => (await (await store()).list(kind)) || [])(); LISTS.set(kind, { at: Date.now(), p });
       try { raw = await p; } catch (e) { if (LISTS.get(kind) && LISTS.get(kind).p === p) LISTS.delete(kind); throw e; }
       if ((LGEN.get(kind) || 0) !== g && LISTS.get(kind) && LISTS.get(kind).p === p) LISTS.delete(kind); } }      // (a save during the read: the next read is fresh)
