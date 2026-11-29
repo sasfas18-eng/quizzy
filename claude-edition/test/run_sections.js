@@ -28,18 +28,19 @@ const RECORD = `(() => { window.__gen = []; const t = setInterval(() => { const 
   assert(slots.length >= 10 && slots.every((s) => SECTIONS.includes(s.section)), 'every slot carries one of the lecture\'s five section names: ' + JSON.stringify(names));
   console.log(`1) ${slots.length} slots sent to Claude, in ${names.length} sections named by the lecture's headings: ${names.join(' | ')}`);
   // 2) one section, one type: different forms
-  const first = r.gen.filter((g) => g.at - r.gen[0].at < 50).flatMap((g) => g.slots); const by = {}; first.forEach((s) => { (by[s.section + ' / ' + s.type] ||= []).push(s.shape); });
+  const once = new Set(); const first = r.gen.filter((g) => g.at - r.gen[0].at < 50).flatMap((g) => g.slots).filter((s) => !once.has(s.slot) && once.add(s.slot)); const by = {};      // (a slot sent back early - the pipelined retry - is the same slot, the same form) first.forEach((s) => { (by[s.section + ' / ' + s.type] ||= []).push(s.shape); });
   // a form comes back only after the others of its type were used there (a form the pages cannot carry - an abbreviation where there is none - is skipped, so a fitting one repeats)
   for (const [k, f] of Object.entries(by)) if (f.length >= 2) { const n = Object.values(f.reduce((o, x) => ((o[x] = (o[x] || 0) + 1), o), {}));
     assert(new Set(f).size >= 2 && Math.max(...n) - Math.min(...n) <= 1, k + ': forms not rotated in one section: ' + f.join(' · ')); }
   console.log('2) forms inside a section: ' + Object.entries(by).filter(([, f]) => f.length >= 2).map(([k, f]) => `${k}: ${f.length} slots, ${new Set(f).size} forms`).join('; '));
   // 3) round 1: a section's slots in one request when they fit
-  const reqOf = {}; r.gen.filter((g) => g.at - r.gen[0].at < 50).forEach((g, i) => g.slots.forEach((s) => { (reqOf[s.section] ||= new Set()).add(i); }));
-  const bs = Math.max(...r.gen.filter((g) => g.at - r.gen[0].at < 50).map((g) => g.slots.length)); const per = {}; first.forEach((s) => { per[s.section] = (per[s.section] || 0) + 1; });
+  const wave1 = r.gen.filter((g) => g.at - r.gen[0].at < 50 && g.slots.every((s) => !s.retry_feedback));      // (the first requests themselves: a slot sent back early carries its feedback)
+  const reqOf = {}; wave1.forEach((g, i) => g.slots.forEach((s) => { (reqOf[s.section] ||= new Set()).add(i); }));
+  const bs = Math.max(...wave1.map((g) => g.slots.length)); const per = {}; first.forEach((s) => { per[s.section] = (per[s.section] || 0) + 1; });
   for (const sct of Object.keys(per)) assert(reqOf[sct].size <= Math.ceil(per[sct] / bs), sct + ': ' + per[sct] + ' slots spread over ' + reqOf[sct].size + ' requests (batch ' + bs + ')');
   console.log('3) round 1: ' + Object.keys(per).map((sct) => `${sct} ${per[sct]} slot(s) in ${reqOf[sct].size} request(s)`).join('; '));
   // 4) coverage
-  assert.strictEqual(r.n, 10); assert.deepStrictEqual(r.cov, { covered: 5, total: 5, missing: [], spread: true }, 'all five sections covered (none missing), from the start of the lecture to its end: ' + JSON.stringify(r.cov)); assert(r.note && /كلها/.test(r.note), 'the ready page says the whole lecture is covered: ' + r.note);
+  assert.strictEqual(r.n, 10); assert.deepStrictEqual(r.cov, { basis: 'headings', covered: 5, total: 5, missing: [], spread: true }, 'all five sections covered (none missing), from the start of the lecture to its end: ' + JSON.stringify(r.cov)); assert(r.note && /كلها/.test(r.note), 'the ready page says the whole lecture is covered: ' + r.note);
   console.log('4) ' + r.n + ' questions; ' + r.note);
   console.log('lecture sections on the Claude path ok');
 })().catch((e) => { console.error('FAIL', e.message); process.exit(1); });

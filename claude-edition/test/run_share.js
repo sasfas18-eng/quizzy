@@ -17,7 +17,7 @@ const RECORD = `(() => { window.__gen = []; const t = setInterval(() => { const 
   await ctx.addInitScript({ path: path.join(__dirname, 'shim.js') }); await ctx.addInitScript({ content: RECORD });
   // 1) the owner shares what the forms learned
   const o = await ctx.newPage(); o.on('pageerror', (e) => errs.push(e.message)); await o.goto('http://localhost:8803/#/'); await o.evaluate(() => localStorage.clear());
-  await o.evaluate(() => { const cells = {}; for (const d of ['heavy', 'medium', 'light']) { cells['basic_recall|0|' + d] = { n: 30, ok: 29, f: { repeat: 1 } }; cells['basic_recall|1|' + d] = { n: 30, ok: 3, f: { giveaway: 27 } }; cells['basic_recall|2|' + d] = { n: 30, ok: 15, f: { options_same: 15 } }; }
+  await o.evaluate(() => { const cells = {}; for (const d of ['heavy', 'medium', 'light']) { cells['basic_recall|basic_recall.1|' + d] = { n: 30, ok: 29, f: { repeat: 1 } }; cells['basic_recall|basic_recall.2|' + d] = { n: 30, ok: 3, f: { giveaway: 27 } }; cells['basic_recall|basic_recall.3|' + d] = { n: 30, ok: 15, f: { options_same: 15 } }; }
     localStorage.setItem('qz_shim_db', JSON.stringify({ 'data/users/u1/fprofile': { kind: 'fprofile', id: 'fprofile', v: 1, cells, quizzes: 5 } })); });
   await o.goto('http://localhost:8803/#/dev'); await o.reload(); await o.waitForSelector('#dev-publish', { timeout: 20000 });
   assert(/لم يصل للطلاب تحديث بعد/.test(await o.textContent('#dev-shared')), 'nothing shared yet');

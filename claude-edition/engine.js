@@ -938,10 +938,12 @@ function judge(r, c, st) {
   // three sound questions whose options were the thalamus, the hypothalamus and the brain stem - all of them in the lecture)
   const also = weak.filter((w) => w.why === 'also_correct'), junk = weak.filter((w) => w.why === 'absurd'), same = weak.filter((w) => w.why === 'same_as_other');
   const reportedPair = new Set((r.weak_options||[]).filter(x=>x&&x.why==='same_as_other'&&Number.isInteger(x.index)&&x.index>=0&&x.index<=3).map(x=>x.index)).size>=2;
-  const singleBad=weak.some(w=>w.why==='absurd'||w.why==='not_parallel');
+  // ONE option named as of another kind or impossible (Kf among pressures, «EF 142%») is a real defect and decides - it is replaced alone (repair_options); a review
+  // that marks several options in one breath (its taste: «about the question» + «not parallel») stays a remark, as two absurd ones still decide
+  const singleBad = weak.length === 1 && (weak[0].why === 'absurd' || weak[0].why === 'not_parallel');
   const WHY = { about_question: 'يتكلم عن السؤال لا المادة', generic: 'يتكلم عن السؤال لا المادة', off_topic: 'خارج مادة المحاضرة', absurd: 'لا يختاره أحد', not_parallel: 'من نوع مختلف', also_correct: 'صحيح أيضًا', same_as_other: 'مكرر لخيار آخر' };
   if (weak.length) { const what = weak.map((w) => `«${String(c.options[+w.index] || '').slice(0, 40)}» (${WHY[w.why] || w.why})`).join('، ');
-    out.push(Object.assign(iss('weak_options', `خيارات ضعيفة: ${what}. اجعل كل خيار خاطئ من نوع الإجابة نفسه ومن مادة هذا القسم، قريبًا ومقنعًا، وخطؤه مبيَّن في المحاضرة.`, also.length || singleBad || reportedPair ? 'decisive' : 'minor'),
+    out.push(Object.assign(iss('weak_options', `خيارات ضعيفة: ${what}. اجعل كل خيار خاطئ من نوع الإجابة نفسه ومن مادة هذا القسم، قريبًا ومقنعًا، وخطؤه مبيَّن في المحاضرة.`, also.length || singleBad || reportedPair || junk.length >= 2 ? 'decisive' : 'minor'),
       { kind: also.length ? 'also' : reportedPair ? 'same' : 'junk' })); }      // why it was decisive (the development track files the failure by it)
   return out;
 }
@@ -1504,7 +1506,9 @@ async function generateToCount(llm, plan, pagesList, st, progress, opts = {}) {
     // THE COUNT BEFORE A GIVEAWAY, ONCE: a round that brought nothing while questions are still missing, its questions refused only for giving another's answer away
     // (a lecture of few short slides, many questions asked of each), is run once more with that rule eased - every other check unchanged - and the report says so
     if (!r.accepted.length && more.length) { const gave = (r.dropped || []).some((d) => /يكشف إجابة سؤال آخر|إجابته يكشفها سؤال آخر/.test((d.reasons || []).join(' ')));
-      if(opts.aiOnly && want-all.accepted.length===1 && !all.stats.last_slot_rescue && !(opts.stopReason&&opts.stopReason()) && [...pool].some(o=>!skip.has(o.id))){all.stats.last_slot_rescue=1;continue;}
+      // (Claude only) a round that brought nothing is tried ONCE more on fresh facts (its slots point at sentences no accepted question quotes) - the giveaway rule
+      // is never eased to fill the count; a second empty round ends the rounds, and the quiz says what is missing («أكمل الأسئلة الناقصة»)
+      if(opts.aiOnly && !all.stats.empty_round_retry && !(opts.stopReason&&opts.stopReason()) && [...pool].some(o=>!skip.has(o.id))){all.stats.empty_round_retry=1;continue;}
       if (!opts.aiOnly && gave && !opts.giveOK && all.accepted.length < want) { opts = { ...opts, giveOK: true }; all.stats.giveaway_eased = 1; continue; } break; }
   }
   if (judge.gaveUp) all.stats.cover_unaskable = judge.gaveUp.length;

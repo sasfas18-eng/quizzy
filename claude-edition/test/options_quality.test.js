@@ -32,17 +32,17 @@ const q = (options, stem = 'A classmate writes: "Isovolumetric contraction begin
   assert.strictEqual(d([{ index: 2, why: 'about_question' }, { index: 3, why: 'generic' }])[0].severity, 'minor', 'a reviewer\'s «about the question» is a remark (the static check refuses the real ones)');
   assert.strictEqual(d([{ index: 1, why: 'also_correct' }])[0].severity, 'decisive', 'an option that is also right: written again');
   // an option of another kind or an impossible one (Kf among pressures, «EF 142%»): no longer a remark - one such option is replaced alone and the question checked again
-  // (llmCheckBatch: repair_options), two of them and the question is written again
-  assert.strictEqual(d([{ index: 3, why: 'absurd' }])[0].severity, 'decisive', 'one absurd option: replaced'); assert.strictEqual(d([{ index: 2, why: 'not_parallel' }, { index: 3, why: 'absurd' }])[0].severity, 'decisive', 'not parallel + absurd: written again');
+  // (llmCheckBatch: repair_options); a review marking several options at once is a remark, two absurd ones and the question is written again
+  assert.strictEqual(d([{ index: 3, why: 'absurd' }])[0].severity, 'decisive', 'one absurd option: replaced'); assert.strictEqual(d([{ index: 2, why: 'not_parallel' }, { index: 3, why: 'absurd' }])[0].severity, 'minor', 'several options marked in one breath (a reviewer\'s taste): a remark'); assert.strictEqual(d([{ index: 2, why: 'absurd' }, { index: 3, why: 'absurd' }])[0].severity, 'decisive', 'two absurd options: written again');
   assert.strictEqual(d([{ index: 3, why: 'off_topic' }])[0].severity, 'minor', 'off topic (an option from another section the reviewer does not see): a remark');
   assert.strictEqual(d([{ index: 2, why: 'absurd' }, { index: 3, why: 'absurd' }])[0].severity, 'decisive', 'two plainly absurd options: written again');
   // the reviewer sees only the question's own pages: options from a neighbouring section looked «off topic» to it (a real quiz lost three sound questions so)
   assert.strictEqual(d([{ index: 1, why: 'off_topic' }, { index: 2, why: 'off_topic' }, { index: 3, why: 'off_topic' }])[0].severity, 'minor', '«off topic» options are a remark');
-  assert.strictEqual(d([{ index: 2, why: 'off_topic' }, { index: 3, why: 'absurd' }])[0].severity, 'decisive', 'off topic + absurd: the absurd one decides');
+  assert.strictEqual(d([{ index: 2, why: 'off_topic' }, { index: 3, why: 'absurd' }])[0].severity, 'minor', 'off topic + absurd: a remark');
   assert.strictEqual(d([{ index: 0, why: 'absurd' }]).length, 0, 'the key itself is not judged as a distractor');
   assert(/من نوع الإجابة نفسه ومن مادة هذا القسم/.test(d([{ index: 1, why: 'also_correct' }])[0].message), 'the feedback says how to fix the options');
   for (const ok of [['It replaces sodium with potassium in the tubule', 'It turns angiotensin I into angiotensin II', 'It adds a phosphate group to ADP', 'It reverses the direction of flow']]) assert(!E.META_OPT.test(ok.join('\n')), 'content verbs are not meta: ' + ok[0]);
-  console.log('3) option audit: also-correct, an absurd or other-kind option -> replaced or rewritten; «off topic» (options from other sections) -> remark; a reviewer\'s taste (incl. «about the question») -> remark; «It replaces sodium…» is content');
+  console.log('3) option audit: also-correct or two absurd -> rewrite; ONE absurd or other-kind option -> replaced; «off topic» (options from other sections) -> remark; a reviewer\'s taste (incl. «about the question») -> remark; «It replaces sodium…» is content');
   // 4) end to end: the first draft has generic options, the retry (told why) has lecture options
   let round = 0; const prompts = []; const llm = { json: async (task, s, prompt) => {
     if (task === 'generate') { round++; prompts.push(prompt); const slots = JSON.parse(prompt.slice(prompt.indexOf('SLOTS:\n') + 7, prompt.indexOf('\nPAGES:\n')));

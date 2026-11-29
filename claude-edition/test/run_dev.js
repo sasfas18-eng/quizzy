@@ -42,7 +42,7 @@ const RECORD = `(() => { window.__gen = []; const t = setInterval(() => { const 
   console.log(`3) ${slots.length} slots sent, every one with one of its type's fixed forms; ${slots.filter((x) => x.form_tip).length} carried a fixed reminder`);
   // 4) a later quiz reads what was learned
   await p.evaluate(() => { const o = JSON.parse(localStorage.getItem('qz_shim_db')); const k = Object.keys(o).find((x) => x.endsWith('/fprofile')); const pr = o[k];
-    for (const d of ['heavy', 'medium', 'light']) { pr.cells['basic_recall|1|' + d] = { n: 30, ok: 3, f: { giveaway: 27 } }; pr.cells['basic_recall|0|' + d] = { n: 30, ok: 29, f: { repeat: 1 } }; pr.cells['basic_recall|2|' + d] = { n: 30, ok: 15, f: { options_same: 15 } }; }
+    for (const d of ['heavy', 'medium', 'light']) { pr.cells['basic_recall|basic_recall.2|' + d] = { n: 30, ok: 3, f: { giveaway: 27 } }; pr.cells['basic_recall|basic_recall.1|' + d] = { n: 30, ok: 29, f: { repeat: 1 } }; pr.cells['basic_recall|basic_recall.3|' + d] = { n: 30, ok: 15, f: { options_same: 15 } }; }
     o[k] = pr; localStorage.setItem('qz_shim_db', JSON.stringify(o)); window.__gen.length = 0; });
   await p.goto('http://localhost:8799/#/files'); await p.reload(); await p.waitForSelector('#file', { state: 'attached', timeout: 20000 });
   await p.setInputFiles('#file', path.join(dist, 'corpus', 'cardiac.pdf')); await p.waitForSelector('tbody tr a.fquiz', { timeout: 30000 }); await p.waitForFunction(() => !/قيد القراءة/.test(document.body.textContent), null, { timeout: 30000 });
