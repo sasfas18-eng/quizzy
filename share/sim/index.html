@@ -313,6 +313,8 @@ async function runExplain(data) {
   function drawSlide() {
     const s = S[idx]; const lines = (s.lines || []).filter(Boolean); layer = null; boxes = s.boxes || [];
     let pic = null; if (s.img) { layer = el('div', { class: 'xhl-layer', 'aria-hidden': 'true' }); const im = el('img', { alt: `الشريحة ${s.p}`, src: s.img }); pic = el('figure', { class: 'ximg' }, el('div', { class: 'xpicwrap' }, im, layer)); im.onerror = () => pic.remove(); }
+    else if (s.imgf && data._img) { pic = el('figure', { class: 'ximg', id: 'qs-ximg-wait' }, el('p', { class: 'small muted' }, '⏳ صورة الشريحة…')); const me = s;
+      data._img(s.imgf).then(() => { if (S[idx] === me) drawSlide(); }, () => { if (pic) pic.remove(); }); }
     slideBox.replaceChildren(el('div', { class: 'xslabel small muted' }, `الشريحة ${s.p}`), pic || '',
       ...(lines.length ? [el('h3', { class: 'xtitle', dir: xdir(lines[0]), 'data-line': xflat(lines[0]) }, lines[0]),
         el('div', { class: 'xlines' }, lines.slice(1).map((l) => el('p', { dir: xdir(l), 'data-line': xflat(l), class: /^[•▪◦●‣\-–*]|^\d{1,2}[.)]/.test(l) ? 'xbul' : '' }, l)))]
@@ -354,6 +356,7 @@ async function runExplain(data) {
   function go(i) { if (i < 0 || i >= N) return; if (i === idx) { draw(); return; } idx = i; keep(); draw(); slideBox.scrollTop = 0; expBox.scrollTop = 0; window.scrollTo({ top: 0, behavior: 'smooth' }); }
   document.addEventListener('keydown', (e) => { if (e.target && e.target.matches && e.target.matches('input,textarea,select')) return; if (e.key === 'ArrowLeft') go(idx + 1); else if (e.key === 'ArrowRight') go(idx - 1); });
   document.title = `${data.title} — شرح المحاضرة`; draw();
+  if (data._img) (async () => { for (const f of [...new Set(S.slice(idx).concat(S.slice(0, idx)).map((sl) => sl.imgf).filter(Boolean))]) { try { await data._img(f); } catch (_) { /* that file's slides as text */ } } })();      // the other pictures behind the first, from the slide shown on
 }
 
 // ================= THE EXAM IN A LINK: the whole exam (questions, key, settings) packed into the link's #part - nothing is stored anywhere, the page that opens
@@ -385,13 +388,25 @@ function message(root, title, text) { root.replaceChildren(el('div', { class: 'q
 // the file on GitHub reads as noise to anyone, the #part never reaches GitHub or any server, and the link is about 90 characters.
 const REPO = 'sasfas18-eng/quizzy', BRANCH = 'gh-pages', EDIR = 'share/sim/e';
 const rnd = (n) => crypto.getRandomValues(new Uint8Array(n));
-async function seal(data) {
-  const raw = rnd(16), iv = rnd(12); const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt']);
-  let bytes = new TextEncoder().encode(JSON.stringify(data)); let z = 0;
-  if (typeof CompressionStream === 'function') { bytes = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()); z = 1; }
+async function newKey() { const raw = rnd(16); return { raw, key: await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt']) }; }
+async function sealWith(key, data, squeeze = true) {
+  const iv = rnd(12); let bytes = new TextEncoder().encode(JSON.stringify(data)); let z = 0;
+  if (squeeze && typeof CompressionStream === 'function') { bytes = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()); z = 1; }
   const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, bytes));
-  const id = b64url(rnd(6)).toLowerCase().replace(/[^a-z0-9]/g, 'x');
-  return { id, key: b64url(raw), payload: { v: 1, z, iv: b64url(iv), ct: b64url(ct) } };
+  return { v: 1, z, iv: b64url(iv), ct: b64url(ct) };
+}
+const newId = () => b64url(rnd(6)).toLowerCase().replace(/[^a-z0-9]/g, 'x');
+async function seal(data) { const k = await newKey(); return { id: newId(), key: b64url(k.raw), payload: await sealWith(k.key, data) }; }
+/* A SHARED EXPLANATION OPENS AT ONCE: its words (the slides' text, the explanations, the questions) are the link's own file, and each slide's picture is sealed with
+ * the same key into files beside it (e/<id>.i<k>.json, a few pictures each), read when its slide is shown and the rest behind it. A lecture's explanation used to be
+ * one 14 MB file of noise read whole before anything showed («Opening…» on a phone for a minute). (Pictures are JPEG: not squeezed again.) */
+async function sealSplit(data, PART) {
+  const k = await newKey(); const files = []; let cur = [], size = 0; const at = {};
+  for (let i = 0; i < data.slides.length; i++) { const img = data.slides[i].img; if (!img) continue; const p = await sealWith(k.key, { i, img }, false);
+    if (cur.length && size + p.ct.length > PART) { files.push(cur); cur = []; size = 0; } cur.push(p); size += p.ct.length; at[i] = files.length + 1; }
+  if (cur.length) files.push(cur);
+  const main = { ...data, imgfiles: files.length, slides: data.slides.map((sl, i) => { const { img, ...rest } = sl; return at[i] ? { ...rest, imgf: at[i] } : rest; }) };
+  return { id: newId(), key: b64url(k.raw), payload: await sealWith(k.key, main), imgs: files };
 }
 async function unseal(payload, k) {
   const key = await crypto.subtle.importKey('raw', unb64url(k), 'AES-GCM', false, ['decrypt']);
@@ -400,20 +415,24 @@ async function unseal(payload, k) {
   return JSON.parse(new TextDecoder().decode(bytes));
 }
 const shortRef = (hash) => { const m = String(hash || '').match(/^#?e\.([a-z0-9]{4,16})\.([A-Za-z0-9_-]{16,32})$/); return m ? { id: m[1], key: m[2] } : null; };
-async function fromShort(ref) {
+async function fromShort(ref, onp) {
   const r = await fetch(`e/${ref.id}.json?t=${Date.now()}`, { cache: 'no-store' });
   if (r.status === 404) { const e = new Error('missing'); e.code = 'missing'; throw e; } if (!r.ok) { const e = new Error('net'); e.code = 'net'; throw e; }
   let payload; try { payload = await r.json(); } catch (_) { const e = new Error('net'); e.code = 'net'; throw e; }
   if (payload.parts) {      // a big one (a lecture's slides): its noise in several files next to it, put up before it
-    const got = await Promise.all(Array.from({ length: payload.parts }, (_, k) => fetch(`e/${ref.id}.${k + 1}.json?t=${Date.now()}`, { cache: 'no-store' }).then((x) => { if (!x.ok) { const e = new Error('missing'); e.code = x.status === 404 ? 'missing' : 'net'; throw e; } return x.json(); })));
+    let done = 0; const got = await Promise.all(Array.from({ length: payload.parts }, (_, k) => fetch(`e/${ref.id}.${k + 1}.json?t=${Date.now()}`, { cache: 'no-store' }).then((x) => { if (!x.ok) { const e = new Error('missing'); e.code = x.status === 404 ? 'missing' : 'net'; throw e; } return x.json(); }).then((j) => { if (onp) onp(++done, payload.parts); return j; })));
     payload = { ...payload, ct: got.map((g) => g.ct).join('') }; }
-  try { return await unseal(payload, ref.key); } catch (_) { const e = new Error('key'); e.code = 'key'; throw e; }
+  let data; try { data = await unseal(payload, ref.key); } catch (_) { const e = new Error('key'); e.code = 'key'; throw e; }
+  if (data && data.imgfiles) { const memo = new Map();      // the pictures beside it: each file read once, when a slide on it is shown (or behind the first one)
+    data._img = (f) => { if (!memo.has(f)) memo.set(f, (async () => { const x = await fetch(`e/${ref.id}.i${f}.json`); if (!x.ok) throw new Error('img ' + x.status); const j = await x.json();
+      for (const it of j.items || []) { try { const o = await unseal(it, ref.key); if (data.slides[o.i]) data.slides[o.i].img = o.img; } catch (_) { /* that slide shown as text */ } } })().catch((e) => { memo.delete(f); throw e; })); return memo.get(f); }; }
+  return data;
 }
 async function boot() {
   const nj = document.getElementById('qsim-nojs'); if (nj) nj.remove(); const R = shell(); document.body.append(R);
   let data = (typeof window !== 'undefined' && window.QSIM_FILE) || null; const ref = shortRef(location.hash);
   if (!data && ref) { message(R, 'Exam Simulator', 'Opening…');
-    try { data = await fromShort(ref); }
+    try { data = await fromShort(ref, (d, t) => message(R, 'Exam Simulator', `Opening… ${Math.round((100 * d) / t)}% — يفتح…`)); }
     catch (e) { message(R, 'Exam Simulator', e.code === 'missing' ? 'This is not on the site (yet, or any more). If it was just published, try again in a minute. — غير موجود في الموقع (للحين، أو انحذف). إذا انتشر للتو، جرّب بعد دقيقة.' : e.code === 'key' ? 'This link is not complete - part of it was cut off. Ask for the link again and open it as it is. — الرابط ناقص: اطلب الرابط مرة ثانية وافتحه كامل.' : 'Could not reach the site. Check the internet connection and try again.'); return; } }
   if (!data) { try { data = await fromLink(location.hash); } catch (_) { data = null; } }
   if (isExplain(data)) { await runExplain(data); R.remove(); return; }
@@ -452,7 +471,7 @@ async function bootPublisher() {
       el('div', { class: 'qs-acts' }, btn('انسخ', async (e) => { try { await navigator.clipboard.writeText(x.link); e.target.textContent = 'نُسخ ✓'; } catch (_) { /* select it */ } }, false),
         btn('احذفه من الموقع', async (e) => { if (!confirm('يُحذف الاختبار من الموقع ويتوقف رابطه. متأكد؟')) return; e.target.disabled = true;
           const t = lsGet(TOKEN_KEY, ''); const del = async (name) => { try { const f = await gh(t, 'GET', `/contents/${EDIR}/${name}?ref=${BRANCH}`); await gh(t, 'DELETE', `/contents/${EDIR}/${name}`, { message: 'simulator: take it down', sha: f.sha, branch: BRANCH }); } catch (ex) { if (ex.status !== 404) throw ex; } };
-          try { await del(`${x.id}.json`); for (let k = 1; k <= (x.parts || 0); k++) await del(`${x.id}.${k}.json`); }      // (the link stops with its first file; the rest after it)
+          try { await del(`${x.id}.json`); for (let k = 1; k <= (x.parts || 0); k++) await del(`${x.id}.${k}.json`); for (let k = 1; k <= (x.imgfiles || 0); k++) await del(`${x.id}.i${k}.json`); }      // (the link stops with its first file; the rest after it)
           catch (ex) { alert('ما انحذف: ' + ex.message); e.target.disabled = false; return; }
           lsSet(MINE_KEY, lsGet(MINE_KEY, []).filter((y) => y.id !== x.id)); draw(); }, false, 'pub-del-' + x.id))))));
   }
@@ -470,11 +489,13 @@ async function bootPublisher() {
   }
   async function publish(data, out) {
     const t = lsGet(TOKEN_KEY, ''); out.replaceChildren(el('p', {}, '⏳ يشفّر ويرفع…'));
-    try { const s = await seal(data); const ct = s.payload.ct; const PART = (typeof window !== 'undefined' && +window.QSIM_PART) || 700000;      // (each file on GitHub under 1 MB)
+    try { const PART = (typeof window !== 'undefined' && +window.QSIM_PART) || 700000;      // (each file on GitHub under 1 MB)
+      const split = isExplain(data) && data.slides.some((sl) => sl.img); const s = split ? await sealSplit(data, PART) : await seal(data); const ct = s.payload.ct;
       const parts = ct.length > PART ? Math.ceil(ct.length / PART) : 0; const msg = isExplain(data) ? 'share: publish an explanation (encrypted)' : 'simulator: publish an exam (encrypted)';
+      const imgs = s.imgs || []; for (let k = 0; k < imgs.length; k++) { out.replaceChildren(el('p', {}, `⏳ يرفع صور الشرائح ${k + 1} من ${imgs.length}…`)); await gh(t, 'PUT', `/contents/${EDIR}/${s.id}.i${k + 1}.json`, { message: msg, content: b64text(JSON.stringify({ items: imgs[k] })), branch: BRANCH }); }
       for (let k = 0; k < parts; k++) { out.replaceChildren(el('p', {}, `⏳ يرفع ${k + 1} من ${parts}…`)); await gh(t, 'PUT', `/contents/${EDIR}/${s.id}.${k + 1}.json`, { message: msg, content: b64text(JSON.stringify({ ct: ct.slice(k * PART, (k + 1) * PART) })), branch: BRANCH }); }
       await gh(t, 'PUT', `/contents/${EDIR}/${s.id}.json`, { message: msg, content: b64text(JSON.stringify(parts ? { ...s.payload, ct: '', parts } : s.payload)), branch: BRANCH });      // the link's own file last: it opens only once all of it is there
-      const link = `${base}#e.${s.id}.${s.key}`; const list = lsGet(MINE_KEY, []); list.unshift({ id: s.id, link, title: data.title, count: (data.questions || data.slides).length, what: sizeOf(data), parts, date: new Date().toISOString().slice(0, 10) }); lsSet(MINE_KEY, list.slice(0, 100));
+      const link = `${base}#e.${s.id}.${s.key}`; const list = lsGet(MINE_KEY, []); list.unshift({ id: s.id, link, title: data.title, count: (data.questions || data.slides).length, what: sizeOf(data), parts, imgfiles: imgs.length, date: new Date().toISOString().slice(0, 10) }); lsSet(MINE_KEY, list.slice(0, 100));
       out.replaceChildren(el('p', {}, '⏳ رُفع. ينتظر GitHub ينشره (عادة أقل من دقيقة)…'));
       let live = false; for (let i = 0; i < 48 && !live; i++) { try { live = (await fetch(`e/${s.id}.json?t=${Date.now()}`, { cache: 'no-store' })).ok; } catch (_) { live = false; } if (!live) await new Promise((r) => setTimeout(r, 5000)); }
       const mb = page.querySelector('#pub-mine'); if (mb) mb.replaceWith(mine());
