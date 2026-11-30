@@ -18,7 +18,7 @@ const noSideways = (p) => p.evaluate(() => document.documentElement.scrollWidth 
   const rsrv = serve(runDir, 'text/html'); await new Promise((ok) => rsrv.listen(0, ok)); const SIMURL = `http://localhost:${rsrv.address().port}/sim/`;
   const ctx = await b.newContext({ viewport: { width: 1280, height: 900 } }); await ctx.addInitScript({ path: path.join(__dirname, 'shim.js') }); await ctx.addInitScript(capture); await ctx.addInitScript((u) => { window.QZ_SIM_URL = u; }, SIMURL);
   const p = await ctx.newPage(); p.on('pageerror', (e) => errs.push(e.message));
-  await p.goto(base + '/#/files'); await p.waitForSelector('#file', { state: 'attached', timeout: 20000 }); await p.setInputFiles('#file', PDF); await p.waitForSelector('tbody tr a.fexplain', { timeout: 30000 });
+  await p.goto(base + '/#/files'); await p.waitForSelector('#file', { state: 'attached', timeout: 20000 }); assert.strictEqual(await p.locator('#qz-boot').count(), 0, '0) the site\'s loading screen leaves with the first page'); await p.setInputFiles('#file', PDF); await p.waitForSelector('tbody tr a.fexplain', { timeout: 30000 });
   await p.click('tbody tr a[href^="#/files/"]'); await p.click('#explain-lecture'); await p.waitForSelector('.xidea', { timeout: 20000 }); await p.waitForSelector('.xready.all', { timeout: 30000 });
   const N = await p.locator('.xdot').count();
   // 1) the file
@@ -76,7 +76,10 @@ const noSideways = (p) => p.evaluate(() => document.documentElement.scrollWidth 
   const mainSize = fs.statSync(path.join(edir, gh.puts[gh.puts.length - 1])).size, picSize = gh.puts.filter((x) => /\.i\d+\.json$/.test(x)).reduce((a, x) => a + fs.statSync(path.join(edir, x)).size, 0);
   const stored = fs.readdirSync(edir).map((x) => fs.readFileSync(path.join(edir, x), 'utf8')).join(''); assert(!/idea|questions|Cardiac|data:image/.test(stored), '3) on GitHub it is noise (encrypted)');
   const sctx = await b.newContext({ viewport: { width: 390, height: 844 } }); const s = await sctx.newPage(); s.on('pageerror', (e) => errs.push('short: ' + e.message));
-  await s.goto(short); await s.waitForSelector('.xpl .xidea', { timeout: 20000 }); assert.strictEqual(await s.locator('.xdot').count(), N, '3) the link opens the whole explanation');
+  await s.route(/\/e\/[a-z0-9]+\.json/, async (r) => { await new Promise((res) => setTimeout(res, 900)); await r.continue(); });      // (a slow phone: the loading screen is seen)
+  await s.goto(short); await s.waitForSelector('#qz-load svg .ck'); const ld = await s.evaluate(() => { const b = document.getElementById('qz-load'), r = b.getBoundingClientRect(); return { name: b.querySelector('.wm').textContent, st: b.querySelector('.st').textContent, full: r.width === innerWidth && r.height === innerHeight }; });
+  assert(ld.name === 'كويزي' && /يفتح/.test(ld.st) && ld.full, '3) a link opening: كويزي\'s loading screen over the page ' + JSON.stringify(ld)); await s.unroute(/\/e\/[a-z0-9]+\.json/);
+  await s.waitForSelector('.xpl .xidea', { timeout: 20000 }); assert.strictEqual(await s.locator('#qz-load').count(), 0, '3) gone once the explanation is there'); assert.strictEqual(await s.locator('.xdot').count(), N, '3) the link opens the whole explanation');
   await s.waitForSelector('.ximg img', { timeout: 20000 });      // (the words first, from the link's own file; the slide's picture read beside it)
   assert(await s.evaluate(async () => { await document.fonts.ready; return getComputedStyle(document.body).backgroundColor === 'rgb(251, 246, 234)' && document.fonts.check('16px "IBM Plex Sans Arabic"', 'شرح'); }), '3) in the site\'s design (its stylesheet read by the link\'s page)');
   // 4) a phone
@@ -87,7 +90,7 @@ const noSideways = (p) => p.evaluate(() => document.documentElement.scrollWidth 
   assert(git.raced && git.takedowns.length === 1 && git.takedowns[0].length === parts + 2, '3) in ONE commit (made again when the branch had moved)'); fs.unlinkSync(path.join(edir, 'zz9other.json'));
   assert(/انحذف/.test(await o.textContent('#pub-gone')), '3) it says it is gone');
   const gone = await sctx.newPage(); await gone.goto(short); await gone.waitForSelector('#qs-message'); await gone.waitForFunction(() => /not on the site/.test(document.querySelector('#qs-message').textContent)); await gone.close();
-  console.log(`3) the short link: the publish page took the file, ENCRYPTED in ${parts + 1} files (each under 1 MB) - the words ${Math.round(mainSize / 1024)} KB read first, the pictures ${Math.round(picSize / 1024)} KB beside them; opens anywhere with no account; taken down in one commit: every file gone (one a cut-off try left too), the link says so`);
+  console.log(`3) the short link: the publish page took the file, ENCRYPTED in ${parts + 1} files (each under 1 MB) - the words ${Math.round(mainSize / 1024)} KB read first, the pictures ${Math.round(picSize / 1024)} KB beside them; opens anywhere with no account (كويزي's loading screen first, gone when it is there); taken down in one commit: every file gone (one a cut-off try left too), the link says so`);
   console.log('4) a phone: nothing scrolls sideways');
   await sctx.close(); await octx.close();
   assert.deepStrictEqual(errs, []); await b.close(); srv.close(); rsrv.close(); console.log('explain share ok');

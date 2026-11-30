@@ -388,6 +388,32 @@ function pageHtml(title, data, entry = 'boot', siteCss = '') {
     + `<title>${esc(title || 'Exam')} — ${data && data.kind === 'explain' ? 'شرح المحاضرة' : 'Exam Simulator'}</title><style>html,body{margin:0;min-height:100%;background:#151b28;color:#e6ebf3;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Tahoma,sans-serif}#qsim-nojs{max-width:34rem;margin:15vh auto;padding:1.5rem;font-size:1.1rem;line-height:1.6;text-align:center}</style></head>`
     + `<body><div id="qsim-nojs"><b>${esc(title || 'Exam Simulator')}</b><br><br>${esc(NOJS)}</div><script>\nconst QSIM = (${code})();\n${siteCss ? `window.QSIM_SITE_CSS = ${JSON.stringify(siteCss).replace(/</g, '\\u003c')};\n` : ''}${data ? `window.QSIM_FILE = ${json};\n` : ''}QSIM.${entry === 'publisher' ? 'bootPublisher' : 'boot'}();\n</script></body></html>`;
 }
+// ---- THE LOADING SCREEN of a short link (the owner's choice «ب»): كويزي's mark in the middle, its check drawing itself again and again, the name under it,
+// a bar and how much has come (a bar that only travels while nothing is counted: one small file is the whole wait). Over the whole page, in the site's colours
+// (the device's light or dark, or the one chosen on the site); gone once the exam or the explanation is drawn. The name's face is beside the page (kufi.woff2).
+const LOAD_CSS = `@font-face{font-family:"QZ Kufi";font-weight:700;font-display:swap;src:url(kufi.woff2) format("woff2")}
+.qz-load{--lp:#FBF6EA;--lt:#EDE3C8;--li:#12302B;--lm:#4D625C;--lb:#0F5D50;position:fixed;inset:0;z-index:60;display:grid;place-content:center;justify-items:center;gap:.9rem;text-align:center;background:var(--lp);color:var(--li);direction:rtl;font-family:"IBM Plex Sans Arabic",system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif}
+.qz-load.dk{--lp:#0E1816;--lt:#1B2C26;--li:#EFE9D6;--lm:#A9B8B0;--lb:#5FD8B8}
+@media (prefers-color-scheme:dark){.qz-load:not(.lt){--lp:#0E1816;--lt:#1B2C26;--li:#EFE9D6;--lm:#A9B8B0;--lb:#5FD8B8}}
+.qz-load svg{width:88px;height:88px;transform-origin:50% 50%;animation:qzb 1.6s ease-in-out infinite}
+.qz-load .ck{stroke-dasharray:26 60;stroke-dashoffset:31;animation:qzl 1.6s ease-in-out infinite}
+.qz-load .wm{font:700 1.4rem/1 "QZ Kufi","Reem Kufi",system-ui,sans-serif}
+.qz-load .tr{width:min(16rem,70vw);height:6px;border-radius:9px;background:var(--lt);overflow:hidden;position:relative}
+.qz-load .tr i{position:absolute;top:0;bottom:0;right:0;width:0;background:var(--lb);border-radius:9px;transition:width .35s ease}
+.qz-load.ind .tr i{width:35%;animation:qzs 1.3s ease-in-out infinite}
+.qz-load .st{font-size:.92rem;color:var(--lm);min-height:1.5em;font-variant-numeric:tabular-nums}
+@keyframes qzl{0%{stroke-dashoffset:31}45%,70%{stroke-dashoffset:0}100%{stroke-dashoffset:-31}}
+@keyframes qzb{0%,100%{transform:scale(1)}50%{transform:scale(1.04)}}
+@keyframes qzs{from{transform:translateX(100%)}to{transform:translateX(-290%)}}
+@media (prefers-reduced-motion:reduce){.qz-load svg,.qz-load .ck,.qz-load.ind .tr i{animation:none}.qz-load .ck{stroke-dashoffset:0}.qz-load.ind .tr i{width:100%;opacity:.35}}`;
+const LOGO_SVG = '<svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16" fill="#0F5D50"/><g transform="translate(10.27 52.75) scale(0.056 -0.056)"><path d="M40 150H556Q616 150 616 210V741H736V210Q736 102 692 51Q649 0 556 0H40Z" fill="#FBF6EA"/></g><path class="ck" d="M24.2 29.2L29.4 35.6 37.2 20.2" fill="none" stroke="#FFD84A" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+function loader(text) {
+  if (!document.getElementById('qz-load-css')) document.head.append(el('style', { id: 'qz-load-css' }, LOAD_CSS));
+  let t = ''; try { t = localStorage.getItem('quizzy_theme') || ''; } catch (_) { /* the device's own */ }
+  const bar = el('i'), st = el('span', { class: 'st' }, text); const box = el('div', { class: 'qz-load ind' + (t === 'dark' ? ' dk' : t === 'light' ? ' lt' : ''), id: 'qz-load', role: 'status' });
+  const pic = el('span'); pic.innerHTML = LOGO_SVG; box.append(pic.firstChild, el('b', { class: 'wm' }, 'كويزي'), el('span', { class: 'tr' }, bar), st); document.body.append(box);
+  return { set(p) { box.classList.remove('ind'); bar.style.width = p + '%'; st.textContent = `${text} ${p}%`; }, remove() { box.remove(); } };
+}
 function message(root, title, text) { root.replaceChildren(el('div', { class: 'qs-start', id: 'qs-message' }, el('div', { class: 'qs-card' }, el('h2', {}, title), el('p', {}, text)))); }
 // ================= THE SHORT LINK: the exam ENCRYPTED on the site (share/sim/e/<id>.json, AES-GCM), its key only in the link's #part (#e.<id>.<key>) -
 // the file on GitHub reads as noise to anyone, the #part never reaches GitHub or any server, and the link is about 90 characters.
@@ -436,11 +462,13 @@ async function fromShort(ref, onp) {
 async function boot() {
   const nj = document.getElementById('qsim-nojs'); if (nj) nj.remove(); const R = shell(); document.body.append(R);
   let data = (typeof window !== 'undefined' && window.QSIM_FILE) || null; const ref = shortRef(location.hash);
-  if (!data && ref) { message(R, 'Exam Simulator', 'Opening…');
-    try { data = await fromShort(ref, (d, t) => message(R, 'Exam Simulator', `Opening… ${Math.round((100 * d) / t)}% — يفتح…`)); }
-    catch (e) { message(R, 'Exam Simulator', e.code === 'missing' ? 'This is not on the site (yet, or any more). If it was just published, try again in a minute. — غير موجود في الموقع (للحين، أو انحذف). إذا انتشر للتو، جرّب بعد دقيقة.' : e.code === 'key' ? 'This link is not complete - part of it was cut off. Ask for the link again and open it as it is. — الرابط ناقص: اطلب الرابط مرة ثانية وافتحه كامل.' : 'Could not reach the site. Check the internet connection and try again.'); return; } }
+  let L = null;
+  if (!data && ref) { L = loader('يفتح…');
+    try { data = await fromShort(ref, (d, t) => L.set(Math.round((100 * d) / t))); }
+    catch (e) { L.remove(); message(R, 'Exam Simulator', e.code === 'missing' ? 'This is not on the site (yet, or any more). If it was just published, try again in a minute. — غير موجود في الموقع (للحين، أو انحذف). إذا انتشر للتو، جرّب بعد دقيقة.' : e.code === 'key' ? 'This link is not complete - part of it was cut off. Ask for the link again and open it as it is. — الرابط ناقص: اطلب الرابط مرة ثانية وافتحه كامل.' : 'Could not reach the site. Check the internet connection and try again.'); return; } }
   if (!data) { try { data = await fromLink(location.hash); } catch (_) { data = null; } }
-  if (isExplain(data)) { await runExplain(data); R.remove(); return; }
+  if (isExplain(data)) { try { await runExplain(data); } finally { if (L) L.remove(); } R.remove(); return; }
+  if (L) L.remove();
   if (!data || !Array.isArray(data.questions) || !data.questions.length) { message(R, 'Exam Simulator', location.hash ? 'This link is not complete - part of it was cut off. Ask for the link again and open it as it is. — الرابط ناقص: اطلب الرابط مرة ثانية وافتحه كامل.' : 'This page opens an exam or an explanation from its link. Ask for the link.'); return; }
   runFile(R, data);
 }

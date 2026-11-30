@@ -155,6 +155,19 @@ table{width:100%;border-collapse:collapse;font-size:.94rem}th,td{text-align:star
 .tablewrap{overflow-x:auto}
 .empty{text-align:center;padding:2.4rem 1rem;color:var(--ink-2)}.empty .ico{display:block;width:auto;height:auto;margin:0 auto .3rem;font-size:2.4rem;line-height:1.4;opacity:.85;vertical-align:baseline}
 .spin{width:22px;height:22px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--brand);animation:sp .9s linear infinite;display:inline-block}@keyframes sp{to{transform:rotate(360deg)}}
+/* the loading screen (the site opening; a shared link opening has the same, in sim_core.js): the logo in the middle, its check drawing itself again and again, a bar under it */
+.qz-load{min-height:max(320px,calc(100vh - 9rem));display:grid;place-content:center;justify-items:center;gap:.9rem;text-align:center}
+.qz-load svg{width:88px;height:88px;transform-origin:50% 50%;animation:qzb 1.6s ease-in-out infinite}
+.qz-load .ck{stroke-dasharray:26 60;stroke-dashoffset:31;animation:qzl 1.6s ease-in-out infinite}
+.qz-load .wm{font:700 1.4rem/1 "Reem Kufi","IBM Plex Sans Arabic",system-ui,sans-serif;color:var(--ink)}
+.qz-load .tr{width:min(16rem,70vw);height:6px;border-radius:9px;background:var(--paper-2);overflow:hidden;position:relative}
+.qz-load .tr i{position:absolute;top:0;bottom:0;right:0;width:0;background:var(--brand);border-radius:9px;transition:width .35s ease}
+.qz-load.ind .tr i{width:35%;animation:qzs 1.3s ease-in-out infinite}
+.qz-load .st{font-size:.92rem;color:var(--ink-2);min-height:1.5em;font-variant-numeric:tabular-nums}
+@keyframes qzl{0%{stroke-dashoffset:31}45%,70%{stroke-dashoffset:0}100%{stroke-dashoffset:-31}}
+@keyframes qzb{0%,100%{transform:scale(1)}50%{transform:scale(1.04)}}
+@keyframes qzs{from{transform:translateX(100%)}to{transform:translateX(-290%)}}
+@media(prefers-reduced-motion:reduce){.qz-load svg,.qz-load .ck,.qz-load.ind .tr i{animation:none}.qz-load .ck{stroke-dashoffset:0}.qz-load.ind .tr i{width:100%;opacity:.35}}
 .progress{height:12px;background:var(--paper-2);border-radius:9px;overflow:hidden;border:1.5px solid var(--edge)}.progress>div{height:100%;background:repeating-linear-gradient(135deg,var(--brand) 0 10px,var(--brand-hover) 10px 20px);transition:width .4s}
 .bar-row{display:grid;grid-template-columns:minmax(120px,190px) 1fr 38px;gap:.6rem;align-items:center;margin:.3rem 0;font-size:.9rem}
 .bar-row .track{height:12px;background:var(--paper-2);border-radius:6px;overflow:hidden;border:1px solid var(--line)}.bar-row .fill{height:100%;background:var(--brand);border-radius:6px}.bar-row.zero .fill{background:transparent}

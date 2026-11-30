@@ -52,7 +52,7 @@ async function render(opts = {}) {
     const m = hash.match(rx);
     if (!m) continue;
     if (needAuth && !state.user) { location.hash = '#/login'; return; }
-    if (!quiet) main.replaceChildren(spinner('جارٍ التحميل…'));
+    if (!quiet && !main.querySelector('#qz-boot')) main.replaceChildren(spinner('جارٍ التحميل…'));      // (the site opening: its loading screen, in the page itself, stays until the first page is ready)
     drawHeader();
     try {
       const y = window.scrollY; const node = await fn(...m.slice(1));

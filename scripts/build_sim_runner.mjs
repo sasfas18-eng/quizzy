@@ -9,6 +9,7 @@ const { pageHtml, inlineSiteCss } = await import(pathToFileURL(join(root, 'front
 const siteCss = await inlineSiteCss(readFileSync(join(root, 'frontend/css/app.css'), 'utf8'), (n) => readFileSync(join(root, 'frontend/fonts', n)));
 const out = process.argv[2]; if (!out) { console.error('usage: node scripts/build_sim_runner.mjs <out-dir>'); process.exit(2); }
 mkdirSync(out, { recursive: true }); writeFileSync(join(out, 'index.html'), pageHtml('Exam Simulator', null));
+writeFileSync(join(out, 'kufi.woff2'), readFileSync(join(root, 'frontend/fonts/reem-kufi-arabic-700-normal.woff2')));      // (the name «كويزي» on a link's loading screen)
 writeFileSync(join(out, 'site.css'), siteCss);      // (read only when a link opens an explanation - an exam's page stays light)
 writeFileSync(join(out, 'publish.html'), pageHtml('Publish', null, 'publisher'));      // the owner's publish page (short links)
 console.log('built', join(out, 'index.html'), join(out, 'publish.html'), join(out, 'site.css'));
