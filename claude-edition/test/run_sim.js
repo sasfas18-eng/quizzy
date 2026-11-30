@@ -109,9 +109,10 @@ const panel = (p) => p.evaluate(() => [...document.querySelectorAll('.qs-panel .
   const cut = await sctx.newPage(); await cut.goto(link.slice(0, link.length - 40)); await cut.waitForSelector('#qs-message'); assert(/not complete/.test(await cut.textContent('#qs-message')), '3) a link cut short says so'); await cut.close();
   console.log(`3) the link (${link.length} characters): no account; details, exam, own key (${want}/5), «Exam Result», review, kept after a reload, Retake, time-up; a cut link says so`);
   // THE SHORT LINK: «رابط قصير» -> the owner's publish page (a fake GitHub here): connected once with a token, the exam goes up ENCRYPTED, a ~90-character link
-  const gh = { files: {}, puts: 0 };
+  const gh = { files: {}, puts: 0 }; const git = require('./gh_git.js')(path.join(runDir, 'sim', 'e'));
   const ghRoute = async (route) => { const req = route.request(); const u = new URL(req.url()); const auth = req.headers()['authorization'] || '';
     if (auth !== 'Bearer good-token') return route.fulfill({ status: 401, contentType: 'application/json', body: '{"message":"Bad credentials"}' });
+    const g = git.handle(req, u); if (g) return route.fulfill(g);
     if (u.pathname === '/repos/sasfas18-eng/quizzy' && req.method() === 'GET') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ full_name: 'sasfas18-eng/quizzy', permissions: { push: true } }) });
     const m = u.pathname.match(/^\/repos\/sasfas18-eng\/quizzy\/contents\/(share\/sim\/e\/([a-z0-9]+)\.json)$/); if (!m) return route.fulfill({ status: 404, body: '{}' });
     const f = path.join(runDir, 'sim', 'e', m[2] + '.json');
@@ -135,6 +136,7 @@ const panel = (p) => p.evaluate(() => [...document.querySelectorAll('.qs-panel .
   const bad = await st2.newPage(); await bad.goto(short.slice(0, -6) + 'AAAAAA'); await bad.waitForSelector('#qs-message'); await bad.waitForFunction(() => /not complete/.test(document.querySelector('#qs-message').textContent)); await bad.close();
   await o.goto(SIMURL + 'publish.html'); await o.waitForSelector('#pub-forget'); assert(/لا يوجد اختبار جديد/.test(await o.textContent('#pub')) && (await o.locator('[id^=pub-del-]').count()) === 1, '3) the publish page lists the owner\'s exams');
   o.on('dialog', (d) => d.accept()); await o.click('[id^=pub-del-]'); await o.waitForFunction(() => !document.querySelector('[id^=pub-del-]'));
+  assert.strictEqual(git.takedowns.length, 1, '3) taken down in one commit');
   const gone = await st2.newPage(); await gone.goto(short); await gone.waitForSelector('#qs-message'); await gone.waitForFunction(() => /not on the site/.test(document.querySelector('#qs-message').textContent)); await gone.close();
   await st2.close(); await octx.close();
   console.log(`3) the short link (${short.length - SIMURL.length + 'x'.length - 1} characters after the page): a token once (a wrong one refused), the exam ENCRYPTED on GitHub, opens for a student; a broken key says so; taken down from the list`);

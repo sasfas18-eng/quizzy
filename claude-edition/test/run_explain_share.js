@@ -57,8 +57,9 @@ const noSideways = (p) => p.evaluate(() => document.documentElement.scrollWidth 
   console.log(`2) the file runs offline: the site's own explanation page (its design and fonts), the slide with its picture, ${pts} points (a point lights its line${withBox ? ' on the picture' : ''}), questions answered on the spot, the slide list, kept after a reload`);
   await fctx.close();
   // 3) the short link: the publish page takes the file (a fake GitHub), several files, the link opens it, taken down
-  const gh = { puts: [] }; const edir = path.join(runDir, 'sim', 'e');
+  const gh = { puts: [] }; const edir = path.join(runDir, 'sim', 'e'); const git = require('./gh_git.js')(edir, { race: true });
   const ghRoute = async (route) => { const req = route.request(); const u = new URL(req.url()); if ((req.headers()['authorization'] || '') !== 'Bearer good-token') return route.fulfill({ status: 401, body: '{"message":"Bad credentials"}' });
+    const g = git.handle(req, u); if (g) return route.fulfill(g);
     if (u.pathname === '/repos/sasfas18-eng/quizzy' && req.method() === 'GET') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ permissions: { push: true } }) });
     const m = u.pathname.match(/^\/repos\/sasfas18-eng\/quizzy\/contents\/share\/sim\/e\/([a-z0-9]+(?:\.i?\d+)?\.json)$/); if (!m) return route.fulfill({ status: 404, body: '{}' }); const fp = path.join(edir, m[1]);
     if (req.method() === 'PUT' && !gh.raced && gh.puts.length === 2) { gh.raced = true; return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ message: 'gh-pages is at 3d26beb3 but expected 1d6697b7' }) }); }      // (GitHub answering before the branch moved: tried again)
@@ -80,10 +81,13 @@ const noSideways = (p) => p.evaluate(() => document.documentElement.scrollWidth 
   assert(await s.evaluate(async () => { await document.fonts.ready; return getComputedStyle(document.body).backgroundColor === 'rgb(251, 246, 234)' && document.fonts.check('16px "IBM Plex Sans Arabic"', 'شرح'); }), '3) in the site\'s design (its stylesheet read by the link\'s page)');
   // 4) a phone
   assert(await noSideways(s), '4) nothing sideways on a phone'); if (SHOT) await s.screenshot({ path: SHOT + '-explain-phone.png' });
+  const lid = gh.puts[gh.puts.length - 1].replace('.json', ''); fs.writeFileSync(path.join(edir, lid + '.i99.json'), '{}'); fs.writeFileSync(path.join(edir, 'zz9other.json'), '{}');      // (a file a cut-off try left; another link's)
   await o.reload(); await o.waitForSelector('[id^=pub-del-]'); await o.click('[id^=pub-del-]'); await o.waitForFunction(() => !document.querySelector('[id^=pub-del-]'));
-  assert.deepStrictEqual(fs.readdirSync(edir), [], '3) every file of it taken down');
+  assert.deepStrictEqual(fs.readdirSync(edir), ['zz9other.json'], '3) every file of it taken down - the one left behind too - and nothing else');
+  assert(git.raced && git.takedowns.length === 1 && git.takedowns[0].length === parts + 2, '3) in ONE commit (made again when the branch had moved)'); fs.unlinkSync(path.join(edir, 'zz9other.json'));
+  assert(/انحذف/.test(await o.textContent('#pub-gone')), '3) it says it is gone');
   const gone = await sctx.newPage(); await gone.goto(short); await gone.waitForSelector('#qs-message'); await gone.waitForFunction(() => /not on the site/.test(document.querySelector('#qs-message').textContent)); await gone.close();
-  console.log(`3) the short link: the publish page took the file, ENCRYPTED in ${parts + 1} files (each under 1 MB) - the words ${Math.round(mainSize / 1024)} KB read first, the pictures ${Math.round(picSize / 1024)} KB beside them; opens anywhere with no account; taken down: every file gone, the link says so`);
+  console.log(`3) the short link: the publish page took the file, ENCRYPTED in ${parts + 1} files (each under 1 MB) - the words ${Math.round(mainSize / 1024)} KB read first, the pictures ${Math.round(picSize / 1024)} KB beside them; opens anywhere with no account; taken down in one commit: every file gone (one a cut-off try left too), the link says so`);
   console.log('4) a phone: nothing scrolls sideways');
   await sctx.close(); await octx.close();
   assert.deepStrictEqual(errs, []); await b.close(); srv.close(); rsrv.close(); console.log('explain share ok');

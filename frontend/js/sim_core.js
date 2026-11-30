@@ -461,6 +461,23 @@ async function gh(token, method, path, body) {
     if (race && a < 6) { await new Promise((res) => setTimeout(res, 1000 * (a + 1) + Math.random() * 1000)); continue; }
     const e = new Error(j.message || ('GitHub ' + r.status)); e.status = r.status; throw e; }
 }
+// TAKING A LINK DOWN = ONE COMMIT: every file of it on the site - the link's own, its parts, its pictures, and any a cut-off try left behind - read from the
+// folder itself, then gone together through git's own trees. It used to be one commit per file (a GET and a DELETE each, ~4 s): an old explanation in 21
+// files took a minute and a half, showed nothing, and a real one stopped at its 18th file with the link still in the list. The branch moved by another hand
+// meanwhile (a publish) is met by doing it again from the new head. Answers how many files left (0: none were there - only the list is tidied).
+async function takeDown(token, id) {
+  const his = new RegExp(`^${id.replace(/[^a-z0-9]/g, '')}(?:\\.i?\\d+)?\\.json$`);
+  for (let a = 0; ; a++) {
+    const head = (await gh(token, 'GET', `/git/ref/heads/${BRANCH}`)).object.sha;
+    const dir = await gh(token, 'GET', `/contents/${EDIR}?ref=${head}`).catch((ex) => { if (ex.status === 404) return []; throw ex; });
+    const gone = (Array.isArray(dir) ? dir : []).filter((f) => his.test(f.name)).map((f) => f.path); if (!gone.length) return 0;
+    const tree = (await gh(token, 'GET', `/git/commits/${head}`)).tree.sha;
+    const t = await gh(token, 'POST', '/git/trees', { base_tree: tree, tree: gone.map((path) => ({ path, mode: '100644', type: 'blob', sha: null })) });
+    const c = await gh(token, 'POST', '/git/commits', { message: 'simulator: take it down', tree: t.sha, parents: [head] });
+    try { await gh(token, 'PATCH', `/git/refs/heads/${BRANCH}`, { sha: c.sha }); return gone.length; }
+    catch (ex) { if (a < 4 && (ex.status === 422 || ex.status === 409)) continue; throw ex; }      // (not a fast forward: someone moved it first)
+  }
+}
 // what a publish is about, in a word (an exam: its questions; a shared explanation: its slides)
 const sizeOf = (d) => (isExplain(d) ? `${d.slides.length} شريحة · شرح` : `${(d.questions || []).length} سؤال`);
 // a file made by «نزّل الملف» (an exam or an explanation): the data it carries, read back from the page itself
@@ -476,15 +493,17 @@ async function bootPublisher() {
   const btn = (label, onclick, primary, id) => el('button', { type: 'button', class: 'qs-act' + (primary ? ' qs-p' : ''), id, onclick }, label);
   const copyShare = (link, title) => el('div', { class: 'qs-acts' }, btn('انسخ الرابط', async (e) => { try { await navigator.clipboard.writeText(link); e.target.textContent = 'نُسخ ✓'; } catch (_) { const i = e.target.closest('.qs-card').querySelector('input'); i.focus(); i.select(); } }, true, 'pub-copy'),
     navigator.share ? btn('شارك', () => navigator.share({ title, url: link }).catch(() => {}), false, 'pub-share') : null);
-  function mine() { const list = lsGet(MINE_KEY, []); if (!list.length) return el('div', { id: 'pub-mine' });
-    return el('div', { id: 'pub-mine' }, card(el('h2', {}, 'اختباراتي المنشورة (على هذا الجهاز)'), ...list.map((x) => el('div', { class: 'qs-rv' }, el('div', { class: 'qs-h', dir: 'auto' }, x.title), el('div', { style: 'font-size:.85rem;color:var(--mut)' }, `${x.what || x.count + ' سؤال'} · ${x.date}`),
+  function mine(note) { const list = lsGet(MINE_KEY, []); const said = note ? el('p', { id: 'pub-gone', role: 'status', style: 'color:var(--ok)' }, note) : null;
+    if (!list.length) return el('div', { id: 'pub-mine' }, said ? card(said) : null);
+    return el('div', { id: 'pub-mine' }, card(el('h2', {}, 'اختباراتي المنشورة (على هذا الجهاز)'), said, ...list.map((x) => el('div', { class: 'qs-rv' }, el('div', { class: 'qs-h', dir: 'auto' }, x.title), el('div', { style: 'font-size:.85rem;color:var(--mut)' }, `${x.what || x.count + ' سؤال'} · ${x.date}`),
       el('input', { readonly: true, dir: 'ltr', value: x.link, style: 'width:100%;margin:.4rem 0;font:inherit;padding:.4rem;border-radius:6px;border:1px solid var(--line);background:var(--opt);color:var(--ink)', onfocus: (e) => e.target.select() }),
       el('div', { class: 'qs-acts' }, btn('انسخ', async (e) => { try { await navigator.clipboard.writeText(x.link); e.target.textContent = 'نُسخ ✓'; } catch (_) { /* select it */ } }, false),
-        btn('احذفه من الموقع', async (e) => { if (!confirm('يُحذف الاختبار من الموقع ويتوقف رابطه. متأكد؟')) return; e.target.disabled = true;
-          const t = lsGet(TOKEN_KEY, ''); const del = async (name) => { try { const f = await gh(t, 'GET', `/contents/${EDIR}/${name}?ref=${BRANCH}`); await gh(t, 'DELETE', `/contents/${EDIR}/${name}`, { message: 'simulator: take it down', sha: f.sha, branch: BRANCH }); } catch (ex) { if (ex.status !== 404) throw ex; } };
-          try { await del(`${x.id}.json`); for (let k = 1; k <= (x.parts || 0); k++) await del(`${x.id}.${k}.json`); for (let k = 1; k <= (x.imgfiles || 0); k++) await del(`${x.id}.i${k}.json`); }      // (the link stops with its first file; the rest after it)
-          catch (ex) { alert('ما انحذف: ' + ex.message); e.target.disabled = false; return; }
-          lsSet(MINE_KEY, lsGet(MINE_KEY, []).filter((y) => y.id !== x.id)); draw(); }, false, 'pub-del-' + x.id))))));
+        btn('احذفه من الموقع', async (e) => { const t = lsGet(TOKEN_KEY, ''); if (!t) { alert('اربط الصفحة بـ GitHub أولًا (فوق)، بعدها احذف.'); return; }
+          if (!confirm('يُحذف من الموقع ويتوقف رابطه. متأكد؟')) return; const b = e.target; b.disabled = true; b.textContent = '⏳ يحذف…';
+          try { await takeDown(t, x.id); }
+          catch (ex) { b.disabled = false; b.textContent = 'احذفه من الموقع'; if (ex.status === 401) { lsSet(TOKEN_KEY, ''); setup('انتهى التوكن أو أُلغي. أنشئ توكنًا جديدًا، بعدها احذف.'); return; } alert('ما انحذف: ' + ex.message); return; }
+          lsSet(MINE_KEY, lsGet(MINE_KEY, []).filter((y) => y.id !== x.id));      // (only its own list redrawn: a publish going on above is left as it is)
+          const mb = page.querySelector('#pub-mine'); if (mb) mb.replaceWith(mine(`✓ انحذف «${x.title}» من الموقع. رابطه يتوقف خلال دقيقة تقريبًا (لين ينشر GitHub التغيير).`)); }, false, 'pub-del-' + x.id))))));
   }
   function setup(err) {
     const input = el('input', { id: 'pub-token', type: 'password', dir: 'ltr', autocomplete: 'off', placeholder: 'github_pat_…' });
