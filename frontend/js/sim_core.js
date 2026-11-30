@@ -451,9 +451,15 @@ async function boot() {
 const TOKEN_KEY = 'qsim:gh-token', MINE_KEY = 'qsim:published';
 const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (_) { return d; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (_) { return false; } };
+// EACH FILE IS ONE COMMIT on the branch, one after the other - and GitHub sometimes answers the next before it has moved the branch to the last one («gh-pages is at
+// 3d26… but expected 1d66…», a real publish of a lecture's explanation in 23 files): that answer is tried again after a moment, a few times, never shown
 async function gh(token, method, path, body) {
-  const r = await fetch(`https://api.github.com/repos/${REPO}${path}`, { method, headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
-  const j = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error(j.message || ('GitHub ' + r.status)); e.status = r.status; throw e; } return j;
+  for (let a = 0; ; a++) {
+    const r = await fetch(`https://api.github.com/repos/${REPO}${path}`, { method, headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    const j = await r.json().catch(() => ({})); if (r.ok) return j;
+    const race = method !== 'GET' && (r.status === 409 || r.status === 422 || r.status >= 500) && (r.status >= 500 || /but expected|is at|conflict|does not match/i.test(j.message || ''));
+    if (race && a < 6) { await new Promise((res) => setTimeout(res, 1000 * (a + 1) + Math.random() * 1000)); continue; }
+    const e = new Error(j.message || ('GitHub ' + r.status)); e.status = r.status; throw e; }
 }
 // what a publish is about, in a word (an exam: its questions; a shared explanation: its slides)
 const sizeOf = (d) => (isExplain(d) ? `${d.slides.length} شريحة · شرح` : `${(d.questions || []).length} سؤال`);
