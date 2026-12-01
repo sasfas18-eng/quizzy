@@ -38,5 +38,13 @@ function llmFor(delay, bad = new Set()) { const calls = { generate: 0, verify: 0
     console.log(`two refused, one in each batch: written again in ${sizes.length - 2} request(s) - write requests ${JSON.stringify(sizes)}; ${r.accepted.length} accepted`);
     assert.strictEqual(r.accepted.length, 12, 'the whole count'); assert.deepStrictEqual(r.accepted.map((c) => c.slot).sort((a, b) => a - b), plan.slots.map((s) => s.slot), 'every slot of the plan, once');
     assert.strictEqual(sizes.length, 3, 'two writes for the round, ONE for both refused questions: ' + JSON.stringify(sizes)); assert.strictEqual(sizes[2], 2); }
+  { // A PAGE IN THE BACKGROUND: a browser runs its timers once a minute in a hidden tab, so a check never waits for a timer there. The first batch is written at once,
+    // the others take 800 ms: on a visible page its check waits for its neighbours (here a 60 s wait asked for, cut short when the writing ends); hidden, it goes at once
+    const run = async (hidden) => { if (hidden) global.document = { visibilityState: 'hidden' }; const llm = llmFor(5); const json = llm.json.bind(llm); const t0 = Date.now(); let firstCheck = null;
+      llm.json = async (task, sys, prompt) => { if (task === 'generate' && !/"slot":1[,}]/.test(prompt)) await sleep(800); if (task === 'verify' && firstCheck == null) firstCheck = Date.now() - t0; return json(task, sys, prompt); };
+      const r = await E.generate(llm, plan, pagesList, st, () => {}, { concurrency: 3, served: 2, pipeline: true, want: 12, checkWaitMs: 60000 }); delete global.document; return { n: r.accepted.length, firstCheck }; };
+    const shown = await run(false), hidden = await run(true);
+    console.log(`first check: ${shown.firstCheck} ms on a visible page (it waits for its neighbours), ${hidden.firstCheck} ms on a hidden one (at once)`);
+    assert.strictEqual(hidden.n, 12); assert(hidden.firstCheck < 400 && shown.firstCheck >= 700, 'a hidden page checks at once: ' + JSON.stringify({ shown, hidden })); }
   console.log('engine speed tests ok');
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -70,5 +70,15 @@ const st = (n) => ({ count: n, focus: 'balanced', field: 'health', difficulty: '
   assert.strictEqual(tf('Emerges from ____', ['S2-S4', 'T1 to L2', 'C1–C4', 'T1–T6']), null); assert.strictEqual(tf('Which is used in CO2 fixation?', ['NADPH', 'H2O', 'Vitamin B12', 'IL-6']), null);
   assert.strictEqual(tf('ما وظيفة DNA؟', ['حمل المعلومات الوراثية', 'الهضم', 'الحركة', 'الإخراج']), null);
   console.log('7) unreadable text refused at acceptance (picture text, symbol boxes); codes (S2-S4, CO2, B12, IL-6) and Arabic questions with English terms kept');
+  { // 8) MORE SECTIONS THAN QUESTIONS: the sections left without one are those that teach least - not those whose types ran out (a real 50-question quiz of a
+    // 56-section lecture left out its whole parathyroid part at the end, 54 words, while a 13-word slide kept its question)
+    const W = [40, 9, 45, 38, 8, 42, 39, 41, 60, 58];      // the words of sections S1..S10: S2 and S5 teach little, S9 and S10 most (at the end)
+    const objectives = W.map((w, i) => ({ id: 'o' + (i + 1), statement: 'Fact ' + (i + 1) + ' of the lecture', pages: ['d1p' + (i + 1)], section: 'S' + (i + 1), section_label: 'Section ' + (i + 1),
+      supports: i >= 8 ? { mechanisms: { pages: ['d1p' + (i + 1)] } } : { basic_recall: { pages: ['d1p' + (i + 1)] }, understanding: { pages: ['d1p' + (i + 1)] } } }));      // (the last two support another type: their quota runs out first)
+    const an = { objectives, page_words: Object.fromEntries(W.map((w, i) => ['d1p' + (i + 1), w])), page_sections: Object.fromEntries(W.map((w, i) => ['d1p' + (i + 1), 'S' + (i + 1)])) };
+    const plan = E.buildPlan(an, { count: 8, difficulty: 'medium', language: 'source' }, null); const got = new Set(plan.slots.map((x) => x.section_key));
+    assert.strictEqual(plan.slots.length, 8); assert.strictEqual(got.size, 8, 'as many sections asked as there are questions');
+    assert(got.has('S9') && got.has('S10') && !got.has('S2') && !got.has('S5'), 'the two sections that teach least are the ones left out: ' + [...got].sort().join(','));
+    console.log('8) more sections than questions: the ones left out are those that teach least (8 of 10: S2 and S5, 9 and 8 words), never the end of the lecture'); }
   console.log('coverage tests ok');
 })().catch((e) => { console.error(e); process.exit(1); });

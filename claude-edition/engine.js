@@ -101,6 +101,21 @@ function buildPlan(analysis, st, heur) {
       const c = o.supports[give.qtype] && !veto[give.qtype] ? give.qtype : ['basic_recall', 'understanding'].find((x) => o.supports[x] && !veto[x]) || Object.keys(o.supports).find((x) => avail[x] && !veto[x]);
       const sup = o.supports[c] || {}; slots.splice(slots.indexOf(give), 1, { qtype: c, objective_id: o.id, objective: o.statement, pages: pickPages(c, sup.pages || o.pages || [], pageUse, words), task: sup.task || null, ...secOf(o) });
       cap[give.objective_id]++; cap[o.id]--; nUsed[give.objective_id]--; nUsed[o.id] = (nUsed[o.id] || 0) + 1; } }
+  // MORE SECTIONS THAN QUESTIONS: the sections left without one were wherever the type quotas ran out - a real 50-question quiz of a 56-section endocrine lecture
+  // left out its whole parathyroid part at the end («Effects of Parathyroid Hormone», 54 words; «Parathyroid Hormone»; «Hormonal Control of Calcium») while a 13-word
+  // slide kept its question. A section left out takes the only slot of a covered section that teaches less than half as much (the type it had, when the section
+  // left out supports it, else a basic one): as many sections asked as before, the questions on what the lecture says most about. (words: its pages' words)
+  if (words) { const secW = {}; Object.entries(analysis.page_sections || {}).forEach(([r, k]) => { secW[k] = (secW[k] || 0) + (+words[r] || 0); });      // (every page of the section - its objectives may cite only one)
+    const tWords = (t) => (secW[t] != null ? secW[t] : [...(tPages[t] || [])].reduce((n, r) => n + (+words[r] || 0), 0));
+    const tSlots = (t) => slots.filter((s) => topicOf(objs.find((o) => o.id === s.objective_id) || {}) === t);
+    const topics = [...new Set(objs.map(topicOf))]; const left = topics.filter((t) => !tSlots(t).length).sort((a, b) => tWords(b) - tWords(a));
+    for (const t of left) { const w = tWords(t); if (!w) continue;
+      const donorT = topics.filter((x) => x !== t && tSlots(x).length === 1 && tWords(x) * 2 < w).sort((a, b) => tWords(a) - tWords(b))[0]; if (!donorT) continue;
+      const o = objs.find((x) => topicOf(x) === t && Object.keys(x.supports || {}).some((c) => avail[c] && !veto[c])); if (!o) continue;
+      const give = tSlots(donorT)[0];
+      const c = o.supports[give.qtype] && !veto[give.qtype] ? give.qtype : ['basic_recall', 'understanding'].find((x) => o.supports[x] && !veto[x]) || Object.keys(o.supports).find((x) => avail[x] && !veto[x]);
+      const sup = o.supports[c] || {}; slots.splice(slots.indexOf(give), 1, { qtype: c, objective_id: o.id, objective: o.statement, pages: pickPages(c, sup.pages || o.pages || [], pageUse, words), task: sup.task || null, ...secOf(o) });
+      cap[give.objective_id]++; cap[o.id]--; nUsed[give.objective_id]--; nUsed[o.id] = (nUsed[o.id] || 0) + 1; } }
   let deficit = feasible - slots.length;
   Object.keys(weights).sort((a, b) => weights[b] - weights[a]).forEach((c) => avail[c].slice().sort((a, b) => (1.5 * tLoad(a) + perPage(a)) - (1.5 * tLoad(b) + perPage(b)) || far(b) - far(a)).forEach((o) => { if (deficit > 0 && cap[o.id] > 0 && typeRoom(o, c)) { push(c, o); nUsed[o.id] = (nUsed[o.id] || 0) + 1; nTopic[topicOf(o)] = tUsed(o) + 1; deficit--; } }));
   // THE REQUESTED COUNT IS ALWAYS PLANNED. The slots above are the "natural" ones (distinct objective x type pairs within each objective's capacity). When the lecture
@@ -993,6 +1008,7 @@ async function rewriteOptions(llm, list, pages) {      // list: [{ id, c, proble
 /* (recheck) A QUESTION WHOSE OPTIONS WERE REPAIRED is checked again - blind solve and explanation, never repaired a second time - in the engine's own check line, with the
  * next questions, instead of in a request of its own: a real 20-question quiz sent seven such requests of one or two questions, and each request has its own fixed
  * part (a real account: about 1 s for the blind solve, 3.5 s for the explanation check, whatever they hold) - the same checks, fewer requests. */
+const tabHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';      // (see check in generate)
 async function llmCheckBatch(llm, items, pages, st, accepted = [], allowRepair = true, recheck = null) {
   const res=items.map(()=>[]), exp=items.map(()=>[]);
   const byId=r=>{const d=Object.create(null);for(const value of (Array.isArray(r?.results)?r.results:[])){if(!value||typeof value.id!=='string')continue;d[value.id]=Object.hasOwn(d,value.id)?null:value;}return d;};
@@ -1124,8 +1140,10 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
   const MERGED_PAGES = few ? 20 : 14;      // a shared check request carries the source pages of all its questions - never fewer: a group that would not fit is checked on its own
   const check = (items, pgs, accepted, sc) => new Promise((done, fail) => { if (queue.length) { const u = new Set(queue.flatMap((g) => Object.keys(g.pgs))); Object.keys(pgs).forEach((r) => u.add(r)); if (u.size > MERGED_PAGES) flush(); }
     queue.push({ items, pgs, accepted, sc, done, fail });
-    const n = queue.reduce((x, g) => x + g.items.length, 0); if (!coalesce || n >= CHECK_MIN || genActive === 0) flush(); else if (!timer) timer = setTimeout(flush, checkWait); });      // checkWaitMs: an account that answers two at once loses nothing by waiting for the next batch (see api-core)
-  const genEnded = () => { genActive--; if (genActive === 0) setTimeout(flush, 0); };      // deferred: the batch that just ended joins the group first (its own check is queued right after)
+    // (A PAGE IN THE BACKGROUND: a browser holds its timers - Chrome runs them once a minute in a hidden tab. A real 50-question quiz made in a hidden tab began 19 of its
+    // 37 checks 10-37 s after their questions were written, waiting for this short wait. Hidden, a check goes at once.)
+    const n = queue.reduce((x, g) => x + g.items.length, 0); if (!coalesce || n >= CHECK_MIN || genActive === 0 || tabHidden()) flush(); else if (!timer) timer = setTimeout(flush, checkWait); });      // checkWaitMs: an account that answers two at once loses nothing by waiting for the next batch (see api-core)
+  const genEnded = () => { genActive--; if (genActive === 0) Promise.resolve().then(flush); };      // (deferred - the batch that just ended joins first - but by no timer: see tabHidden)      // deferred: the batch that just ended joins the group first (its own check is queued right after)
   let roundSlots = [];      // the slots of the round being written (see alongside)
   const reservation=new Map();
   // ONE FACT PER SLOT (the repair kit's «fact card»): each slot of this round is pointed at a sentence of its pages no other slot of the round holds - and, in a
