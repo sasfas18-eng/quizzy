@@ -29,5 +29,14 @@ function llmFor(delay, bad = new Set()) { const calls = { generate: 0, verify: 0
     const ra = await E.generate(a, plan, pagesList, st, () => {}, { concurrency: 4, want: 10 }); const rb = await E.generate(b, plan, pagesList, st, () => {}, { concurrency: 4 });
     console.log(`count already met: ${ra.accepted.length} accepted with ${a.calls.generate} write requests (no retry round); without a target: ${b.calls.generate} (retry round)`);
     assert.strictEqual(ra.accepted.length, 10); assert.strictEqual(a.calls.generate, 4, 'one round only'); assert(b.calls.generate > 4, 'the retry round still exists when the count is not met'); }
+  { // AN ACCOUNT THAT ANSWERS TWO AT ONCE (served: 2): what the checks send back is written again in FULL requests - one question refused in each of the two batches of
+    // the round goes out as one request once the writer has nothing else to write (it used to be one request per batch's refusals: each request's fixed part paid again)
+    const once = new Set(['q2', 'q10']), seen = new Set(); const llm = llmFor(5); const json = llm.json.bind(llm); const sizes = [];
+    llm.json = async (task, sys, prompt) => { if (task === 'generate') sizes.push(JSON.parse(prompt.slice(prompt.indexOf('SLOTS:\n') + 7, prompt.indexOf('\nPAGES:\n'))).length);
+      const r = await json(task, sys, prompt); if (task === 'verify') r.results.forEach((x) => { if (once.has(x.id) && !seen.has(x.id)) { seen.add(x.id); x.chosen_index = 1; } }); return r; };
+    const r = await E.generate(llm, plan, pagesList, st, () => {}, { concurrency: 1, served: 2, pipeline: true, want: 12 });
+    console.log(`two refused, one in each batch: written again in ${sizes.length - 2} request(s) - write requests ${JSON.stringify(sizes)}; ${r.accepted.length} accepted`);
+    assert.strictEqual(r.accepted.length, 12, 'the whole count'); assert.deepStrictEqual(r.accepted.map((c) => c.slot).sort((a, b) => a - b), plan.slots.map((s) => s.slot), 'every slot of the plan, once');
+    assert.strictEqual(sizes.length, 3, 'two writes for the round, ONE for both refused questions: ' + JSON.stringify(sizes)); assert.strictEqual(sizes[2], 2); }
   console.log('engine speed tests ok');
 })().catch((e) => { console.error(e); process.exit(1); });

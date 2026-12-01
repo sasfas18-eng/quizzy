@@ -990,7 +990,10 @@ async function rewriteOptions(llm, list, pages) {      // list: [{ id, c, proble
  * (then its source pages shortened) rather than failed. */
 /** The blind solve (verify) and the explanation check run AT THE SAME TIME (two separate requests: the blind solver never sees the key or the explanation),
  *  so a batch costs two model round-trips in a row instead of three. The explanation verdict is applied only to questions the blind solve did not already reject. */
-async function llmCheckBatch(llm, items, pages, st, accepted = [], allowRepair = true) {
+/* (recheck) A QUESTION WHOSE OPTIONS WERE REPAIRED is checked again - blind solve and explanation, never repaired a second time - in the engine's own check line, with the
+ * next questions, instead of in a request of its own: a real 20-question quiz sent seven such requests of one or two questions, and each request has its own fixed
+ * part (a real account: about 1 s for the blind solve, 3.5 s for the explanation check, whatever they hold) - the same checks, fewer requests. */
+async function llmCheckBatch(llm, items, pages, st, accepted = [], allowRepair = true, recheck = null) {
   const res=items.map(()=>[]), exp=items.map(()=>[]);
   const byId=r=>{const d=Object.create(null);for(const value of (Array.isArray(r?.results)?r.results:[])){if(!value||typeof value.id!=='string')continue;d[value.id]=Object.hasOwn(d,value.id)?null:value;}return d;};
   const expValid = (r) => !!r && typeof r.explanation_supported === 'boolean' && optBool(r.contradicts_source);      // (contradicts_source absent: no contradiction, as before)
@@ -1025,8 +1028,8 @@ async function llmCheckBatch(llm, items, pages, st, accepted = [], allowRepair =
       return {v}; }
     catch (e) {
       if (isTooLarge(e)) {
-        if (items.length > 1) { const mid = Math.ceil(items.length / 2); const [a, b] = await Promise.all([llmCheckBatch(llm, items.slice(0, mid), pages, st, accepted,allowRepair), llmCheckBatch(llm, items.slice(mid), pages, st, accepted,allowRepair)]); return { done: a.concat(b) }; }
-        const small = shrinkPages(pages); if (small) return { done: await llmCheckBatch(llm, items, small, st, accepted,allowRepair) };
+        if (items.length > 1) { const mid = Math.ceil(items.length / 2); const [a, b] = await Promise.all([llmCheckBatch(llm, items.slice(0, mid), pages, st, accepted,allowRepair,recheck), llmCheckBatch(llm, items.slice(mid), pages, st, accepted,allowRepair,recheck)]); return { done: a.concat(b) }; }
+        const small = shrinkPages(pages); if (small) return { done: await llmCheckBatch(llm, items, small, st, accepted,allowRepair,recheck) };
       }
       return { err: e };
     }
@@ -1046,7 +1049,7 @@ async function llmCheckBatch(llm, items, pages, st, accepted = [], allowRepair =
   // A fresh blind solution AND explanation check must pass; never patch a second time recursively.
   if(allowRepair && llm.repairWeakOptions){
     const todo=[];items.forEach((it,k)=>{const r=vr.v[it.id], hard=res[k].filter(x=>x.severity==='decisive');
-      if(!r||hard.length!==1||hard[0].code!=='weak_options'||decisive(exp[k]))return;
+      if(it.noRepair||!r||hard.length!==1||hard[0].code!=='weak_options'||decisive(exp[k]))return;
       const w=(r.weak_options||[]).filter(w=>w&&Number.isInteger(w.index)&&w.index!==it.c.correct_index&&w.index>=0&&w.index<4);
       if(w.length===1&&['not_parallel','absurd'].includes(w[0].why))todo.push({it,k,index:w[0].index,why:w[0].why});});
     for(let off=0;off<todo.length;off+=4){const batch=todo.slice(off,off+4);try{
@@ -1057,16 +1060,16 @@ async function llmCheckBatch(llm, items, pages, st, accepted = [], allowRepair =
         const c={...it.c,options:it.c.options.slice()};c.options[index]=patch.text.trim();
         const safety=validateQ(c,{pages,field:st.field,language:st.language,sourceAr:arRatio(Object.values(pages).join(' '))>.4,allowExternal:st.external_mode==='supplement'});
         if(!decisive(safety))changed.push({row,item:{...it,c},safety});}
-      if(changed.length){const repaired=new Set(changed.map(v=>v.item.id)),rest=items.filter(it=>!repaired.has(it.id)).map((it,i)=>({n:'peer_'+i,purpose:it.c.purpose,stem:it.c.stem,type:it.c.qtype,key:it.c.options[it.c.correct_index],options:it.c.options}));const review=await llmCheckBatch(llm,changed.map(v=>v.item),pages,st,accepted.concat(rest),false);
+      if(changed.length){const repaired=new Set(changed.map(v=>v.item.id)),rest=items.filter(it=>!repaired.has(it.id)).map((it,i)=>({n:'peer_'+i,purpose:it.c.purpose,stem:it.c.stem,type:it.c.qtype,key:it.c.options[it.c.correct_index],options:it.c.options}));const review=recheck?await recheck(changed.map(v=>({...v.item,noRepair:true})),pages,accepted.concat(rest)):await llmCheckBatch(llm,changed.map(v=>v.item),pages,st,accepted.concat(rest),false);
         changed.forEach(({row,item,safety},i)=>{if(decisive(review[i]))return;row.it.c.options=item.c.options;row.it.c.key_point=item.c.key_point;res[row.k]=[...safety,...review[i],iss('option_repaired','استُبدل مشتت وأُعيد التدقيق.','minor')];});}
     }catch(_){/* keep the original rejection */}}
     // ...and a question refused ONLY for its options (several weak ones, or a test-wise cue that sits in them): its three wrong options are written again, then checked
-    const all3=[];items.forEach((it,k)=>{const r=vr.v[it.id],hard=res[k].filter(x=>x.severity==='decisive');if(!r||!hard.length||decisive(exp[k])||todo.some(t=>t.k===k)||res[k].some(x=>x.code==='option_repaired'))return;
+    const all3=[];items.forEach((it,k)=>{const r=vr.v[it.id],hard=res[k].filter(x=>x.severity==='decisive');if(it.noRepair||!r||!hard.length||decisive(exp[k])||todo.some(t=>t.k===k)||res[k].some(x=>x.code==='option_repaired'))return;
       if(hard.every(x=>x.code==='weak_options'||(x.code==='testwise_cue'&&OPT_CUES.has(String(r.cue||'')))))all3.push({it,k,problems:hard.map(x=>[x.code,x.message])});});
     for(let off=0;off<all3.length;off+=6){const batch=all3.slice(off,off+6);try{
       const fixed=await rewriteOptions(llm,batch.map(({it,problems})=>({id:it.id,c:it.c,problems})),pages);const changed=[];
       batch.forEach((row,j)=>{const c=fixed[j];if(!c)return;const safety=validateQ(c,{pages,field:st.field,language:st.language,sourceAr:arRatio(Object.values(pages).join(' '))>.4,allowExternal:st.external_mode==='supplement'});if(!decisive(safety))changed.push({row,item:{...row.it,c},safety});});
-      if(changed.length){const repaired=new Set(changed.map(v=>v.item.id)),rest=items.filter(it=>!repaired.has(it.id)).map((it,i)=>({n:'peer_'+i,purpose:it.c.purpose,stem:it.c.stem,type:it.c.qtype,key:it.c.options[it.c.correct_index],options:it.c.options}));const review=await llmCheckBatch(llm,changed.map(v=>v.item),pages,st,accepted.concat(rest),false);
+      if(changed.length){const repaired=new Set(changed.map(v=>v.item.id)),rest=items.filter(it=>!repaired.has(it.id)).map((it,i)=>({n:'peer_'+i,purpose:it.c.purpose,stem:it.c.stem,type:it.c.qtype,key:it.c.options[it.c.correct_index],options:it.c.options}));const review=recheck?await recheck(changed.map(v=>({...v.item,noRepair:true})),pages,accepted.concat(rest)):await llmCheckBatch(llm,changed.map(v=>v.item),pages,st,accepted.concat(rest),false);
         changed.forEach(({row,item,safety},i)=>{if(decisive(review[i]))return;row.it.c.options=item.c.options;row.it.c.explanation=item.c.explanation;res[row.k]=[...safety,...review[i],iss('option_repaired','كُتبت المشتتات من جديد وأُعيد التدقيق.','minor')];});}
     }catch(_){/* keep the original rejection */}}
   }
@@ -1108,16 +1111,20 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
   // and up to 16 checked in one - the same prompts, the same checks.
   const few = opts.served > 0 && opts.served <= 3, BS_MAX = few ? 8 : 5;
   const CHECK_MAX = few ? 16 : 10;
+  // ...and in a BIG round (30 questions or more) a check waits for its neighbours longer - up to 12 questions, 10 s - while something is still being written: each
+  // check request has its own fixed part, and with that much to write the account is busy anyway (measured: a 50-question quiz 8% sooner). A smaller round keeps 8 and
+  // the caller's wait - there the account has room and the wait would only delay the next round (a 20-question quiz was 5% slower with it); the last checks go at once.
+  const bigRound = few && (opts.want || plan.slots.length) >= 30; if (bigRound) CHECK_MIN = 12; const checkWait = bigRound ? Math.max(10000, opts.checkWaitMs || 0) : (opts.checkWaitMs || 2500);
   const send = (groups) => { const items = groups.flatMap((g) => g.items); const pgs = {};
     for (const g of groups) for (const [r, t] of Object.entries(g.pgs)) if (!pgs[r]) pgs[r] = t; else if(!pgs[r].includes(t))pgs[r]+='\n…\n'+t;      // every page of every group (check() keeps a shared request within MERGED_PAGES)
-    llmCheckBatch(llm, items, pgs, st, [...new Map(groups.flatMap(g=>g.accepted).map(x=>[x.stem+'|'+x.key,x])).values()].slice(-60).map((x,i)=>({...x,n:i+1}))).then((checks) => { let i = 0; for (const g of groups) { g.done(checks.slice(i, i + g.items.length)); i += g.items.length; } },
+    llmCheckBatch(llm, items, pgs, st, [...new Map(groups.flatMap(g=>g.accepted).map(x=>[x.stem+'|'+x.key,x])).values()].slice(-60).map((x,i)=>({...x,n:i+1})), true, few ? (its, pg, acc) => check(its, pg, acc, 1) : null).then((checks) => { let i = 0; for (const g of groups) { g.done(checks.slice(i, i + g.items.length)); i += g.items.length; } },
       (e) => groups.forEach((g) => g.fail(e))); };
   const flush = () => { if (timer) { clearTimeout(timer); timer = null; } if (!queue.length) return; const groups = queue; queue = [];
     let pack = [], n = 0; for (const g of groups) { if (pack.length && n + g.items.length > CHECK_MAX) { send(pack); pack = []; n = 0; } pack.push(g); n += g.items.length; } if (pack.length) send(pack); };
   const MERGED_PAGES = few ? 20 : 14;      // a shared check request carries the source pages of all its questions - never fewer: a group that would not fit is checked on its own
   const check = (items, pgs, accepted, sc) => new Promise((done, fail) => { if (queue.length) { const u = new Set(queue.flatMap((g) => Object.keys(g.pgs))); Object.keys(pgs).forEach((r) => u.add(r)); if (u.size > MERGED_PAGES) flush(); }
     queue.push({ items, pgs, accepted, sc, done, fail });
-    const n = queue.reduce((x, g) => x + g.items.length, 0); if (!coalesce || n >= CHECK_MIN || genActive === 0) flush(); else if (!timer) timer = setTimeout(flush, opts.checkWaitMs || 2500); });      // checkWaitMs: an account that answers two at once loses nothing by waiting for the next batch (see api-core)
+    const n = queue.reduce((x, g) => x + g.items.length, 0); if (!coalesce || n >= CHECK_MIN || genActive === 0) flush(); else if (!timer) timer = setTimeout(flush, checkWait); });      // checkWaitMs: an account that answers two at once loses nothing by waiting for the next batch (see api-core)
   const genEnded = () => { genActive--; if (genActive === 0) setTimeout(flush, 0); };      // deferred: the batch that just ended joins the group first (its own check is queued right after)
   let roundSlots = [];      // the slots of the round being written (see alongside)
   const reservation=new Map();
@@ -1229,7 +1236,7 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
     const bs = Math.max(1, Math.round(Math.min(BS_MAX, Math.max(attempt === 1 ? 3 : 1, Math.ceil(pending.length / (few ? Math.min(width, opts.served) : width)))) * scaleOf(llm))); const batches = packBySection(pending, bs); roundSlots = batches.flat(); pending = []; coalesce = scaleOf(llm) >= 1 && (few || 2 * batches.length > width);      /* (an account that answers few at once is always busy: a check request saved is worth the short wait - retries included) */      /* a provider that takes full-size requests only (a small one gets its checks as before) */ CHECK_MIN = Math.min(CHECK_MAX, Math.max(6, Math.ceil(batches.reduce((n, b) => n + b.length, 0) / Math.max(1, Math.floor(width / 2)))));      // one verify + one explanation request per group: the round's checks fit the lanes at once
     // A ROLLING pool: as soon as one of the `width` lanes finishes a batch it takes the next one (a wave used to wait for its slowest batch). Results are merged strictly in batch order
     // (a finished batch waits until the ones before it have been merged), so the questions accepted - and their order - do not depend on which call happened to be quicker.
-    const results = new Array(batches.length); let next = 0, merged = 0, inflight = 0; const waiters = []; const wake = () => { while (waiters.length) waiters.shift()(); };
+    const results = new Array(batches.length); let next = 0, merged = 0, inflight = 0; const waiters = []; const wake = () => { while (waiters.length) waiters.shift()(); }; let pool = [];      // (what was sent back, waiting to be written again - see toQueue)
     const pipe = !!opts.pipeline && attempt === 1;
     // a slot already sent back early is not queued again at merge time; a slot rejected a second time is final (attempt 2 handles the rest, as before)
     let fromRetry = false;      // set while the result of a batch that was itself sent back is merged
@@ -1257,12 +1264,21 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
       for (const [s] of res.survivors) { const vi = res.checks['q' + s.slot] || []; if (decisive(vi)) note(s, vi.filter((x) => x.severity === 'decisive').map((x) => x.message)); }
       if(res.unwritable.length && opts.onRefused){res.unwritable.forEach(([s,reason])=>opts.onRefused(s.objective_id,s.qtype,reason));res.refusalsNoted=true;}
       if (res.unwritable.length && opts.refill && (!want || okSeen + again.length < want + 2)) { const add = opts.refill(res.unwritable.length, acc, again, false); add.forEach((x) => { tries[x.slot] = 1; early.add(x.slot); }); again.push(...add); res.unwritable.forEach(([s]) => early.add(s.slot)); }
-      if (again.length) { const nb = packBySection(again, few ? Math.min(BS_MAX, again.length) : Math.max(1, Math.min(3, Math.ceil(again.length / width))));      /* (an account that answers few at once: one request for what this batch sent back - each request's fixed part is what costs there) */ nb.forEach((b) => { b.retry = true; }); batches.push(...nb); results.length = batches.length; stats.early_retries = (stats.early_retries || 0) + again.length; wake(); } };
+      if (again.length && few) { pool.push(...again); stats.early_retries = (stats.early_retries || 0) + again.length; if (pool.length >= BS_MAX) toQueue(false); wake(); }      // (see `pool`)
+      else if (again.length) { const nb = packBySection(again, Math.max(1, Math.min(3, Math.ceil(again.length / width)))); nb.forEach((b) => { b.retry = true; }); batches.push(...nb); results.length = batches.length; stats.early_retries = (stats.early_retries || 0) + again.length; wake(); } };
+    /* WHAT THE CHECKS SENT BACK IS WRITTEN AGAIN IN FULL REQUESTS (an account that answers few at once). Each batch's refusals used to go out at once as their own request
+     * - one to three questions each: 74 writing requests for 208 drafts in a real 50-question quiz, and a writing request costs about 8 s whatever it writes (11 real
+     * quizzes: 8.4 s + about 1 s a question), so most of the writing time was that fixed part, paid again and again. They now wait together in a pool that goes out
+     * as one request when it is full (BS_MAX), or the moment a writer has nothing else to write - when they would have been written anyway (they went to the back of
+     * the line): nothing waits longer, there are only fewer requests. The same prompt, the same feedback for each question, the same checks. */
+    const toQueue = (all) => { const take = all ? pool.splice(0) : pool.splice(0, BS_MAX); if (!take.length) return; const nb = packBySection(take, Math.min(BS_MAX, take.length)); nb.forEach((b) => { b.retry = true; }); batches.push(...nb); results.length = batches.length; };
     const lane = async () => { while (true) {
       if(opts.stopReason && opts.stopReason()){stats.stop_admission=1;break;}
       if (next < batches.length) { const k = next++; inflight++; const res = await work(batches[k], base.concat(acc)); inflight--; results[k] = res; sendBack(res); drain(); wake(); continue; }
+      if (pool.length) { toQueue(true); continue; }      // nothing else to write: what was sent back goes now, together
       if (!pipe || inflight === 0) break; await new Promise((r) => waiters.push(r)); } };
     await Promise.all(Array.from({ length: Math.min(width, batches.length) }, lane)); wake();
+    if (pool.length) { pending.push(...pool); pool = []; }      // (a round stopped with some still waiting: the next round writes them)
     stats['round' + attempt + '_ms'] = Date.now() - tAttempt;
     if (pending.length) stats.retries += pending.length;
   }
