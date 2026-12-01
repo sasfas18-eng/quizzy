@@ -86,6 +86,9 @@ const RC = 'qz_rc_v1|';
 const rcKey = async (path) => { let u = 'me'; try { const pl = await platform(); u = String((pl && pl.user && (pl.user.id || pl.user)) || 'me'); } catch (_) { /* this device's own */ } return RC + u + '|' + path; };
 const rcGet = (k) => { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return Array.isArray(v) ? v : null; } catch (_) { return null; } };
 const rcSet = (k, v) => { try { const t = JSON.stringify(v); if (t.length < 400000) localStorage.setItem(k, t); } catch (_) { /* not kept: read again next time */ } };
+// (the kept copy answers only the page's FIRST read of a kind - nothing read from the store yet, nothing saved in this page: a list the page itself let go after a save
+// is read again from the store, as before)
+const LSEEN = new Set(); const firstRead = (kind) => !LSEEN.has(kind) && !(LGEN.get(kind) || 0);
 async function shownFast(path, cold, make, alive) { const k = await rcKey(path); const kept = cold ? rcGet(k) : null;
   if (kept) { make().then((v) => { rcSet(k, v); if (JSON.stringify(v) !== JSON.stringify(kept)) try { window.dispatchEvent(new CustomEvent('qz-fresh', { detail: { path } })); } catch (_) { /* old browser */ } }).catch(() => { /* the kept copy stays */ }); return kept.filter(alive); }      // (read anew and not the same: the list screen draws itself again - see main.js)
   const v = await make(); rcSet(k, v); return v; }
@@ -95,8 +98,8 @@ async function listKind(kind) { let raw;
     // OLDER THAN LIST_TTL: shown as it is at once (with this page's own saves in it), and read again from the store behind it - what another device did shows at the
     // next click, and no click waits for every quiz to be read again
     else if (c) { raw = await c.p; if (!c.refreshing) { c.refreshing = true; const g = LGEN.get(kind) || 0;
-      (async () => { try { const fresh = (await (await store()).list(kind)) || []; if ((LGEN.get(kind) || 0) === g && LISTS.get(kind) === c) LISTS.set(kind, { at: Date.now(), p: Promise.resolve(fresh) }); else c.refreshing = false; } catch (_) { c.refreshing = false; } })(); } }
-    else { const g = LGEN.get(kind) || 0; const p = (async () => (await (await store()).list(kind)) || [])(); LISTS.set(kind, { at: Date.now(), p });
+      (async () => { try { const fresh = (await (await store()).list(kind)) || []; LSEEN.add(kind); if ((LGEN.get(kind) || 0) === g && LISTS.get(kind) === c) LISTS.set(kind, { at: Date.now(), p: Promise.resolve(fresh) }); else c.refreshing = false; } catch (_) { c.refreshing = false; } })(); } }
+    else { const g = LGEN.get(kind) || 0; const p = (async () => { const l = (await (await store()).list(kind)) || []; LSEEN.add(kind); return l; })(); LISTS.set(kind, { at: Date.now(), p });
       try { raw = await p; } catch (e) { if (LISTS.get(kind) && LISTS.get(kind).p === p) LISTS.delete(kind); throw e; }
       if ((LGEN.get(kind) || 0) !== g && LISTS.get(kind) && LISTS.get(kind).p === p) LISTS.delete(kind); } }      // (a save during the read: the next read is fresh)
   else raw = (await (await store()).list(kind)) || [];
@@ -1387,7 +1390,7 @@ async function handle(method, path, qs, init) {
     if (figs.length && (await H.figuresReady().catch(() => false))) { const job = { t0: Date.now(), p: null, refs:figs.map(x=>x.page_no) }; job.p = readFigures(d, pages, figs).catch(() => {}).finally(() => FIGJOBS.delete(id)); FIGJOBS.set(id, job); }
     return J(docSummary(d));
   }
-  if (path === '/api/documents') return J(await shownFast(path, !LISTS.has('doc'), async () => { const l = await listKind('doc'); for (const d of l) await unstick(d); gcPages(l); return l.sort((a, b) => b.created_at - a.created_at).map((d) => docSummary(d)); }, (x) => x && !hidden(x.id)));      // (see shownFast)
+  if (path === '/api/documents') return J(await shownFast(path, firstRead('doc'), async () => { const l = await listKind('doc'); for (const d of l) await unstick(d); gcPages(l); return l.sort((a, b) => b.created_at - a.created_at).map((d) => docSummary(d)); }, (x) => x && !hidden(x.id)));      // (see shownFast)
   if ((m = path.match(/^\/api\/documents\/(\w+)\/pages\/(\d+)$/))) { const d = await getDoc(K.doc(m[1])); if (!d) return ER(404, 'not_found', 'الملف غير موجود.'); const p = await getDoc(K.page(m[1], +m[2])); const meta = d.pages.find((x) => x.page_no === +m[2]); return p ? J({ page_no: +m[2], text: p.text, figure: p.fig || [], status: meta.status, notes: meta.notes, image_count: meta.image_count }) : ER(404, 'not_found', 'الصفحة غير موجودة.'); }
   if ((m = path.match(/^\/api\/documents\/(\w+)\/cards\/generate$/))) return genCards(m[1], b);
   if ((m = path.match(/^\/api\/documents\/(\w+)$/))) { const d = await getDoc(K.doc(m[1])); if (!d || (hidden(m[1]) && method !== 'DELETE')) return ER(404, 'not_found', 'الملف غير موجود.'); await unstick(d);
@@ -1411,7 +1414,7 @@ async function handle(method, path, qs, init) {
     const st0 = H.llmStats ? H.llmStats() : {}; const q = { kind: 'quiz', id, title: b.title?String(b.title).slice(0,120):E.repairV1.shortTitle(doc.title), settings: st, status: 'draft', created_at: nowS(), updated_at: nowS(), timing: { t0: Date.now(), calls0: st0.calls || 0, waits0: st0.waits || 0, hidden0: hiddenNow() }, progress_pct: 0, source_preview: { readable_pages: src.pages.length, excluded_pages: src.excluded, words: heur._meta.words, type_support: typeSupportOut(heur) } };
     await putDoc(K.quiz(id), q); return J(await quizOut(q, true));
   }
-  if (path === '/api/quizzes') return J(await shownFast(path, !LISTS.has('quiz'), async () => Promise.all((await listKind('quiz')).sort((a, b) => b.created_at - a.created_at).map((q) => quizOut(q))), (x) => x && !hidden(x.id)));      // (see shownFast)
+  if (path === '/api/quizzes') return J(await shownFast(path, firstRead('quiz'), async () => Promise.all((await listKind('quiz')).sort((a, b) => b.created_at - a.created_at).map((q) => quizOut(q))), (x) => x && !hidden(x.id)));      // (see shownFast)
   if (path === '/api/jobs') return J([...JOBS.entries()].filter(([id]) => !hidden(id)).map(([id, j]) => ({ id, title: (cache.get(K.quiz(id)) || {}).title || '', stage: j.stage, pct: j.pct || 0 })));      // the quizzes being made in this page now
 
   // COMPLETE A QUIZ THE QUOTA CUT SHORT: once the viewer's Claude quota is back, the missing questions are written from where the first run stopped (its checkpoint);
@@ -1464,7 +1467,7 @@ async function handle(method, path, qs, init) {
   if (path === '/api/attempts' && method === 'GET') { const make = async () => { let l = await listKind('attempt'); if (qs.get('quiz_id')) l = l.filter((a) => a.quiz_id === qs.get('quiz_id'));
     /* an attempt whose quiz is gone (or going) cannot be shown */ l = (await Promise.all(l.map(async (a) => (!hidden(a.quiz_id) && (await getDoc(K.quiz(a.quiz_id))) ? a : null)))).filter(Boolean); l = await Promise.all(l.map(expire)); if (qs.get('status')) l = l.filter((a) => a.status === qs.get('status'));
     return Promise.all(l.sort((a, c) => c.updated - a.updated).slice(0, 100).map(attRow)); };
-    return J(await shownFast(path + '?' + qs.toString(), !LISTS.has('attempt'), make, (x) => x && !hidden(x.quiz_id))); }      // (each list as a screen asks it - the home page: the attempts in progress; see shownFast)
+    return J(qs.get('quiz_id') ? await make() : await shownFast(path + '?' + qs.toString(), firstRead('attempt'), make, (x) => x && !hidden(x.quiz_id))); }      // (a quiz's own attempts - its «continue» buttons - always from the store)      // (each list as a screen asks it - the home page: the attempts in progress; see shownFast)
   if ((m = path.match(/^\/api\/attempts\/(\w+)(\/\w+)?$/))) {
     let a = await getDoc(K.att(m[1])); if (!a) return ER(404, 'not_found', 'المحاولة غير موجودة.'); a = await expire(a); const act = m[2];
     if (!act && method === 'GET') return J(await attState(a)); if (!act && method === 'DELETE') { await delDoc(K.att(a.id)); return J({ ok: true }); }
