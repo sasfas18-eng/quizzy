@@ -1559,20 +1559,29 @@ async function generateToCount(llm, plan, pagesList, st, progress, opts = {}) {
     if (!out.size) { const k = c.section_key || secOfObj[c.objective_id]; if (k) out.add(k); } return out; };
   const covered = (list) => { const k = new Set(); list.forEach((c) => secsOf(c).forEach((x) => k.add(x))); return k; };
   const refusedT = {}, coverTries = {};
+  // WHAT EARLIER RUNS OF THIS QUIZ LEARNT (the runs after one stopped at its time limit, «complete the missing questions»): the types a part of the lecture refused (a page
+  // with one item asked to compare two, no abbreviation to expand) and the parts found asked out (every fact already in an accepted question). A real 50-question quiz of a
+  // 550-word lecture ran three times and asked the same impossible things in each (67, 62, 39 refusals): they are not asked again. (opts.refusedPrior: {types:{oid:[type]}, exhausted:[oid]})
+  { const p0 = opts.refusedPrior || {}; Object.entries(p0.types || {}).forEach(([oid, ts]) => { if (Array.isArray(ts) && ts.length) { refusedT[oid] = new Set(ts); tries[oid] = (tries[oid] || 0) + 3 * ts.length; } }); (p0.exhausted || []).forEach((oid) => skip.add(oid)); }
+  const refusedBefore = (s) => !!(refusedT[s.objective_id] && refusedT[s.objective_id].has(s.qtype));
   // the planned slots aimed at a diagram's labels only go to other parts of the lecture at once (refused, they cost a retry and a round)
-  const lost = plan.slots.filter((s) => skip.has(s.objective_id));
-  if (lost.length && lost.length < plan.slots.length) { const repl = reinforcementSlots(pool, planned, lost.length, tries, { easy: !!opts.aiOnly, pageUse: pageUseOf(prior, plan.slots.filter((s) => !skip.has(s.objective_id))), words: wordsOf, skip });
+  const lost = plan.slots.filter((s) => skip.has(s.objective_id) || refusedBefore(s));      // (and a slot an earlier run of this quiz saw refused)
+  if (lost.length && lost.length < plan.slots.length) { const repl = reinforcementSlots(pool, planned, lost.length, tries, { easy: !!opts.aiOnly, refused: refusedT, pageUse: pageUseOf(prior, plan.slots.filter((s) => !skip.has(s.objective_id) && !refusedBefore(s))), words: wordsOf, skip });
     repl.forEach((x, i) => { x.slot = lost[i].slot; x.difficulty = lost[i].difficulty; tries[x.objective_id] = (tries[x.objective_id] || 0) + 1; });
-    plan = { ...plan, slots: plan.slots.filter((s) => !skip.has(s.objective_id)).concat(repl) }; }
+    plan = { ...plan, slots: plan.slots.filter((s) => !skip.has(s.objective_id) && !refusedBefore(s)).concat(repl) }; }
   extra = left >= 5 ? reinforcementSlots(pool, planned, nExtra, tries, { easy: !!opts.aiOnly, pageUse: pageUseOf(prior, plan.slots), words: wordsOf, skip }) : [];
   extra.forEach((s) => { s.slot = ++lastNo; s.difficulty = difficultyFor(st, s.qtype); tries[s.objective_id] = (tries[s.objective_id] || 0) + 1; });
   // a section still without a question is asked again in up to COVER_TRIES tries in all (each a slot of its own), then reported. The tries left for it go out
   // SIDE BY SIDE in the next top-up round: four rounds of two, one after the other, cost a 50-question quiz a minute at its end for one section; the same
   // eight tries in one round cost the same requests (at most) and a quarter of that time
   const COVER_TRIES = 8, COVER_AT_ONCE = opts.aiOnly ? 2 : COVER_TRIES;
+  // (a part is asked again only in a type it has not refused - none left, it is not asked; and a section whose every part an earlier run of this quiz found refused or
+  // asked out is not chased: it cannot carry a question - see refusedPrior)
+  const askable = (o) => !skip.has(o.id) && Object.keys(o.types || { basic_recall: 1 }).some((t) => !(refusedT[o.id] && refusedT[o.id].has(t)));
+  if (opts.refusedPrior) for (const k of target) { const os = pool.filter((o) => (o.section || '') === k); if (os.length && !os.some(askable)) coverTries[k] = COVER_TRIES; }
   const EASY = ['basic_recall', 'understanding', 'mechanisms', 'compare_contrast', 'not_except', 'best_answer', 'application', 'scenarios', 'critical_thinking', 'sequence'];
   const coverSlots = (secs, per) => { const out = [];
-    for (const sec of secs) { if(opts.aiOnly&&out.length>=Math.min(24,Math.max(4,left)))break;const objs = pool.filter((o) => (o.section || '') === sec && !skip.has(o.id)); const n = Math.min(per, COVER_TRIES - (coverTries[sec] || 0), opts.aiOnly ? (Math.min(24,Math.max(4,left))-out.length) : Infinity); if (!objs.length || n <= 0) continue; coverTries[sec] = (coverTries[sec] || 0) + n;
+    for (const sec of secs) { if(opts.aiOnly&&out.length>=Math.min(24,Math.max(4,left)))break;const objs = pool.filter((o) => (o.section || '') === sec && askable(o)); const n = Math.min(per, COVER_TRIES - (coverTries[sec] || 0), opts.aiOnly ? (Math.min(24,Math.max(4,left))-out.length) : Infinity); if (!objs.length || n <= 0) continue; coverTries[sec] = (coverTries[sec] || 0) + n;
       const ranked = objs.slice().sort((a, b) => (tries[a.id] || 0) - (tries[b.id] || 0) || pageKey(a.pages) - pageKey(b.pages));
       for (let j = 0; j < n; j++) { const o = ranked[j % ranked.length]; const types = Object.keys(o.types || {}); const avail = (types.length ? types : ['basic_recall']).filter((t) => !(refusedT[o.id] && refusedT[o.id].has(t)));
         const t = EASY.find((x) => avail.includes(x) && !out.some((y) => y.objective_id === o.id && y.qtype === x)) || avail[0] || 'basic_recall'; const sup = (o.types || {})[t] || {};
@@ -1592,7 +1601,7 @@ async function generateToCount(llm, plan, pagesList, st, progress, opts = {}) {
   noteSlots(plan.slots);
   let base0 = prior.slice();      // what earlier rounds accepted (the sections they cover count) - an interrupted run's questions too
   const kept = prior.slice();      // every question accepted so far, also by an interrupted run: the caller keeps it as a checkpoint (opts.checkpoint)
-  opts = { ...opts, onAccept: opts.checkpoint ? (c) => { kept.push(c); opts.checkpoint(kept); } : null, onRefused: (oid, qtype, reason) => { if (oid) { tries[oid] = (tries[oid] || 0) + 3; (refusedT[oid] ||= new Set()).add(qtype); if (EXHAUSTED.test(String(reason || ''))) skip.add(oid); } },      // a refused part of the lecture is asked again only after the others (for the count)
+  opts = { ...opts, onAccept: opts.checkpoint ? (c) => { kept.push(c); opts.checkpoint(kept); } : null, onRefused: (oid, qtype, reason) => { if (oid) { tries[oid] = (tries[oid] || 0) + 3; (refusedT[oid] ||= new Set()).add(qtype); const out = EXHAUSTED.test(String(reason || '')); if (out) skip.add(oid); if (opts.onRefusedNote) try { opts.onRefusedNote(oid, qtype, out); } catch (_) { /* kept for the next run only */ } } },      // a refused part of the lecture is asked again only after the others (for the count)
     uncovered: (acc) => { const have = covered(base0.concat(acc)); return new Set([...target].filter((k) => !have.has(k) && (coverTries[k] || 0) < COVER_TRIES)); } };
   const shapeUp = (slots, prior) => { if (opts.shape && slots.length) try { opts.shape(slots, prior); } catch (_) { /* guidance only */ } };      // the composer gives the new slots their forms, continuing each section's rotation
   shapeUp(extra, plan.slots); noteSlots(extra);

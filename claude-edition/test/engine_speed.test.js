@@ -46,5 +46,16 @@ function llmFor(delay, bad = new Set()) { const calls = { generate: 0, verify: 0
     const shown = await run(false), hidden = await run(true);
     console.log(`first check: ${shown.firstCheck} ms on a visible page (it waits for its neighbours), ${hidden.firstCheck} ms on a hidden one (at once)`);
     assert.strictEqual(hidden.n, 12); assert(hidden.firstCheck < 400 && shown.firstCheck >= 700, 'a hidden page checks at once: ' + JSON.stringify({ shown, hidden })); }
+  { // WHAT AN EARLIER RUN OF THE QUIZ LEARNT IS NOT ASKED AGAIN: a part that refused every type it supports, and a part found asked out, get no slot in the next run
+    // (a real quiz of a 550-word lecture ran three times and asked the same impossible things in each)
+    const objectives = pagesList.map((p, i) => ({ id: 'o' + (i + 1), statement: 'Fact of topic ' + i, pages: [p.ref], section: 'S' + (i + 1), section_label: 'Topic ' + i, supports: { basic_recall: { pages: [p.ref] }, understanding: { pages: [p.ref] } } }));
+    const an = { objectives, page_words: Object.fromEntries(pagesList.map((p) => [p.ref, 12])), page_sections: Object.fromEntries(pagesList.map((p, i) => [p.ref, 'S' + (i + 1)])) };
+    const run = async (refusedPrior) => { const pl = E.buildPlan(an, { count: 10, difficulty: 'medium', language: 'source' }, null); const llm = llmFor(2); const json = llm.json.bind(llm); const asked = [];
+      llm.json = async (task, sys, prompt) => { if (task === 'generate') JSON.parse(prompt.slice(prompt.indexOf('SLOTS:\n') + 7, prompt.indexOf('\nPAGES:\n'))).forEach((x) => asked.push(x.pages[0])); return json(task, sys, prompt); };
+      const r = await E.generateToCount(llm, pl, pagesList, st, () => {}, { concurrency: 4, refusedPrior }); return { n: r.accepted.length, asked }; };
+    const before = await run(null), after = await run({ types: { o3: ['basic_recall', 'understanding'] }, exhausted: ['o5'] });
+    console.log(`refused before: ${after.n} accepted, pages asked ${[...new Set(after.asked)].sort().join(',')} (without it: ${[...new Set(before.asked)].sort().join(',')})`);
+    assert(before.asked.includes('d1p3') || before.asked.includes('d1p5'), 'without the memory those parts are asked');
+    assert.strictEqual(after.n, 10, 'the whole count'); assert(!after.asked.includes('d1p3') && !after.asked.includes('d1p5'), 'the refused part and the asked-out part are not asked again: ' + after.asked.join(',')); }
   console.log('engine speed tests ok');
 })().catch((e) => { console.error(e); process.exit(1); });
