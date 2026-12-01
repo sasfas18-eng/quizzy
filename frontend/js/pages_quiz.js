@@ -173,7 +173,7 @@ const STAGES = { elsewhere: 'يُنشأ هذا الكويز الآن في ناف
 
 export async function quizPage(id) {
   const root = h('div', {});
-  let timer = null, autoStarted = false, busy = false, misses = 0;      // misses: reads of this quiz that failed in a row - the page tries again, it never stops waiting
+  let timer = null, autoStarted = false, busy = false, misses = 0, shownPct = 0;      // shownPct: where the bar stood on the last screen (the new one moves on from there)      // misses: reads of this quiz that failed in a row - the page tries again, it never stops waiting
   const onDone = (ev) => { const d = ev.detail || {}; if (d.stage === 'quiz' && d.id === id && busy) { clearTimeout(timer); timer = null; draw().catch(() => {}); } };      // the job finished in this tab: redraw now
   window.addEventListener('qz-progress', onDone);
   // a phone that sleeps pauses the page - and the quiz is written inside the page: the screen is kept on while it is being made (Screen Wake Lock), released when it is done
@@ -199,9 +199,10 @@ export async function quizPage(id) {
     if (['analyzing', 'generating'].includes(q.status)) return progressView(q);
     if (q.status === 'planned') {
       // A plan nobody has to confirm: carry on to generation (the requested count is always delivered; only a source with nothing to ask from is reported).
-      if (q.plan && q.plan.feasible_count > 0) { if (!autoStarted) { autoStarted = true; start('generate', { accept_reduced: true }); } return progressView({ ...q, progress: { stage: 'drafting', pct: 5 } }); }
+      if (q.plan && q.plan.feasible_count > 0) { if (!autoStarted) { autoStarted = true; start('generate', { accept_reduced: true }); } return progressView({ ...q, progress: { stage: 'drafting', pct: Math.max(12, (q.progress && q.progress.pct) || 0) } }); }
       return failureView(q);
     }
+    shownPct = 0;      // (a run tried again starts its bar from the beginning)
     if (q.status === 'ready') return readyView(q);
     return failureView(q);
   }
@@ -225,10 +226,15 @@ export async function quizPage(id) {
       noAI() && !isLocal(q) && state.caps?.byok ? h('details', { class: 'card' }, h('summary', {}, 'أو اربط ذكاءً اصطناعيًا (اختياري)'), aiConnectCard(() => draw())) : null,
       h('div', { class: 'row' }, noAI() && !isLocal(q) ? (rulesOK() ? h('button', { class: 'btn primary', id: 'start-local', onclick: useLocal }, 'أنشئه الآن بلا ذكاء اصطناعي') : null) : h('button', { class: 'btn primary', onclick: () => start('analyze', { auto_generate: true }) }, 'ابدأ التوليد'), h('a', { class: 'btn', href: '#/new' }, 'كويز جديد')));
   }
+  // THE BAR MOVES ON FROM WHERE IT STOOD (the screen is drawn again every 1.5 s: a new bar used to appear at its new width - a jump, or nothing to see), never back,
+  // its stripes running while the quiz is being made
+  function liveBar(pct) { const to = Math.max(shownPct, Math.min(100, pct || 0)); const fillEl = h('div', { style: `width:${shownPct}%` });
+    requestAnimationFrame(() => requestAnimationFrame(() => { fillEl.style.width = to + '%'; })); shownPct = to;
+    return h('div', { class: 'progress live', id: 'quiz-progress', role: 'progressbar', 'aria-valuenow': to, 'aria-valuemin': 0, 'aria-valuemax': 100 }, fillEl); }
   function progressView(q) {
     const browserRun = !!state.caps?.edition;      // browser editions run the job inside this page; the server edition keeps going on its own
     return h('div', { class: 'card' }, h('h2', {}, q.status === 'analyzing' ? 'جارٍ فهم اللكتشر…' : 'جارٍ توليد الأسئلة والتحقق منها…'),
-      h('div', { class: 'progress', role: 'progressbar', 'aria-valuenow': q.progress.pct, 'aria-valuemin': 0, 'aria-valuemax': 100 }, h('div', { style: `width:${q.progress.pct}%` })),
+      liveBar(q.progress.pct),
       h('p', { class: 'muted', id: 'stage' }, STAGES[q.progress.stage] || q.progress.stage || ''),
       q.progress.resumed ? h('div', { class: 'alert info small', id: 'resumed-note', role: 'status' }, 'تابعنا إنشاء هذا الكويز من حيث توقف، والأسئلة التي كُتبت قبل ذلك محفوظة.') : null,
       progressNote(q.progress),

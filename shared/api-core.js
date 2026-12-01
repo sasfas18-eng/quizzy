@@ -710,8 +710,16 @@ async function touch(q) { if (hidden(q.id)) return; q.updated_at = nowS(); await
   if (!['analyzing', 'generating'].includes(q.status)) progress({ stage: 'quiz', id: q.id, status: q.status }); }      // the quiz screen shows a finished quiz AT ONCE (it no longer waits for its next 1.5 s check)
 /* A JOB NEVER STOPS IN SILENCE: whatever fails in it - a read, a save, Claude - the quiz ends «failed» with the reason, and the screen says so. Before, a read or
  * a save that failed at the start or at the end of a job left the quiz «busy» for ever: the student's progress bar never moved again (until a reload). */
+/* THE PROGRESS BAR ONLY GOES FORWARD, AND MOVES FROM THE FIRST SECOND. It used to read 10% while the lecture was read, 30% while analysed, then fall to 0 once the
+ * writing began - and stay there until the first questions were written AND checked (a real account: 40-80 s; measured: 27 s still at 0 for 20 questions, 48 s for
+ * 50) - since it counted accepted questions only. Now one scale for the whole job: reading and analysis 0-12, writing and checking 12-100 (the engine counts a
+ * question written and being checked as most of the way, one being written as part of it by the time it has taken - see `work` there), and a value never lower
+ * than the one already shown (a draft sent back takes its share away: the bar waits instead of going back). */
+const PREP = 12;      // (%) the bar's part for reading and analysing the lecture
+const jobSet = (id, o) => { const was = JOBS.get(id); JOBS.set(id, was && was.pct > o.pct ? { ...o, pct: was.pct } : o); };
+const genPct = (f) => Math.min(99, Math.round(PREP + (100 - PREP) * Math.max(0, Math.min(1, f))));
 async function startJob(q, status, job) {
-  JOBS.set(q.id, { stage: 'queued', pct: 0 }); markRun(q.id, true); q.status = status; q.error = null; q.error_code = null;      // (marked before it is saved: another tab never sees it «busy» and orphaned)
+  JOBS.set(q.id, { stage: 'queued', pct: (JOBS.get(q.id) || {}).pct || 0 }); markRun(q.id, true); q.status = status; q.error = null; q.error_code = null;      // (marked before it is saved: another tab never sees it «busy» and orphaned; a run carried on - the missing questions written after it - keeps the bar where it is)
   try { await touch(q); } catch (e) { JOBS.delete(q.id); markRun(q.id, false); q.status = 'failed'; q.error = jobErr(e); q.error_code = (e && e.code) || null; throw e; }
   job().catch((e) => jobFailed(q.id, e)).finally(() => markRun(q.id, false));
 }
@@ -1026,15 +1034,17 @@ async function aheadState(b, pl) {
 /** Analyse the lecture and build the plan. With `auto` the same job carries on to generation (nobody confirms a plan; the
  *  requested count is always delivered - asking the lecture again in other ways is study, not padding). */
 async function jobAnalyse(id, auto) {
-  const q = await getDoc(K.quiz(id)); if (!q) { JOBS.delete(id); return; } JOBS.set(id, { stage: 'reading_source', pct: 10 }); let chain = false, fb = null; mark(q, 'analyse_start');
+  const q = await getDoc(K.quiz(id)); if (!q) { JOBS.delete(id); return; } jobSet(id, { stage: 'reading_source', pct: 2 }); let chain = false, fb = null; mark(q, 'analyse_start');
   try {
     const src = await loadSource(q.settings.sources, { waitFigures: true }); mark(q, 'analyse_source'); if (!src.pages.length) throw new Error('لا توجد صفحات مقروءة في النطاق المختار.');
-    const heur = AI_ONLY ? null : E.support(src.pages.map((p) => p.text), q.settings.field); JOBS.set(id, { stage: 'analyzing_lecture', pct: 30 });      // Claude only: no keyword cue vetoes a type Claude found await new Promise((r) => setTimeout(r, 0));      // the screen shows the stage before the (local) analysis takes the processor
+    const heur = AI_ONLY ? null : E.support(src.pages.map((p) => p.text), q.settings.field); jobSet(id, { stage: 'analyzing_lecture', pct: 4 });      // Claude only: no keyword cue vetoes a type Claude found await new Promise((r) => setTimeout(r, 0));      // the screen shows the stage before the (local) analysis takes the processor
     const rules = q.settings.generator === 'rules' && !!E.rules && !AI_ONLY;
     const tR = Date.now(); let readSrc = null, analysis, tA = tR, tRead = tR;
     const sec = lectureSections(src.pages);      // the lecture's own sections (its headings), for coverage, forms and batches
     if (rules) analysis = annotateSections(E.rules.analyse(src.pages), sec);
-    else { const rp = readForAI(src).then((x) => { tRead = Date.now(); return x; }); const both = await Promise.all([rp, analyseAll(src, q.settings, sec)]); readSrc = both[0]; analysis = annotateSections(reconcileRead(both[1], readSrc.src.pages), sec, readSrc.src.pages); tA = tRead; }      // the reading and the analysis side by side
+    // (the analysis of a lecture just uploaded is about a minute of Claude's time: the bar creeps from 4 toward 11 meanwhile - by the time, never to its end)
+    else { const a0 = Date.now(), creep = setInterval(() => jobSet(id, { stage: 'analyzing_lecture', pct: Math.round(4 + 7 * (1 - Math.exp(-(Date.now() - a0) / 40000))) }), 1000);
+      const rp = readForAI(src).then((x) => { tRead = Date.now(); return x; }); const both = await Promise.all([rp, analyseAll(src, q.settings, sec)]).finally(() => clearInterval(creep)); readSrc = both[0]; analysis = annotateSections(reconcileRead(both[1], readSrc.src.pages), sec, readSrc.src.pages); tA = tRead; }      // the reading and the analysis side by side
     q.timing = { ...(q.timing || {}), reading_ms: tA - tR, analysis_ms: Math.max(0, Date.now() - tA) }; mark(q, 'analysed');      // a read-ahead that already finished makes both close to 0; analysis_ms = what it added after the reading
     if (!analysis.objectives.length) { const d = rules ? E.rules.diagnose(src.pages) : srcStats(src.pages); analysis.diagnostics = d; q.analysis = analysis; q.status = 'insufficient'; q.error = noObjectivesMessage(q.settings.generator, d); return; }
     if (E.detectField && analysis.discipline_guess && (analysis.discipline_guess in { health: 1, science: 1, engineering: 1, cs: 1, math: 1, business: 1, law: 1, humanities: 1 })) q.settings.field = analysis.discipline_guess;
@@ -1092,13 +1102,13 @@ function coverageFor(analysis,pages,acc){
   return {basis:native?'headings':'objectives',covered:done.size,total:names.size,missing:keys.filter(k=>!done.has(k)).map(k=>names.get(k)),spread:at.length>=2&&at[0]<edge&&at.at(-1)>=keys.length-edge&&at.every((v,i)=>!i||v-at[i-1]<=Math.max(2,Math.ceil(keys.length/4)))};
 }
 async function jobGenerate(id) {
-  const q = await getDoc(K.quiz(id)); if (!q) { JOBS.delete(id); return; } JOBS.set(id, { stage: 'drafting', pct: 5 }); let fb=null, ck=null, finalAccepted=null, runDiag=null, autoMore=false, diagRun=null;const previous=q.status==='generating'&&q.report?.can_complete&&q.questions?.length?q.report:null;const history=(q.report?.run_diagnostics?.history||[]).slice(-7);if(q.report?.delivered!=null)history.push({delivered:q.report.delivered,total_ms:q.report?.timing?.total_ms??null,drafted:q.report?.stats?.drafted??null,calls:q.report?.timing?.calls??null,stop:q.report?.run_diagnostics?.stop||null,eased:!!q.report?.stats?.giveaway_eased});      // (each earlier run of this quiz, for the owner's report: its time, drafts, requests and why it stopped)
+  const q = await getDoc(K.quiz(id)); if (!q) { JOBS.delete(id); return; } jobSet(id, { stage: 'drafting', pct: PREP }); let fb=null, ck=null, finalAccepted=null, runDiag=null, autoMore=false, diagRun=null;const previous=q.status==='generating'&&q.report?.can_complete&&q.questions?.length?q.report:null;const history=(q.report?.run_diagnostics?.history||[]).slice(-7);if(q.report?.delivered!=null)history.push({delivered:q.report.delivered,total_ms:q.report?.timing?.total_ms??null,drafted:q.report?.stats?.drafted??null,calls:q.report?.timing?.calls??null,stop:q.report?.run_diagnostics?.stop||null,eased:!!q.report?.stats?.giveaway_eased});      // (each earlier run of this quiz, for the owner's report: its time, drafts, requests and why it stopped)
   try {
     const tG = Date.now(); mark(q, 'generate_start'); const src0 = await loadSource(q.settings.sources, { waitFigures: true }); mark(q, 'generate_source'); const rules = q.settings.generator === 'rules' && !!E.rules && !AI_ONLY;
     const read = rules ? { src: src0, check: null, stats: null } : await readForAI(src0); const src = read.src; mark(q, 'generate_read');      // the same reading as the analysis (kept), so the plan's pages exist here
     const want = q.plan.requested; const sig = hash53(JSON.stringify((q.plan.slots || []).map((s) => [s.slot, s.objective_id])));
     let resume = []; if (!rules) { try { const c0 = await getDoc(K.ckpt(id)); if (c0 && c0.sig === sig && Array.isArray(c0.accepted)) resume = c0.accepted; } catch (_) { /* none kept */ } ck = checkpointer(id, sig); }
-    const f0 = Math.min(0.9, resume.length / Math.max(1, want)); const prog = (s, p) => JOBS.set(id, { stage: s, pct: Math.round(100 * f0 + p * (1 - f0)) });      // (resumed: the bar goes on from where it was)
+    const f0 = Math.min(0.9, resume.length / Math.max(1, want)); const prog = (s, p) => jobSet(id, { stage: s, pct: genPct(f0 + (p / 100) * (1 - f0)) });      // (resumed: the bar goes on from where it was)
     // what the quizzes so far taught about the forms in lectures like this one (the development track: the profile shipped with the app + this account's own)
     const dens = E.densityOf(src.pages); const guide = rules || !E.formGuide ? null : E.formGuide(E.mergeProfiles(await baseProfile(), await ownProfile()), dens);
     if (!rules) E.assignForms(q.plan.slots, null, guide);      // a suggested form per slot, rotated inside each section of the lecture (the writer reads the pages and may take another of the type)
@@ -1154,7 +1164,7 @@ async function jobGenerate(id) {
     // can be written now) waits for «أكمل الأسئلة الناقصة».
     autoMore = AI_ONLY && !rules && acc.length > 0 && acc.length < want && !quotaHit && !!q.report.can_complete && (q.auto_more || 0) < 2 && (!q.auto_more || acc.length > (q.auto_from || 0));      // (twice at most, the second time only after a run that added questions)
     delete q.failed_run; q.generator = rules || allLocal ? LOCAL_LABEL : H.generatorLabel;
-    if (autoMore) { q.auto_more = (q.auto_more || 0) + 1; q.auto_from = acc.length; q.status = 'generating'; q.error = null; q.progress_stage = 'retrying'; q.progress_pct = Math.round(100 * acc.length / want); JOBS.set(id, { stage: 'retrying', pct: q.progress_pct });
+    if (autoMore) { q.auto_more = (q.auto_more || 0) + 1; q.auto_from = acc.length; q.status = 'generating'; q.error = null; q.progress_stage = 'retrying'; q.progress_pct = genPct(acc.length / want); jobSet(id, { stage: 'retrying', pct: q.progress_pct });
       const s0 = H.llmStats ? H.llmStats() : {}; q.timing = { ...(q.timing || {}), t0: Date.now(), calls0: s0.calls || 0, waits0: s0.waits || 0, hidden0: hiddenNow() }; }      // (a new time window for the missing questions)
     else { q.status = q.questions.length ? 'ready' : 'insufficient'; q.error = q.questions.length ? null : 'لم ينجح أي سؤال في اجتياز التحقق.'; q.progress_pct = 100; }
   } catch (e) { if(runDiag){runDiag.stop=['deadline','quota','no_questions','storage_full'].includes(e?.code)?e.code:'failed';q.failed_run=runDiag;}

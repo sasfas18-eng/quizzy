@@ -1134,6 +1134,20 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
     const asked=t=>{const n=norm(t);return askedQ.some(q=>n.includes(q.slice(0,40))||q.includes(n.slice(0,40)));};
     for(const s of plan.slots){const choices=(s.pages||[]).flatMap(r=>String(pages[r]||'').split(/\n+|(?<=[.!?؟])\s+/u).slice(1).filter(t=>t.trim().split(/\s+/).length>=5&&t.length<=220).map(t=>t.trim()));
       const t=choices.find(t=>!taken.has(norm(t))&&!asked(t));if(t){taken.add(norm(t));reservation.set(s.slot,t);}}}
+  // THE BAR WHILE THE QUESTIONS ARE WRITTEN (the caller keeps it from going back - see jobSet in api-core): the share of the WORK done - the drafts written, those
+  // being written by the time their request has taken against how long this quiz's writing requests take (before the first answer: 20 s) - against the drafts the
+  // quiz will need: what is still missing, divided by the share of drafts the checks pass (this quiz's own once it has 8 drafts; before, a third - 11 real quizzes:
+  // 2-4 drafts a question). A quiz's time follows its drafts (a real account is busy the whole time), so the bar moves with the time, from the first second; and it
+  // reaches its end only with the questions accepted (what is being written fills at most 90% of what is missing).
+  // (a draft's check is its other part of the work: about 0.7 of its writing on a real account - a blind solve and an explanation check, 2 s a question against ~2.5 s
+  // written in a full request - counted by the time it has taken against how long this quiz's checks take, before the first one: 12 s)
+  const writing = new Set(); let wAvg = 0, cAvg = 0; const CK = 0.7;
+  const madeShare = () => { const now = Date.now(), ew = wAvg || 20000, ec = cAvg || 12000, need = Math.max(1, want || plan.slots.length);
+    let w = 0; for (const x of writing) w += x.n * Math.min(0.95, (now - x.t0) / ew);
+    let ck = 0; for (const c of checking.values()) ck += 1 + CK * Math.min(0.95, c._ckAt ? (now - c._ckAt) / ec : 0);
+    const got = Math.min(acc.length, need), drafts = stats.drafted, pass = drafts >= 8 && got > 0 ? Math.max(0.15, got / drafts) : 1 / 3;
+    const toDo = Math.max(0, need - got - (checking.size + w) * pass) / pass, made = drafts * (1 + CK) + w + ck, fa = got / need;
+    return Math.max(fa, Math.min(made / Math.max(1e-9, made + toDo * (1 + CK)), fa + 0.9 * (1 - fa))); };
   const checking = new Map();      // slot -> a draft that passed the static checks and is being checked (the writers of the next batches see it; see ctxOf)
   const work = async (batch, known, k = 1) => {
     const sc = Math.min(k, scaleOf(llm));                       // how much of a full-size request the endpoint that will serve this can take
@@ -1154,8 +1168,9 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
     let history=known.slice(-Math.max(6,Math.round(40*sc))).map(ctxOf).concat(inCheck),near=alongside;
     let [sys,pr]=P.generate(plannedBatch,pg,st,history,fb,sc<0.6,near);
     if(sc<0.6){while(sys.length+pr.length+48>8800&&(history.length||near.length)){if(near.length)near=near.slice(0,Math.floor(near.length/2));else history=history.slice(Math.max(1,Math.ceil(history.length/2)));[sys,pr]=P.generate(plannedBatch,pg,st,history,fb,true,near);}} let resp;      // a small provider: the compact prompt
-    genActive++; try { resp = await llm.json('generate', sys, pr); genEnded(); }
-    catch (e) { genEnded();
+    genActive++; const wk = { n: batch.length, t0: Date.now() }; writing.add(wk);
+    try { resp = await llm.json('generate', sys, pr); writing.delete(wk); const took = Date.now() - wk.t0; wAvg = wAvg ? 0.7 * wAvg + 0.3 * took : took; genEnded(); }
+    catch (e) { writing.delete(wk); genEnded();
       if (isTooLarge(e)) {                                       // the provider refused this size: two smaller batches, or (one slot) shorter pages
         if (batch.length > 1) { const mid = Math.ceil(batch.length / 2); const a = await work(batch.slice(0, mid), known, sc), b = await work(batch.slice(mid), known, sc); return merge(batch, a, b); }
         if (sc > 0.15) return work(batch, known, sc / 2);
@@ -1192,7 +1207,7 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
       fixList.forEach(([s, c, v], j) => { const dv = v.filter((i) => i.severity === 'decisive'), c2 = fixed[j]; const v2 = c2 ? validateQ(c2, ctx).concat(v.filter((i) => i.code === 'evidence_off_slot' || i.code === 'owner_evidence')) : null;      // (the evidence is unchanged: its own findings stand)
         if (c2 && !decisive(v2) && dupOf(c2, known, c2.extra) == null && leaks(c2, known, c2.extra, common, opts.giveOK) == null) { stats.options_rewritten = (stats.options_rewritten || 0) + 1; res.survivors.push([s, c2, v2.concat(iss('option_repaired', 'كُتبت المشتتات من جديد وأُعيد التدقيق.', 'minor'))]); }
         else { dv.forEach((i) => { stats['rej_' + i.code] = (stats['rej_' + i.code] || 0) + 1; }); res.rejected.push([s, 'rejected_validation', dv.map((i) => i.message), dv.map(famOf), c, dv.map((i) => i.code)]); } }); }
-    res.survivors.forEach(([s, c]) => checking.set(s.slot, c));      // (seen by the writers of the next batches while it is checked)
+    res.survivors.forEach(([s, c]) => { c._ckAt = Date.now(); checking.set(s.slot, c); });      // (seen by the writers of the next batches while it is checked)
     if (res.survivors.length) {
       const items = res.survivors.map(([s, c]) => ({ id: 'q' + s.slot, c, s, giveOK: !!opts.giveOK })); const pgs = {};
       const limit=Math.max(1500,Math.round(5000*sc)), refsMax=Math.max(2,Math.round(10*sc));
@@ -1241,7 +1256,7 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
     // a slot already sent back early is not queued again at merge time; a slot rejected a second time is final (attempt 2 handles the rest, as before)
     let fromRetry = false;      // set while the result of a batch that was itself sent back is merged
     const requeue = (s, atMerge) => { if (pipe && early.has(s.slot) && !atMerge && !fromRetry) return; if (tries[s.slot] >= 2) { dropped.push({ slot: s.slot, qtype: s.qtype, reasons: fb[s.slot] || ['فشل التحقق'], final: true }); return; } pending.push(s); };
-    const mergeOne = (res) => { fromRetry = !!(res.batch && res.batch.retry); (res.survivors || []).forEach(([s]) => checking.delete(s.slot));
+    const mergeOne = (res) => { fromRetry = !!(res.batch && res.batch.retry); (res.survivors || []).forEach(([s]) => { const c = checking.get(s.slot); if (c && c._ckAt) { const took = Date.now() - c._ckAt; cAvg = cAvg ? 0.7 * cAvg + 0.3 * took : took; delete c._ckAt; } checking.delete(s.slot); });
       for (const eb of res.errBatches || []) eb.batch.forEach((s) => { seenOut.add(s.slot); dropped.push({ slot: s.slot, qtype: s.qtype, reasons: ['خطأ في خدمة التوليد: ' + (eb.error.message || eb.error)], final: true }); });
       stats.drafted += res.survivors.length + res.rejected.length;
       for (const [s, reason] of res.unwritable) { stats.unwritable++; outcome(s, null, false, ['unfit']); if (opts.onRefused && !res.refusalsNoted) opts.onRefused(s.objective_id, s.qtype, reason); if (!early.has(s.slot)) dropped.push({ slot: s.slot, qtype: s.qtype, final: true, reasons: [reason] }); else dropped.push({ slot: s.slot, qtype: s.qtype, final: true, replaced: true, reasons: [reason] }); }
@@ -1277,7 +1292,8 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
       if (next < batches.length) { const k = next++; inflight++; const res = await work(batches[k], base.concat(acc)); inflight--; results[k] = res; sendBack(res); drain(); wake(); continue; }
       if (pool.length) { toQueue(true); continue; }      // nothing else to write: what was sent back goes now, together
       if (!pipe || inflight === 0) break; await new Promise((r) => waiters.push(r)); } };
-    await Promise.all(Array.from({ length: Math.min(width, batches.length) }, lane)); wake();
+    const tick = setInterval(() => progress(attempt === 1 ? 'drafting' : 'retrying', Math.min(99, Math.round(100 * madeShare()))), 1000);      // (see `madeShare`)
+    try { await Promise.all(Array.from({ length: Math.min(width, batches.length) }, lane)); } finally { clearInterval(tick); } wake();
     if (pool.length) { pending.push(...pool); pool = []; }      // (a round stopped with some still waiting: the next round writes them)
     stats['round' + attempt + '_ms'] = Date.now() - tAttempt;
     if (pending.length) stats.retries += pending.length;

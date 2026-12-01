@@ -49,13 +49,16 @@ const LAT = `(() => { const ST = window.setTimeout.bind(window); const LIMIT = $
   await p.addInitScript({ path: path.join(__dirname, 'shim.js') }); await p.addInitScript({ content: LAT }); if (process.env.QZ_REASONS) await p.addInitScript({ content: 'window.__reasons = 1;' });
   // the shim sleeps (backs off) a long time on rate_limited in the host: scale that down too
   await p.addInitScript({ content: 'const __st = window.setTimeout; window.setTimeout = (f, ms, ...a) => __st(f, ms >= 1500 ? ms / 10 : ms, ...a);' });
+  await p.addInitScript({ content: 'const __si = window.setInterval; window.setInterval = (f, ms, ...a) => __si(f, ms >= 1000 ? ms / 10 : ms, ...a);' });      // (the page's once-a-second ticks too: the bar moves as often as it would for real)
   // the page's clock runs 10x too (1 ms here = 10 ms of a real run), so time limits inside the app act as they would for real
   await p.addInitScript({ content: 'const __dn = Date.now.bind(Date), __d0 = __dn(); Date.now = () => __d0 + (__dn() - __d0) * 10;' });
   // QZ_QUERY: a shim mode, e.g. ?refusehalf
   await p.goto(`http://localhost:${PORT}/` + (process.env.QZ_QUERY || '') + '#/files'); await p.setInputFiles('#file', pdf); await p.waitForSelector('table', { timeout: 60000 }); await p.waitForFunction(() => !/قيد القراءة/.test(document.body.textContent), null, { timeout: 60000 });
   await p.click('tbody tr a.fquiz'); await p.waitForSelector('#create-quiz');
   await p.click(`.chips button:text-is("${count}")`); await p.waitForTimeout(+think);
-  const clickAt = await p.evaluate(() => performance.now()); const t0 = Date.now(); await p.click('#create-quiz'); await p.waitForSelector('h2:has-text("جاهز للحل")', { timeout: +(process.env.QZ_WAIT || 600000) }).catch(async (e) => { console.log('STUCK at ' + Math.round((Date.now() - t0) / 100) + ' s real: ' + (await p.evaluate(() => document.querySelector('#main').innerText.replace(/\s+/g, ' ').slice(0, 600)))); console.log('calls ' + JSON.stringify(await p.evaluate(() => window.__bench && window.__bench.calls))); throw e; }); const ms = Date.now() - t0;
+  const clickAt = await p.evaluate(() => { window.__prog = []; const c0 = performance.now();      // THE PROGRESS BAR as the student sees it: its value every 0.3 s here (3 s of a real run)
+    const tick = setInterval(async () => { const id = (location.hash.match(/^#\/quiz\/(\w+)/) || [])[1]; if (!id) return; try { const q = await (await fetch('/api/quizzes/' + id)).json(); const pg = q.progress || {}; window.__prog.push([Math.round((performance.now() - c0) / 100), pg.pct, pg.stage, q.status]); if (q.status === 'ready' || q.status === 'failed') clearInterval(tick); } catch (_) { /* next tick */ } }, 300);
+    return c0; }); const t0 = Date.now(); await p.click('#create-quiz'); await p.waitForSelector('h2:has-text("جاهز للحل")', { timeout: +(process.env.QZ_WAIT || 600000) }).catch(async (e) => { console.log('STUCK at ' + Math.round((Date.now() - t0) / 100) + ' s real: ' + (await p.evaluate(() => document.querySelector('#main').innerText.replace(/\s+/g, ' ').slice(0, 600)))); console.log('calls ' + JSON.stringify(await p.evaluate(() => window.__bench && window.__bench.calls))); throw e; }); const ms = Date.now() - t0;
   const r = await p.evaluate(async () => {
     const id = location.hash.split('/')[2]; const q = await (await fetch('/api/quizzes/' + id)).json(); const qs = await (await fetch('/api/quizzes/' + id + '/questions')).json();
     const list = Array.isArray(qs) ? qs : qs.questions || []; const docs = await (await fetch('/api/documents')).json(); const d = await (await fetch('/api/documents/' + docs[0].id)).json();
@@ -69,7 +72,17 @@ const LAT = `(() => { const ST = window.setTimeout.bind(window); const LIMIT = $
       // QZ_REASONS=1: why questions were refused (the first words of each reason, counted) and the report's stats
       ...(window.__reasons ? { reasons: (q.report.dropped || []).flatMap((d) => (d.reasons || []).map((x) => String(x).slice(0, 70))).reduce((m, x) => { m[x] = (m[x] || 0) + 1; return m; }, {}), stats: q.report.stats, stems: (q.report.dropped || []).slice(-10).map((d) => JSON.stringify(d).slice(0, 260)), uncovered: (q.report.coverage || q.report.section_coverage || {}).missing || q.report.uncovered_sections || null } : {}) };
   });
-  console.log(JSON.stringify({ time_ms: ms, real_time_s_est: Math.round(ms / 100), questions: { ...r, bench: undefined }, calls: r.bench.calls, work_s: Object.fromEntries(Object.entries(r.bench.work).map(([k, v]) => [k, Math.round(v / 100)])), max_in_flight: r.bench.max, refused: r.bench.refused, errors: errs.slice(0, 3) }));
+  const prog = await p.evaluate(() => window.__prog || []);      // [s after the click (real), pct, stage, status]
+  const bar = (() => { const pts = prog.filter((x) => x[3] !== 'ready'); if (!pts.length) return null; const total = Math.round(ms / 100); let stall = 0, from = pts[0][0], last = pts[0][1], back = 0;
+    for (const [t, v] of pts) { if (v !== last) { if (v < last) back++; stall = Math.max(stall, t - from); from = t; last = v; } } stall = Math.max(stall, total - from);
+    const at = (f) => { const t = total * f; const x = pts.filter((y) => y[0] <= t).pop(); return x ? x[1] : 0; };
+    const firstGen = pts.find((x) => x[2] !== 'queued' && x[2] !== 'reading_source' && x[2] !== 'analyzing_lecture'); const moved = firstGen ? pts.find((x) => x[0] > firstGen[0] && x[1] > firstGen[1]) : null;
+    return { longest_still_s: stall, went_back: back, first_move_in_writing_s: moved && firstGen ? moved[0] - firstGen[0] : null, at_25: at(0.25), at_50: at(0.5), at_75: at(0.75), values: pts.map((x) => x[1]).join(',') }; })();
+  console.log(JSON.stringify({ time_ms: ms, real_time_s_est: Math.round(ms / 100), bar, questions: { ...r, bench: undefined }, calls: r.bench.calls, work_s: Object.fromEntries(Object.entries(r.bench.work).map(([k, v]) => [k, Math.round(v / 100)])), max_in_flight: r.bench.max, refused: r.bench.refused, errors: errs.slice(0, 3) }));
+  // QZ_BAR=1: the progress bar as the student sees it - never back, moving within 10 s of the writing's start, never still for more than 40 s (it was 0% for the
+  // first 27-48 s of the writing, after reading 30% during the analysis)
+  if (process.env.QZ_BAR) { if (!bar || bar.went_back || bar.first_move_in_writing_s == null || bar.first_move_in_writing_s > 10 || bar.longest_still_s > 40) { console.error('FAIL progress bar: ' + JSON.stringify(bar)); process.exit(1); }
+    console.log(`progress bar ok: moving ${bar.first_move_in_writing_s} s after the writing began, never back, still at most ${bar.longest_still_s} s; at a quarter / half / three quarters of the time: ${bar.at_25}% / ${bar.at_50}% / ${bar.at_75}%`); }
   // QZ_MAX_S: the quiz must be ready within that many seconds of a real run (the model's own answer times; the page's work is scaled with them, so this is a safe upper bound)
   if (process.env.QZ_MAX_S) { const last = Math.max(...r.bench.log.map((x) => x[1])) - clickAt; const s = Math.round(last / 100); const full = Math.round(ms / 100);
     if (s > +process.env.QZ_MAX_S || r.delivered < +count) { console.error(`too slow or short: AI done at ${s} s (page ready at ${full} s), ${r.delivered}/${count} questions, limit ${process.env.QZ_MAX_S} s`); process.exit(1); }
