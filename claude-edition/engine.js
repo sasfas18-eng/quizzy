@@ -1292,8 +1292,8 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
       if (next < batches.length) { const k = next++; inflight++; const res = await work(batches[k], base.concat(acc)); inflight--; results[k] = res; sendBack(res); drain(); wake(); continue; }
       if (pool.length) { toQueue(true); continue; }      // nothing else to write: what was sent back goes now, together
       if (!pipe || inflight === 0) break; await new Promise((r) => waiters.push(r)); } };
-    const tick = setInterval(() => progress(attempt === 1 ? 'drafting' : 'retrying', Math.min(99, Math.round(100 * madeShare()))), 1000);      // (see `madeShare`)
-    try { await Promise.all(Array.from({ length: Math.min(width, batches.length) }, lane)); } finally { clearInterval(tick); } wake();
+    const tick = typeof setInterval === 'function' ? setInterval(() => progress(attempt === 1 ? 'drafting' : 'retrying', Math.min(99, Math.round(100 * madeShare()))), 1000) : null;      // (see `madeShare`; an engine run without timers - a test's sandbox - reports at merges only)
+    try { await Promise.all(Array.from({ length: Math.min(width, batches.length) }, lane)); } finally { if (tick) clearInterval(tick); } wake();
     if (pool.length) { pending.push(...pool); pool = []; }      // (a round stopped with some still waiting: the next round writes them)
     stats['round' + attempt + '_ms'] = Date.now() - tAttempt;
     if (pending.length) stats.retries += pending.length;
