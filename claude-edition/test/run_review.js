@@ -23,10 +23,17 @@ const srv = http.createServer((q, r) => { let f = path.join(dist, decodeURICompo
       // its diagnostics, in a document of their own: which code made it, every request (its wait, sizes, attempt), the account's state, the refused drafts in full
       const dg = await p.evaluate(async () => { const id = location.hash.split('/')[2]; for (let i = 0; i < 50; i++) { const o = JSON.parse(localStorage.getItem('qz_shim_db') || '{}'); const d = o['data/users/u1/diag_' + id]; if (d) return d; await new Promise((r) => setTimeout(r, 100)); } return null; });
       assert(dg && dg.runs && dg.runs.length === 1, 'the run is in diag_<id>'); const run = dg.runs[0];
-      assert(run.build && run.log.length > 0 && run.log.every((x) => x.length === 7), 'the build and each request with its wait, sizes and attempt: ' + JSON.stringify(run.log[0]));
+      assert(run.build && run.log.length > 0 && run.log.every((x) => x.length === 8 && ['first', 'normal', 'low'].includes(x[7])), 'the build and each request with its wait, sizes, attempt and class: ' + JSON.stringify(run.log[0]));
+      // EVERYTHING FROM «CREATE» ON: the device, the lecture as read, the bar as it was shown, the device's events, each writing and checking request with its questions
+      const ws = (run.requests || []).filter((x) => x[0] === 'w'), cs = (run.requests || []).filter((x) => x[0] === 'c');
+      assert(run.device && typeof run.device.mobile === 'boolean' && run.device.ua, 'the device: ' + JSON.stringify(run.device));
+      assert(run.lecture && run.lecture.pages > 0 && run.lecture.words > 0 && run.lecture.sections_planned > 0, 'the lecture as read: ' + JSON.stringify(run.lecture));
+      assert(Array.isArray(run.bar) && run.bar.length >= 2 && run.bar.every((x, i) => i === 0 || x[1] >= run.bar[i - 1][1]), 'the bar as shown, never back: ' + JSON.stringify(run.bar).slice(0, 200));
+      assert(Array.isArray(run.events), 'the device\'s events');
+      assert(ws.length >= 1 && cs.length >= 1 && ws.every((x) => x.length === 6 && x[1] >= 1) && ws.reduce((n, x) => n + x[1], 0) >= run.delivered, 'each writing and checking request with its questions: ' + JSON.stringify(run.requests).slice(0, 200));
       assert(run.host && 'served' in run.host && Array.isArray(run.page_errors) && Array.isArray(run.dropped), 'the account state, the page errors, the refused drafts');
       const quizDoc = await p.evaluate(() => { const id = location.hash.split('/')[2]; return JSON.stringify(JSON.parse(localStorage.getItem('qz_shim_db'))['data/users/u1/quiz_' + id]).length; });
-      console.log(`owner: diagnostics in their own document (build ${run.build}, ${run.log.length} requests, ${run.dropped.length} refused slots); the quiz document ${Math.round(quizDoc / 1024)} KB`);
+      console.log(`owner: diagnostics in their own document (build ${run.build}, ${run.log.length} requests, ${run.dropped.length} refused slots; ${ws.length} writing requests for ${ws.reduce((n, x) => n + x[1], 0)} questions, ${cs.length} checks; the bar in ${run.bar.length} steps; the device, the lecture, ${run.events.length} device events); the quiz document ${Math.round(quizDoc / 1024)} KB`);
       const withDraft = (q.dropped || []).filter((d) => d.draft).length; console.log(`owner: detailed report (${(txt.match(/\n/g) || []).length} lines), sent to Claude (${Buffer.byteLength(t)} bytes): ${t.split('\n')[1]}; refused slots with their draft: ${withDraft}/${(q.dropped || []).length}`); }
     assert.deepStrictEqual(errs, []); await p.close(); }
   await b.close(); srv.close(); })().catch((e) => { console.error(e); process.exit(1); });

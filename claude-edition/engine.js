@@ -1115,9 +1115,9 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
   // check request has its own fixed part, and with that much to write the account is busy anyway (measured: a 50-question quiz 8% sooner). A smaller round keeps 8 and
   // the caller's wait - there the account has room and the wait would only delay the next round (a 20-question quiz was 5% slower with it); the last checks go at once.
   const bigRound = few && (opts.want || plan.slots.length) >= 30; if (bigRound) CHECK_MIN = 12; const checkWait = bigRound ? Math.max(10000, opts.checkWaitMs || 0) : (opts.checkWaitMs || 2500);
-  const send = (groups) => { const items = groups.flatMap((g) => g.items); const pgs = {};
+  const send = (groups) => { const items = groups.flatMap((g) => g.items); const pgs = {}; const ct0 = Date.now(), rechecked = items.filter((it) => it.noRepair).length;      // (rechecked: questions whose options were repaired, checked again here)
     for (const g of groups) for (const [r, t] of Object.entries(g.pgs)) if (!pgs[r]) pgs[r] = t; else if(!pgs[r].includes(t))pgs[r]+='\n…\n'+t;      // every page of every group (check() keeps a shared request within MERGED_PAGES)
-    llmCheckBatch(llm, items, pgs, st, [...new Map(groups.flatMap(g=>g.accepted).map(x=>[x.stem+'|'+x.key,x])).values()].slice(-60).map((x,i)=>({...x,n:i+1})), true, few ? (its, pg, acc) => check(its, pg, acc, 1) : null).then((checks) => { let i = 0; for (const g of groups) { g.done(checks.slice(i, i + g.items.length)); i += g.items.length; } },
+    llmCheckBatch(llm, items, pgs, st, [...new Map(groups.flatMap(g=>g.accepted).map(x=>[x.stem+'|'+x.key,x])).values()].slice(-60).map((x,i)=>({...x,n:i+1})), true, few ? (its, pg, acc) => check(its, pg, acc, 1) : null).finally(() => { if (opts.onRequest) try { opts.onRequest({ k: 'c', n: items.length, rechecked, t0: ct0, t1: Date.now() }); } catch (_) { /* diagnostics only */ } }).then((checks) => { let i = 0; for (const g of groups) { g.done(checks.slice(i, i + g.items.length)); i += g.items.length; } },
       (e) => groups.forEach((g) => g.fail(e))); };
   const flush = () => { if (timer) { clearTimeout(timer); timer = null; } if (!queue.length) return; const groups = queue; queue = [];
     let pack = [], n = 0; for (const g of groups) { if (pack.length && n + g.items.length > CHECK_MAX) { send(pack); pack = []; n = 0; } pack.push(g); n += g.items.length; } if (pack.length) send(pack); };
@@ -1169,8 +1169,10 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
     let [sys,pr]=P.generate(plannedBatch,pg,st,history,fb,sc<0.6,near);
     if(sc<0.6){while(sys.length+pr.length+48>8800&&(history.length||near.length)){if(near.length)near=near.slice(0,Math.floor(near.length/2));else history=history.slice(Math.max(1,Math.ceil(history.length/2)));[sys,pr]=P.generate(plannedBatch,pg,st,history,fb,true,near);}} let resp;      // a small provider: the compact prompt
     genActive++; const wk = { n: batch.length, t0: Date.now() }; writing.add(wk);
-    try { resp = await llm.json('generate', sys, pr); writing.delete(wk); const took = Date.now() - wk.t0; wAvg = wAvg ? 0.7 * wAvg + 0.3 * took : took; genEnded(); }
-    catch (e) { writing.delete(wk); genEnded();
+    // (the owner's diagnostics: every writing request - how many questions, written for the first time or again - see opts.onRequest)
+    const said = (ok) => { if (opts.onRequest) try { opts.onRequest({ k: 'w', n: batch.length, again: !!batch.retry || batch.some((x) => (tries[x.slot] || 0) > 0), t0: wk.t0, t1: Date.now(), ok }); } catch (_) { /* diagnostics only */ } };
+    try { resp = await llm.json('generate', sys, pr); writing.delete(wk); said(true); const took = Date.now() - wk.t0; wAvg = wAvg ? 0.7 * wAvg + 0.3 * took : took; genEnded(); }
+    catch (e) { writing.delete(wk); said(false); genEnded();
       if (isTooLarge(e)) {                                       // the provider refused this size: two smaller batches, or (one slot) shorter pages
         if (batch.length > 1) { const mid = Math.ceil(batch.length / 2); const a = await work(batch.slice(0, mid), known, sc), b = await work(batch.slice(mid), known, sc); return merge(batch, a, b); }
         if (sc > 0.15) return work(batch, known, sc / 2);
