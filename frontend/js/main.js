@@ -377,6 +377,9 @@ function readyNotice(id, status) {
   const t = h('div', { class: 'toast ' + (ok ? 'ok' : 'bad'), role: 'status' }, h('span', {}, ok ? 'جاهز: كويز ' : 'تعذّر إنشاء الكويز ', h('bdi', { translate: 'no' }, '«' + title + '»')), ' ', h('a', { href: `#/quiz/${id}`, onclick: () => t.remove() }, ok ? 'افتحه' : 'التفاصيل'));
   ($('#toasts') || document.body).append(t); setTimeout(() => t.remove(), 12000); watchJobs();
 }
+// A LIST SHOWN FROM THIS DEVICE'S KEPT COPY (after a reload - see shownFast in api-core) that the store then read differently: the list screens draw themselves again,
+// quietly, in place (a file uploaded on another device appears). Only the screens that are lists: a form being filled is never drawn again under the student.
+let freshT = null; window.addEventListener('qz-fresh', () => { const hash = location.hash.split('?')[0] || '#/'; if (!['#/', '#', '#/quizzes', '#/files'].includes(hash)) return; clearTimeout(freshT); freshT = setTimeout(() => render({ quiet: true }), 60); });
 window.addEventListener('qz-progress', (ev) => { const d = ev.detail || {}; if (d.stage === 'quiz' && d.id && jobTitles.has(d.id) && ['ready', 'failed', 'insufficient'].includes(d.status)) readyNotice(d.id, d.status); });
 async function boot() {
   try { state.caps = await api('GET', '/api/auth/capabilities', undefined, { noRedirect: true }); } catch (_) { state.caps = { llm: false }; }

@@ -4,7 +4,7 @@
 // With QZ_ASSERT=1 each must stay under its limit, and what was deleted must really be gone from the store (no page left behind).
 const { chromium } = require('playwright'); const http = require('http'), fs = require('fs'), path = require('path'); const assert = require('assert');
 const [dist, pdf] = process.argv.slice(2); const ASSERT = !!process.env.QZ_ASSERT;
-const LIMIT = { upload: 4500, home: 2500, quizzes: 2500, delete_file: 1000, delete_files: 1000, delete_quizzes: 1000 };      // ms, what the student waits for (measured before: upload 9.2 s, deleting the 40-slide file 9.0 s, two files 2.5 s, five quizzes 2.4 s)
+const LIMIT = { upload: 4500, home: 2500, home_again: 1500, quizzes: 2500, delete_file: 1000, delete_files: 1000, delete_quizzes: 1000 };      // ms, what the student waits for (measured before: upload 9.2 s, deleting the 40-slide file 9.0 s, two files 2.5 s, five quizzes 2.4 s)
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2', '.mjs': 'text/javascript', '.wasm': 'application/wasm' };
 const srv = http.createServer((q, r) => { let f = path.join(dist, decodeURIComponent(q.url.split('?')[0])); if (f.endsWith('/')) f += 'index.html'; fs.readFile(f, (e, d) => { if (e) { r.writeHead(404); r.end(); } else { r.writeHead(200, { 'Content-Type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(d); } }); }).listen(8797);
 // 8 quizzes as real ones are (about 100 KB each: questions, analysis, plan, report), 2 small files, and attempts - as an account has them after a few weeks
@@ -33,6 +33,8 @@ function seed() {
   assert.strictEqual((await keys()).filter((k) => k.includes(`page_${big}_`)).length, 40, 'its 40 pages are stored');
   // 2) the home page and «كويزاتي» (a fresh page load each: nothing in the page's memory yet)
   await T('home', async () => { await p.goto('about:blank'); await p.goto(U + '/'); await p.waitForSelector('.statcard'); });
+  // ...and again after a reload, as after every new version of the site: what the home page showed last is kept on the device and shown at once, the store read behind it
+  await T('home_again', async () => { await p.goto('about:blank'); await p.goto(U + '/'); await p.waitForSelector('.statcard'); });
   await T('quizzes', async () => { await p.goto('about:blank'); await p.goto(U + '/quizzes'); await p.waitForFunction(() => document.querySelectorAll('tbody tr').length >= 8); });
   // 3) delete the 40-slide file from its row: until the row is gone (the store must be clean too, checked after)
   await p.goto('about:blank'); await p.goto(U + '/files'); await p.waitForFunction(() => document.querySelectorAll('tbody tr').length === 3);

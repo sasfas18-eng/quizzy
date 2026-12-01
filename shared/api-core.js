@@ -77,6 +77,18 @@ function diagMore(q, id, src, reqs) { try { const t0 = (q.timing && q.timing.t0)
 async function saveDiag(q, run) { try { const pl = await platform(); if (!(pl && pl.owner && pl.devOwner !== false)) return;
     const old = await getDoc(K.diag(q.id)).catch(() => null); const runs = ((old && old.runs) || []).concat(run).slice(-5);
     await putDoc(K.diag(q.id), { kind: 'diag', id: q.id, quiz_id: q.id, title: q.title, updated_at: nowS(), runs }); } catch (_) { /* diagnostics never stand in a quiz's way */ } }
+/* THE LISTS AFTER A RELOAD (each new version of the site reloads the page). The home page and «كويزاتي» waited until every quiz was read again, whole, from the
+ * account's store - its questions, plan and analysis: 1.9 MB for 11 real quizzes, more with each new one - and the list of attempts read every quiz again for its
+ * score: seconds on a phone, after every publish. What they last showed - the summaries the screens get (titles, states, counts; never the questions) - is kept on
+ * this device and answered at once while the page has read nothing yet; the store is read behind it, and the kept copy renewed. For SHOWING only: a quiz or an
+ * attempt opened, solved or saved is always read from the store - the kept copy never stands for a document. Per account; at most 400 KB. */
+const RC = 'qz_rc_v1|';
+const rcKey = async (path) => { let u = 'me'; try { const pl = await platform(); u = String((pl && pl.user && (pl.user.id || pl.user)) || 'me'); } catch (_) { /* this device's own */ } return RC + u + '|' + path; };
+const rcGet = (k) => { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return Array.isArray(v) ? v : null; } catch (_) { return null; } };
+const rcSet = (k, v) => { try { const t = JSON.stringify(v); if (t.length < 400000) localStorage.setItem(k, t); } catch (_) { /* not kept: read again next time */ } };
+async function shownFast(path, cold, make, alive) { const k = await rcKey(path); const kept = cold ? rcGet(k) : null;
+  if (kept) { make().then((v) => { rcSet(k, v); if (JSON.stringify(v) !== JSON.stringify(kept)) try { window.dispatchEvent(new CustomEvent('qz-fresh', { detail: { path } })); } catch (_) { /* old browser */ } }).catch(() => { /* the kept copy stays */ }); return kept.filter(alive); }      // (read anew and not the same: the list screen draws itself again - see main.js)
+  const v = await make(); rcSet(k, v); return v; }
 async function listKind(kind) { let raw;
   if (MEMO_KINDS.has(kind)) { const c = LISTS.get(kind);
     if (c && Date.now() - c.at < LIST_TTL) raw = await c.p;
@@ -1375,7 +1387,7 @@ async function handle(method, path, qs, init) {
     if (figs.length && (await H.figuresReady().catch(() => false))) { const job = { t0: Date.now(), p: null, refs:figs.map(x=>x.page_no) }; job.p = readFigures(d, pages, figs).catch(() => {}).finally(() => FIGJOBS.delete(id)); FIGJOBS.set(id, job); }
     return J(docSummary(d));
   }
-  if (path === '/api/documents') { const l = await listKind('doc'); for (const d of l) await unstick(d); gcPages(l); return J(l.sort((a, b) => b.created_at - a.created_at).map((d) => docSummary(d))); }
+  if (path === '/api/documents') return J(await shownFast(path, !LISTS.has('doc'), async () => { const l = await listKind('doc'); for (const d of l) await unstick(d); gcPages(l); return l.sort((a, b) => b.created_at - a.created_at).map((d) => docSummary(d)); }, (x) => x && !hidden(x.id)));      // (see shownFast)
   if ((m = path.match(/^\/api\/documents\/(\w+)\/pages\/(\d+)$/))) { const d = await getDoc(K.doc(m[1])); if (!d) return ER(404, 'not_found', 'الملف غير موجود.'); const p = await getDoc(K.page(m[1], +m[2])); const meta = d.pages.find((x) => x.page_no === +m[2]); return p ? J({ page_no: +m[2], text: p.text, figure: p.fig || [], status: meta.status, notes: meta.notes, image_count: meta.image_count }) : ER(404, 'not_found', 'الصفحة غير موجودة.'); }
   if ((m = path.match(/^\/api\/documents\/(\w+)\/cards\/generate$/))) return genCards(m[1], b);
   if ((m = path.match(/^\/api\/documents\/(\w+)$/))) { const d = await getDoc(K.doc(m[1])); if (!d || (hidden(m[1]) && method !== 'DELETE')) return ER(404, 'not_found', 'الملف غير موجود.'); await unstick(d);
@@ -1399,7 +1411,7 @@ async function handle(method, path, qs, init) {
     const st0 = H.llmStats ? H.llmStats() : {}; const q = { kind: 'quiz', id, title: b.title?String(b.title).slice(0,120):E.repairV1.shortTitle(doc.title), settings: st, status: 'draft', created_at: nowS(), updated_at: nowS(), timing: { t0: Date.now(), calls0: st0.calls || 0, waits0: st0.waits || 0, hidden0: hiddenNow() }, progress_pct: 0, source_preview: { readable_pages: src.pages.length, excluded_pages: src.excluded, words: heur._meta.words, type_support: typeSupportOut(heur) } };
     await putDoc(K.quiz(id), q); return J(await quizOut(q, true));
   }
-  if (path === '/api/quizzes') return J(await Promise.all((await listKind('quiz')).sort((a, b) => b.created_at - a.created_at).map((q) => quizOut(q))));
+  if (path === '/api/quizzes') return J(await shownFast(path, !LISTS.has('quiz'), async () => Promise.all((await listKind('quiz')).sort((a, b) => b.created_at - a.created_at).map((q) => quizOut(q))), (x) => x && !hidden(x.id)));      // (see shownFast)
   if (path === '/api/jobs') return J([...JOBS.entries()].filter(([id]) => !hidden(id)).map(([id, j]) => ({ id, title: (cache.get(K.quiz(id)) || {}).title || '', stage: j.stage, pct: j.pct || 0 })));      // the quizzes being made in this page now
 
   // COMPLETE A QUIZ THE QUOTA CUT SHORT: once the viewer's Claude quota is back, the missing questions are written from where the first run stopped (its checkpoint);
@@ -1449,9 +1461,10 @@ async function handle(method, path, qs, init) {
       await touch(q); return J({ ok: true }); } return J(await quizOut(q, true)); }
 
   // attempts
-  if (path === '/api/attempts' && method === 'GET') { let l = await listKind('attempt'); if (qs.get('quiz_id')) l = l.filter((a) => a.quiz_id === qs.get('quiz_id'));
+  if (path === '/api/attempts' && method === 'GET') { const make = async () => { let l = await listKind('attempt'); if (qs.get('quiz_id')) l = l.filter((a) => a.quiz_id === qs.get('quiz_id'));
     /* an attempt whose quiz is gone (or going) cannot be shown */ l = (await Promise.all(l.map(async (a) => (!hidden(a.quiz_id) && (await getDoc(K.quiz(a.quiz_id))) ? a : null)))).filter(Boolean); l = await Promise.all(l.map(expire)); if (qs.get('status')) l = l.filter((a) => a.status === qs.get('status'));
-    return J(await Promise.all(l.sort((a, c) => c.updated - a.updated).slice(0, 100).map(attRow))); }
+    return Promise.all(l.sort((a, c) => c.updated - a.updated).slice(0, 100).map(attRow)); };
+    return J(await shownFast(path + '?' + qs.toString(), !LISTS.has('attempt'), make, (x) => x && !hidden(x.quiz_id))); }      // (each list as a screen asks it - the home page: the attempts in progress; see shownFast)
   if ((m = path.match(/^\/api\/attempts\/(\w+)(\/\w+)?$/))) {
     let a = await getDoc(K.att(m[1])); if (!a) return ER(404, 'not_found', 'المحاولة غير موجودة.'); a = await expire(a); const act = m[2];
     if (!act && method === 'GET') return J(await attState(a)); if (!act && method === 'DELETE') { await delDoc(K.att(a.id)); return J({ ok: true }); }
