@@ -631,7 +631,8 @@ async function explainRoute(docId, act, method, b, pl) {
   // is on (that one is asked alone, and shown as it is written); each slide is kept the moment its request returns (event 'qz-explain-ready')
   if (act === 'prepare' && method === 'POST') { const level = XLEVELS.includes(b.level) ? b.level : 'simple'; const ready = await readyAt(level);
     if (!pl.aiAvailable || !llm || !E.makeExplainBatch) return J({ started: false, ready });
-    const pk = docId + '|' + level; if (!XPREP.has(pk)) { const seen = H.figuresReady ? await H.figuresReady().catch(() => false) : false; const done = new Set(ready); const from = Math.max(0, Math.min(slides.length - 1, +b.from || 0));
+    const pk = docId + '|' + level; if (!XPREP.has(pk)) { const xlow = Object.create(llm); xlow.json = (t, sy, pr, o) => llm.json(t, sy, pr, { ...(o || {}), low: true });      // (prepared in the background: after the quiz being made, if one is - see `low` in host.js)
+      const seen = H.figuresReady ? await H.figuresReady().catch(() => false) : false; const done = new Set(ready); const from = Math.max(0, Math.min(slides.length - 1, +b.from || 0));
       const order = [...slides.keys()].map((k) => (from + 1 + k) % slides.length).filter((k) => k !== from && !done.has(slides[k].page_no));
       const job = (async () => { const cs = []; for (const k of order) { const c = ctxAt(k); if (seen && have.has(c.page_no)) { const img = await slideImgGet(docId + ':' + c.page_no); if (img && (img.pic || scattered(c.text))) c.images = [img]; } const key = XC(docId, c.page_no, level, c.text + (c.images ? '|seen' : '')); if (!XBUSY.has(key)) cs.push([c, key]); }
         // the two slides right after the one on screen are asked ALONE and shown as they are written (the student reaches them first: never behind a request
@@ -640,10 +641,10 @@ async function explainRoute(docId, act, method, b, pl) {
         const near = cs.slice(0, 2), batches = []; for (let k = 2; k < cs.length; k += per) batches.push(cs.slice(k, k + per));
         const waits = new Map(); cs.forEach(([c, key]) => { let ok; XBUSY.set(key, new Promise((r) => { ok = r; })); waits.set(key, ok); });
         const keep = async (c, key, x) => { if (x) { await putDoc(key, { kind: 'xcache', id: key, doc: docId, page: c.page_no, level, data: x, at: nowS() }).catch(() => {}); xready(docId, c.page_no, level); } XBUSY.delete(key); XPART.delete(docId + '|' + c.page_no + '|' + level); waits.get(key)(x); };
-        const alone = async ([c, key]) => { let x = null, shown = ''; try { x = await E.makeExplain(llm, c, level, (part) => { const sig = part.idea + '|' + part.points.length; if (sig !== shown && (part.idea || part.points.length)) { shown = sig; xpartSay(docId, c.page_no, level, part); } }); } catch (_) { x = null; } await keep(c, key, x); };
-        await Promise.all([Promise.all(near.map(alone)), E.mapLimit(batches, 3, async (bt) => { let out = {}; try { out = await E.makeExplainBatch(llm, bt.map(([c]) => c), level); } catch (_) { /* each slide alone, below */ }
+        const alone = async ([c, key]) => { let x = null, shown = ''; try { x = await E.makeExplain(xlow, c, level, (part) => { const sig = part.idea + '|' + part.points.length; if (sig !== shown && (part.idea || part.points.length)) { shown = sig; xpartSay(docId, c.page_no, level, part); } }); } catch (_) { x = null; } await keep(c, key, x); };
+        await Promise.all([Promise.all(near.map(alone)), E.mapLimit(batches, 3, async (bt) => { let out = {}; try { out = await E.makeExplainBatch(xlow, bt.map(([c]) => c), level); } catch (_) { /* each slide alone, below */ }
           for (const [c, key] of bt) { let x = out[c.page_no] || null;
-            if (!x) { try { x = await E.makeExplain(llm, c, level); } catch (_) { x = null; } }      // not sound from the batch: explained alone now (the whole lecture ends ready)
+            if (!x) { try { x = await E.makeExplain(xlow, c, level); } catch (_) { x = null; } }      // not sound from the batch: explained alone now (the whole lecture ends ready)
             await keep(c, key, x); } })]); })().finally(() => XPREP.delete(pk));
       XPREP.set(pk, job); }
     return J({ started: true, ready }); }
@@ -656,7 +657,8 @@ async function explainRoute(docId, act, method, b, pl) {
       // has emptied the pictures since (Safari, after a while - measured: the list said «ready», and the slide was written again) or they were brought back,
       // the explanation kept the other way is the one shown - a slide explained once at a level is never written again for it
       const other = await getDoc(XC(docId, c.page_no, level, c.text + (c.images ? '' : '|seen'))).catch(() => null); if (other && smartX(other.data)) return J({ page: c.page_no, level, ...other.data, kept: true }); }
-    if (!b.refresh && XBUSY.has(key)) { const y = await XBUSY.get(key).catch(() => null); if (y) return J({ page: c.page_no, level, ...y }); }      // a batch was preparing it: its explanation (or, none came, it is asked alone below)
+    if (!b.refresh && XBUSY.has(key)) { if (H.boostLow) H.boostLow(); const y = await XBUSY.get(key).catch(() => null);      // (the student is looking at it: what waits in the background goes now)
+      if (y) return J({ page: c.page_no, level, ...y }); }      // a batch was preparing it: its explanation (or, none came, it is asked alone below)
     if (b.refresh || !XBUSY.has(key)) XBUSY.set(key, (async () => { let shown = '';
       try { const x = await E.makeExplain(llm, c, level, (part) => { const sig = part.idea + '|' + part.points.length; if (sig !== shown && (part.idea || part.points.length)) { shown = sig; xpartSay(docId, c.page_no, level, part); } });
         if (x) { await putDoc(key, { kind: 'xcache', id: key, doc: docId, page: c.page_no, level, data: x, at: nowS() }).catch(() => {}); xready(docId, c.page_no, level); } return x; } finally { XBUSY.delete(key); XPART.delete(docId + '|' + c.page_no + '|' + level); } })());
@@ -668,6 +670,7 @@ const typeSupportOut = (heur, field) => Object.fromEntries(E.ORDER.map((c) => [c
 
 // ---------------------------------------------------------------- quizzes
 const JOBS = new Map(); // quiz id -> {stage,pct}
+H.foreground = () => JOBS.size > 0;      // (a quiz being made in this page: what is prepared in the background waits for the account's idle capacity - see `low` in host.js)
 const SEEN = new Map();      // quiz id -> the progress last shown and since when
 const RESUMED = new Set();      // quizzes this page took up again after an interruption (once each)
 // a quiz is written inside the page: closed or reloaded (a phone reloads a page left in the background for long), the work stops - said plainly, with what to do

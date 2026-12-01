@@ -109,7 +109,7 @@ const learnServed = (a) => { servedLog.push({ a, e: Date.now() }); if (servedLog
 const bgCap = () => Math.max(MIN_LANES, served + 2);
 let learned = (() => { try { const v = +localStorage.getItem(LANES_KEY); if (v >= MIN_LANES && v <= LANES) return v; const old = +localStorage.getItem('qz_claude_lanes_v2'); return old >= MIN_LANES && old <= LANES ? old : DEF_LANES; } catch { return DEF_LANES; } })();
 const remember = () => { try { localStorage.setItem(LANES_KEY, String(learned)); } catch { /* private mode */ } };
-const gate = { cap: learned, busy: 0, ok: 0, q: [], pq: [], before: null };      // pq: requests the student is waiting for (served first)      // before: the limit when the current run of refusals began (given back if they were the quota)
+const gate = { cap: learned, busy: 0, ok: 0, q: [], pq: [], lq: [], lowBusy: 0, before: null };      // pq: requests the student is waiting for (served first)      // before: the limit when the current run of refusals began (given back if they were the quota)
 /* The viewer's Claude USAGE LIMIT. claude.ai answers "too many" both for a short burst and when the account's quota is used up. A burst passes in seconds; a used-up quota
  * does not - waiting minutes for it (7 retries, up to 90 s each) only looked like a lecture that never finished. So: a reply that names the quota/limit, or a THIRD "too many"
  * in a row for the same request (about 25 s of waiting), is treated as the quota: every request stops at once (the other lanes too, for a minute), the student is told
@@ -146,8 +146,26 @@ const needCopyErr = (cause) => Object.assign(new Error(COPY_MSG + (cause && caus
 /** the JSON value of an answer received as text (a fenced block or text around it is tolerated); refused like sample.json's own invalid_json */
 function jsonOf(text) { const t = String(text || '').replace(/^```(?:json)?\s*|\s*```\s*$/g, '').trim(); try { return JSON.parse(t); } catch (_) { const a = t.indexOf('{'), z = t.lastIndexOf('}'); if (a >= 0 && z > a) { try { return JSON.parse(t.slice(a, z + 1)); } catch (_) { /* below */ } } throw { code: 'invalid_json', message: 'not JSON' }; } }
 let noStream = false; const STREAM_KEEP = new Set(['not_granted', 'quota', 'rate_limited', 'capability_disabled', 'sampling_disabled', 'not_declared', 'images_unavailable', 'image_rejected', 'prompt_too_large', 'refused']);
-const acquire = (first) => (gate.busy < (first ? gate.cap : Math.min(gate.cap, bgCap())) && !(!first && gate.pq.length) ? (gate.busy++, Promise.resolve()) : new Promise((r) => (first ? gate.pq.push(r) : gate.q.push(r))));      // first: the slide the student is looking at goes ahead of what is prepared in the background
-const release = () => { gate.busy--; while (gate.busy < gate.cap && gate.pq.length) { gate.busy++; gate.pq.shift()(); } while (gate.busy < Math.min(gate.cap, bgCap()) && gate.q.length) { gate.busy++; gate.q.shift()(); } };
+/* THE QUIZ BEFORE WHAT IS PREPARED IN THE BACKGROUND (low). The account answers about two requests at once (see GEN_LANES), and a quiz keeps both busy - but the
+ * whole lecture's explanation, prepared in the background once its page was opened (minutes of requests for a long lecture: it goes on after the student leaves the
+ * page), used to share them with the quiz in one line, first come first served: the quiz waited behind it. Now, while a quiz is being made in this page (foreground),
+ * a low request goes only into the account's idle capacity - fewer than two requests out, nothing else waiting, one low at most - and so takes no turn from the quiz;
+ * without a quiz it goes as before. The same requests, only their order: what the quiz asks is unchanged, and the explanations are all still prepared, after it.
+ * A slide the student is looking at that waits on one of them lifts them all (boostLow). Classes: 'first' (the student waits: a slide being read), 'normal', 'low'. */
+const fg = () => { try { const H = window.QZ_HOST; return !!(H && H.foreground && H.foreground()); } catch (_) { return false; } };
+const lowOk = () => !gate.pq.length && !gate.q.length && (fg() ? gate.busy < Math.max(1, served) && gate.lowBusy < 1 : gate.busy < Math.min(gate.cap, bgCap()));
+const pumpLow = () => { while (gate.lq.length && lowOk()) { gate.busy++; gate.lowBusy++; gate.lq.shift()('low'); } };
+let lowTimer = null; const armLow = () => { if (lowTimer) return; lowTimer = setInterval(() => { pumpLow(); if (!gate.lq.length) { clearInterval(lowTimer); lowTimer = null; } }, 1000); };      // (a quiz that ended lets them go at once)
+const acquire = (cls) => {      // resolves with the class it was admitted as (a lifted low request goes as normal)
+  if (cls === 'low') { if (lowOk()) { gate.busy++; gate.lowBusy++; return Promise.resolve('low'); } return new Promise((r) => { gate.lq.push(r); armLow(); }); }
+  const first = cls === 'first';      // first: the slide the student is looking at goes ahead of what is prepared in the background
+  if (gate.busy < (first ? gate.cap : Math.min(gate.cap, bgCap())) && !(!first && gate.pq.length)) { gate.busy++; return Promise.resolve(cls); }
+  return new Promise((r) => (first ? gate.pq.push(r) : gate.q.push(r))); };
+const release = (cls) => { gate.busy--; if (cls === 'low') gate.lowBusy--;
+  while (gate.busy < gate.cap && gate.pq.length) { gate.busy++; gate.pq.shift()('first'); }
+  while (gate.busy < Math.min(gate.cap, bgCap()) && gate.q.length) { gate.busy++; gate.q.shift()('normal'); }
+  pumpLow(); };
+const boostLow = () => { while (gate.lq.length) gate.q.push(gate.lq.shift()); while (gate.busy < Math.min(gate.cap, bgCap()) && gate.q.length) { gate.busy++; gate.q.shift()('normal'); } };
 const llm = {
   async json(task, system, prompt, opts) {      // opts.images: pictures Claude sees with the prompt (the figure reader)
     const p = await platform(); if (p.needCopy) throw needCopyErr(); if (!p.sample) { const e = new Error('خدمة Claude غير متاحة: سجّل الدخول إلى claude.ai ووافق على الاستخدام.'); e.code = 'llm_not_configured'; throw e; }
@@ -157,7 +175,7 @@ const llm = {
     let away = 0;      // waits for a lost connection (a request is not spent on them)
     for (let a = 0; a < 7; a++) {
       opts?.admit?.();if (!isOnline() && away < 3) { away++; await backOnline(120000); }
-      const tq = Date.now(); await acquire(!!(opts && (opts.onText || opts.priority))); let limited = false;try{opts?.admit?.();}catch(e){release();throw e;} stats.calls++;
+      const tq = Date.now(); const got = await acquire(opts && opts.low && fg() ? 'low' : opts && (opts.onText || opts.priority) ? 'first' : 'normal');      // (low only while a quiz is being made: otherwise as it always went) let limited = false;try{opts?.admit?.();}catch(e){release(got);throw e;} stats.calls++;
       const tc = Date.now(); asking++; if (!firstAsk) firstAsk = tc;
       try { const input = system + '\n\n' + prompt + '\n\nReturn ONLY one valid JSON value, no prose.', o = { modelTier: 'default', cache: false, ...(opts && opts.images && opts.images.length ? { images: opts.images } : {}) };
         // opts.onText: the answer is followed AS IT IS WRITTEN (the slide explanation shows its idea and points while the rest is still coming), then parsed whole
@@ -179,7 +197,7 @@ const llm = {
           if (gate.busy >= MIN_LANES) { gate.cap = Math.max(MIN_LANES, Math.min(gate.cap, gate.busy - 1)); learned = gate.cap; remember(); } }      // with fewer running, a refusal is a passing burst or the quota: wait, but learn nothing
         else if (!isOnline() && away < 3) { a--; continue; }      // the connection went: not an attempt - wait for it at the top of the loop
         else if (a >= 2) break; }
-      finally { asking--; release(); }
+      finally { asking--; release(got); }
       const ms = limited ? [2000, 5000, 12000][Math.min(a, 2)] : 1500;      // a refusal for too many at once passes quickly once fewer run: 2 s, 5 s, 12 s - then it is the quota (about 20 s in all)
       if (limited) { stats.waits++; stats.wait_ms += ms; waitNote = { until: Date.now() + ms }; }
       await sleep(ms); if (limited) waitNote = null;
@@ -197,7 +215,7 @@ async function figuresReady() { const p = await platform(); if (!p.sample || p.n
 /* what this view may send Claude as pictures: { maxCount, maxInputBytes, mediaTypes } or null */
 async function imageLimits() { const p = await platform(); if (!p.sample || p.needCopy || !p.aiAvailable) return null; try { const l = p.sample.limits ? await p.sample.limits() : null; return (l && l.images) || null; } catch { return null; } }
 window.QZ_HOST = {
-  figuresReady, imageLimits,
+  figuresReady, imageLimits, boostLow,      // (foreground: set by the app - a quiz is being made in this page)
   sharedForms: { get: () => sharedGet(SHARED_FORMS), set: (v) => sharedSet(SHARED_FORMS, v) },
   waitState: () => (offline ? { kind: 'offline' } : waitNote && waitNote.until > Date.now() ? { kind: 'busy', seconds: Math.ceil((waitNote.until - Date.now()) / 1000) } : !answered && asking > 0 && (permState === 'prompt' || (permState == null && firstAsk && Date.now() - firstAsk > 15000)) ? { kind: 'consent', sure: permState === 'prompt' } : null),      // (a viewer that cannot tell: after 15 s without a first answer, said as a possibility)
   lastAnswerAt: () => lastAnswer, claudePermission, managePermission, isVolatile: () => VOLATILE,
