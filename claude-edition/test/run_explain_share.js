@@ -17,7 +17,6 @@ const noSideways = (p) => p.evaluate(() => document.documentElement.scrollWidth 
   const runDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qz-xshare-')); require('child_process').execFileSync('node', [path.join(__dirname, '../../scripts/build_sim_runner.mjs'), path.join(runDir, 'sim')]);
   const rsrv = serve(runDir, 'text/html'); await new Promise((ok) => rsrv.listen(0, ok)); const SIMURL = `http://localhost:${rsrv.address().port}/sim/`;
   const ctx = await b.newContext({ viewport: { width: 1280, height: 900 } }); await ctx.addInitScript({ path: path.join(__dirname, 'shim.js') }); await ctx.addInitScript(capture); await ctx.addInitScript((u) => { window.QZ_SIM_URL = u; }, SIMURL);
-  await ctx.addInitScript(() => { try { Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request: async () => { window.__wake = (window.__wake || 0) + 1; const ls = []; return { addEventListener: (n, f) => ls.push(f), release: async () => { window.__wakeOff = (window.__wakeOff || 0) + 1; ls.forEach((f) => f()); } }; } } }); } catch (_) { /* no such thing */ } });      // (the screen kept on: counted)
   const p = await ctx.newPage(); p.on('pageerror', (e) => errs.push(e.message));
   await p.goto(base + '/#/files'); await p.waitForSelector('#file', { state: 'attached', timeout: 20000 }); assert.strictEqual(await p.locator('#qz-boot').count(), 0, '0) the site\'s loading screen leaves with the first page'); await p.setInputFiles('#file', PDF); await p.waitForSelector('tbody tr a.fexplain', { timeout: 30000 });
   await p.click('tbody tr a[href^="#/files/"]'); await p.click('#explain-lecture'); await p.waitForSelector('.xidea', { timeout: 20000 }); await p.waitForSelector('.xready.all', { timeout: 30000 });
@@ -33,18 +32,6 @@ const noSideways = (p) => p.evaluate(() => document.documentElement.scrollWidth 
   assert.strictEqual(data.kind, 'explain'); assert.strictEqual(data.slides.length, N, '1) every slide'); assert(data.slides.every((s) => s.x && s.x.idea), '1) each with its explanation');
   const pics = data.slides.filter((s) => /^data:image\/jpeg;base64,/.test(s.img)).length; assert(pics >= 1, '1) the slides\' pictures: ' + pics);
   console.log(`1) «شارك الشرح»: one file «${file.filename}» (${Math.round(file.text.length / 1024)} KB): ${N} slides, ${pics} pictures, every slide explained; the owner is shown the short link`);
-  // 1b) MADE IN THE BACKGROUND: another level asked, the window closed («كمّل بالخلفية»), the student gone to another page - a pill there shows it, a notice says
-  // it is ready and opens it (the file ready to download); the explanation page left behind did not stop it
-  await p.click('.modal button:has-text("إغلاق")'); await p.click('.xlevels button:has-text("بعمق")'); await p.evaluate(() => { window.__llmLat = 250; });
-  await p.click('#x-share'); await p.waitForSelector('#xs-bg'); await p.click('#xs-bg'); assert.strictEqual(await p.locator('.modal').count(), 0, '1b) the window closes');
-  await p.evaluate(() => { location.hash = '#/files'; }); await p.waitForSelector('#jobs-bar .jobpill:has-text("ملف شرح")', { timeout: 20000 });
-  assert(await p.evaluate(() => window.__wake >= 1), '1b) the screen kept on while it is made');
-  const pill = await p.textContent('#jobs-bar .jobpill'); assert(/يجهّز ملف شرح .*%/.test(pill), '1b) a pill on the other page: ' + pill);
-  await p.waitForSelector('#bg-open', { timeout: 90000 }); await p.evaluate(() => { window.__llmLat = 0; }); await p.waitForFunction(() => !document.querySelector('#jobs-bar .jobpill'), null, { timeout: 5000 });      // (the pill gone once it is ready)
-  await p.waitForFunction(() => window.__wakeOff >= 1, null, { timeout: 10000 });      // (let go once nothing is made)
-  await p.click('#bg-open'); await p.waitForSelector('#xs-file', { timeout: 20000 }); assert(/جاهز/.test(await p.textContent('#xs-msg')), '1b) the notice opens it ready');
-  await p.click('.modal button:has-text("إغلاق")');
-  console.log(`1b) made in the background: the window closed, the student on another page - a pill there («${pill.trim()}»), a notice when ready that opens it; the screen kept on meanwhile, let go after`);
   // 2) the file, offline
   const fpath = path.join(os.tmpdir(), 'qz-xshare-test.html'); fs.writeFileSync(fpath, file.text);
   const fctx = await b.newContext({ offline: true, viewport: { width: 1024, height: 768 } }); const f = await fctx.newPage(); f.on('pageerror', (e) => errs.push('file: ' + e.message));

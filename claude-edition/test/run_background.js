@@ -2,7 +2,7 @@
 //  1) the page is reloaded in the middle of the quiz (a phone does that to an app left in the background): the quiz goes on by itself from where it stopped - the
 //     questions already written and checked are kept, their slots are never asked again, the screen says it went on - and it ends ready with the full count
 //  2) the student leaves the progress screen for other pages: a small bar on every page shows the quiz being made and links to it, and the moment it is ready a
-//     notice with a link says so; the link opens the ready quiz
+//     notice with a link says so; the link opens the ready quiz. Meanwhile the screen is kept on (a phone that locks stops the page), let go after
 const { chromium } = require('playwright'); const http = require('http'), fs = require('fs'), path = require('path'); const assert = require('assert');
 const dist = process.argv[2]; const PDF = path.join(dist, 'corpus', 'cardiac.pdf');
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2', '.pdf': 'application/pdf' };
@@ -18,6 +18,7 @@ const ready = (p, timeout = 120000) => p.waitForSelector('h2:has-text("جاهز 
 (async () => {
   srv.listen(8810); const b = await chromium.launch(); const errs = [];
   const ctx = await b.newContext({ viewport: { width: 390, height: 844 } }); await ctx.addInitScript({ path: path.join(__dirname, 'shim.js') }); await ctx.addInitScript({ content: RECORD });
+  await ctx.addInitScript(() => { try { Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request: async () => { window.__wake = (window.__wake || 0) + 1; const ls = []; return { addEventListener: (n, f) => ls.push(f), release: async () => { window.__wakeOff = (window.__wakeOff || 0) + 1; ls.forEach((f) => f()); } }; } } }); } catch (_) { /* no such thing */ } });      // (the screen kept on: counted)
   const p = await ctx.newPage(); p.on('pageerror', (e) => errs.push(e.message));
   await p.goto('http://localhost:8810/?viewer&lat=150&slowverify&rejectsome#/files');      // (a round's questions are accepted together: three sent back make a second round, and the slow checks keep the quiz in its middle long enough to reload it, however fast it writes) await p.waitForSelector('#file', { state: 'attached', timeout: 20000 });
   await p.setInputFiles('#file', PDF); await p.waitForSelector('tbody tr a.fquiz', { timeout: 30000 }); await p.waitForFunction(() => !/قيد القراءة/.test(document.body.textContent), null, { timeout: 30000 });
@@ -47,10 +48,12 @@ const ready = (p, timeout = 120000) => p.waitForSelector('h2:has-text("جاهز 
   await p.evaluate(() => { location.hash = '#/files'; }); await p.waitForSelector(`#jobs-bar a.jobpill[href="#/quiz/${id2}"]`, { timeout: 15000 });
   assert(/cardiac/.test(await p.textContent('#jobs-bar')), 'the bar names the quiz being made');
   await p.evaluate(() => { location.hash = '#/quizzes'; }); await p.waitForSelector(`#jobs-bar a.jobpill[href="#/quiz/${id2}"]`, { timeout: 15000 });
+  assert(await p.evaluate(() => window.__wake >= 1), 'the screen kept on while the quiz is made (a phone that locks stops the page)');
   const note = p.locator(`.toast a[href="#/quiz/${id2}"]`); await note.waitFor({ timeout: 120000 });
   assert(/جاهز/.test(await p.locator('.toast').filter({ has: p.locator(`a[href="#/quiz/${id2}"]`) }).first().textContent()), 'the notice says the quiz is ready');
   await note.click(); await ready(p, 20000); assert.strictEqual(await p.locator('#jobs-bar a.jobpill').count(), 0, 'no bar once nothing is being made');
-  console.log('2) the student went to «ملفاتي» and «كويزاتي» meanwhile: a bar on each page showed the quiz being made, then «جاهز» with a link opened the ready quiz');
+  await p.waitForFunction(() => window.__wakeOff >= 1, null, { timeout: 20000 });      // (and let go once nothing is made)
+  console.log('2) the student went to «ملفاتي» and «كويزاتي» meanwhile: a bar on each page showed the quiz being made, then «جاهز» with a link opened the ready quiz; the screen kept on meanwhile, let go after');
 
   await ctx.close(); await b.close(); srv.close(); assert.deepStrictEqual(errs, []); console.log('background ok');
 })().catch((e) => { console.error('FAIL', e.message); process.exit(1); });

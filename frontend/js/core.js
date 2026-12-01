@@ -104,10 +104,6 @@ export async function askClaude() {
   catch (_) { return 'prompt'; }      /* not asked here: the first use asks, as before */
 }
 
-// WORK MADE IN THIS PAGE WHILE THE STUDENT USES THE REST OF THE SITE (other than a quiz, which the API lists itself - /api/jobs): an explanation's file being made.
-// key -> { label, title, pct, status, open() }; each shown as a pill on every page that opens it; 'qz-bg' says something changed
-export const bgJobs = new Map();
-export const bgSay = () => { try { window.dispatchEvent(new Event('qz-bg')); } catch (_) { /* old browser */ } };
 export function toast(msg, kind = '') {
   const t = h('div', { class: 'toast ' + kind }, msg);
   $('#toasts').append(t);
