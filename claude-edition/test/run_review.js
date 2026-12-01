@@ -5,7 +5,7 @@ const { chromium } = require('playwright'); const http = require('http'), fs = r
 const [dist, pdf] = process.argv.slice(2), testDir = __dirname; const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2' };
 const srv = http.createServer((q, r) => { let f = path.join(dist, decodeURIComponent(q.url.split('?')[0])); if (f.endsWith('/')) f += 'index.html'; fs.readFile(f, (e, d) => { if (e) { r.writeHead(404); r.end(); return; } r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(d); }); });
 (async () => { srv.listen(8798); const b = await chromium.launch();
-  for (const [who, query] of [['owner', ''], ['student', '?notowner']]) {
+  for (const [who, query] of [['owner', '?badjsononce'], ['student', '?notowner']]) {      // (the owner's run: its first blind check comes back broken once - tried again)
     const p = await b.newPage({ viewport: { width: 1280, height: 900 } }); const errs = []; p.on('pageerror', (e) => errs.push(e.message));
     await p.addInitScript({ path: path.join(testDir, 'shim.js') }); await p.addInitScript('if (!sessionStorage.getItem("c")) { localStorage.clear(); sessionStorage.setItem("c", "1"); }');
     if (who === 'owner') await p.addInitScript(`window.__comments = []; const iv = setInterval(() => { const c = window.claude; if (!c || c.__cm) return; c.__cm = 1; clearInterval(iv); const use = c.use.bind(c);
@@ -30,6 +30,10 @@ const srv = http.createServer((q, r) => { let f = path.join(dist, decodeURICompo
       assert(run.lecture && run.lecture.pages > 0 && run.lecture.words > 0 && run.lecture.sections_planned > 0, 'the lecture as read: ' + JSON.stringify(run.lecture));
       assert(Array.isArray(run.bar) && run.bar.length >= 2 && run.bar.every((x, i) => i === 0 || x[1] >= run.bar[i - 1][1]), 'the bar as shown, never back: ' + JSON.stringify(run.bar).slice(0, 200));
       assert(Array.isArray(run.events), 'the device\'s events');
+      // A PASSING FAULT IS TRIED AGAIN, AND EVERY REQUEST IS COUNTED (a comment put in the middle of a line once turned off both: the report said «0 requests», and a
+      // broken answer failed at once instead of being asked again)
+      assert(run.stop === 'completed' && run.log.some((x) => x[0] === 'verify' && x[6] >= 1), 'the broken blind check was asked again: ' + JSON.stringify(run.log.filter((x) => x[0] === 'verify').slice(0, 3)));
+      assert(run.timing && run.timing.calls >= run.log.length, 'every request counted: ' + (run.timing && run.timing.calls) + ' for ' + run.log.length);
       assert(ws.length >= 1 && cs.length >= 1 && ws.every((x) => x.length === 6 && x[1] >= 1) && ws.reduce((n, x) => n + x[1], 0) >= run.delivered, 'each writing and checking request with its questions: ' + JSON.stringify(run.requests).slice(0, 200));
       assert(run.host && 'served' in run.host && Array.isArray(run.page_errors) && Array.isArray(run.dropped), 'the account state, the page errors, the refused drafts');
       const quizDoc = await p.evaluate(() => { const id = location.hash.split('/')[2]; return JSON.stringify(JSON.parse(localStorage.getItem('qz_shim_db'))['data/users/u1/quiz_' + id]).length; });

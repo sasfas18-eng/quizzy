@@ -175,7 +175,7 @@ const llm = {
     let away = 0;      // waits for a lost connection (a request is not spent on them)
     for (let a = 0; a < 7; a++) {
       opts?.admit?.();if (!isOnline() && away < 3) { away++; await backOnline(120000); }
-      const tq = Date.now(); const got = await acquire(opts && opts.low && fg() ? 'low' : opts && (opts.onText || opts.priority) ? 'first' : 'normal');      // (low only while a quiz is being made: otherwise as it always went) let limited = false;try{opts?.admit?.();}catch(e){release(got);throw e;} stats.calls++;
+      const tq = Date.now(); const got = await acquire(opts && opts.low && fg() ? 'low' : opts && (opts.onText || opts.priority) ? 'first' : 'normal'); let limited = false;try{opts?.admit?.();}catch(e){release(got);throw e;} stats.calls++;      // (low only while a quiz is being made: otherwise as it always went)
       const tc = Date.now(); asking++; if (!firstAsk) firstAsk = tc;
       try { const input = system + '\n\n' + prompt + '\n\nReturn ONLY one valid JSON value, no prose.', o = { modelTier: 'default', cache: false, ...(opts && opts.images && opts.images.length ? { images: opts.images } : {}) };
         // opts.onText: the answer is followed AS IT IS WRITTEN (the slide explanation shows its idea and points while the rest is still coming), then parsed whole
