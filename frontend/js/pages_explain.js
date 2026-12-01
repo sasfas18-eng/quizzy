@@ -2,13 +2,14 @@
 // (each lights up the line of the slide it explains), the slide's terms, what to remember for the exam, and one quick question to check oneself. Three levels
 // (simple / deep / for the exam), any phrase of the slide selected and explained, a question about the slide answered from it, «فهمتها» to mark a slide and go
 // on. Where the student is, and what they marked, is kept; the next slide is prepared while they read this one; every explanation is kept once made.
-import { h, api, fill, toast, num, dirOf, typeset, errorBox, emptyState, modal, state } from './core.js';
-import { onLeave } from './main.js';
+import { h, api, fill, toast, num, dirOf, typeset, errorBox, emptyState, modal, state, bgJobs, bgSay } from './core.js';
+import { onLeave, bgNotice } from './main.js';
 import { pageHtml, inlineSiteCss } from './sim_core.js';
 
 const SIM_URL = () => (typeof window !== 'undefined' && window.QZ_SIM_URL) || 'https://sasfas18-eng.github.io/quizzy/share/sim/';
 
 const LEVELS = [['simple', 'ببساطة'], ['deep', 'بعمق'], ['exam', 'للاختبار']];
+const XSHARE = new Map();      // file|level -> «شارك الشرح» being made (or made) in this page: it outlives the explanation page
 // Arabic written around English terms: each English run kept whole, left to right, inside the Arabic sentence (its punctuation no longer scattered)
 const LATIN = /([A-Za-z][A-Za-z0-9 ()'’.,:;+\/%=-]*[A-Za-z0-9)%])/g;
 // A bracket belongs to the run it pairs with: «التأمل (introspection)» showed «((introspection» - the closing bracket went into the English run, the opening one
@@ -177,34 +178,61 @@ export async function explainPage(id) {
   }
 
   // «شارك الشرح»: the whole lecture's explanation (every slide at this level, its picture made smaller, where its lines are) put into ONE page anyone opens -
-  // no account, no Claude: a file to send, and for the owner a short link (the publish page takes the file and puts it, encrypted, on the site)
-  async function share() {
-    const lv = level, msg = h('p', { class: 'muted', id: 'xs-msg' }, 'يجهّز شرح كل الشرائح…'), bar = h('div', { style: 'width:0%' }), out = h('div', { id: 'xs-out' }); let closed = false;
-    modal((close) => h('div', {}, h('h2', {}, '🔗 شارك الشرح'), h('p', { class: 'muted' }, 'صفحة مستقلة فيها الشرائح وشرحها وأسئلتها، يفتحها زميلك بدون حساب ولا اشتراك.'), msg, h('div', { class: 'progress' }, bar), out,
-      h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:.8rem' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => { closed = true; close(); } }, 'إغلاق'))));
-    const n = slides.length, xs = new Array(n).fill(null), imgs = new Array(n).fill(''), bxs = new Array(n).fill(null); let done = 0;
-    const step = () => { done++; bar.style.width = Math.round((100 * done) / (2 * n)) + '%'; };
-    const shrink = async (blob) => { const u = URL.createObjectURL(blob); try { const im = new Image(); im.src = u; await im.decode(); const k = Math.min(1, 1280 / (im.naturalWidth || 1280));
-      const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k)); const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
-      return c.toDataURL('image/jpeg', 0.72); } catch (_) { return ''; } finally { URL.revokeObjectURL(u); } };
-    const lanes = async (task) => { let next = 0; await Promise.all([0, 1, 2].map(async () => { while (next < n && !closed) { const i = next++; await task(i); } })); };
-    await lanes(async (i) => { for (let a = 0; a < 2 && !xs[i]; a++) { try { xs[i] = await want(i, lv); } catch (_) { made.delete(keyOf(i, lv)); } } msg.textContent = `يجهّز الشرح… ${num(Math.min(n, done + 1))} من ${num(n)}`; step(); });
-    if (closed) return;
-    msg.textContent = 'يجهّز صور الشرائح…';
-    await lanes(async (i) => { const p = slides[i].page_no;
-      try { const r = await api('GET', `/api/explain/${id}/image/${p}`, undefined, { raw: true }); if (r.ok) imgs[i] = await shrink(await r.blob()); } catch (_) { /* that slide shown as text */ }
-      try { const b = await api('GET', `/api/explain/${id}/boxes/${p}`); bxs[i] = (b && b.boxes) || []; } catch (_) { bxs[i] = []; } step(); });
-    if (closed) return;
-    const pick = (x) => (x ? { idea: x.idea || '', points: (x.points || []).map((p) => ({ ar: p.ar || '', quote: p.quote || '', pic: !!p.pic })), terms: (x.terms || []).map((t) => ({ en: t.en || '', ar: t.ar || '' })), remember: x.remember || [],
-      questions: (x.questions || (x.check ? [x.check] : [])).map((q) => ({ stem: q.stem, options: q.options, correct_index: q.correct_index, why: q.why || '', quote: q.quote || '' })) } : null);
-    const shared = { v: 1, kind: 'explain', id: 'x' + Date.now().toString(36), title: data.title, level: lv, made: new Date().toISOString().slice(0, 10),
-      slides: slides.map((s, i) => ({ p: s.page_no, img: imgs[i], lines: linesOf(s), boxes: bxs[i] || [], x: pick(xs[i]) })) };
-    const missing = shared.slides.filter((s) => !s.x).length;
-    // the page is the site's own explanation page: the site's stylesheet and fonts go into it
-    let siteCss = ''; try { const link = document.querySelector('link[rel=stylesheet][href*="app.css"]'); const cssUrl = link ? link.href : new URL('css/app.css', location.href).href;
-      siteCss = await inlineSiteCss(await (await fetch(cssUrl)).text(), async (n) => { const r = await fetch(new URL('../fonts/' + n, cssUrl)); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; }); } catch (_) { siteCss = ''; }
-    const html = pageHtml(data.title, shared, 'boot', siteCss); const filename = `${String(data.title).replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Lecture'} - شرح.html`; const blob = new Blob([html], { type: 'text/html' });
-    bar.style.width = '100%'; msg.textContent = `جاهز: ${num(n)} شريحة${missing ? ` (${num(missing)} بدون شرح — ما تيسّر شرحها)` : ''} · ${(blob.size / 1048576).toFixed(1)} ميقا`;
+  // no account, no Claude: a file to send, and for the owner a short link (the publish page takes the file and puts it, encrypted, on the site).
+  // IT IS MADE IN THE BACKGROUND: the window can be closed («كمّل بالخلفية») and the student go anywhere on the site - a pill on every page shows it (and opens
+  // it), a notice says when it is ready; asked again, the one being made (or made) is shown, not started twice. Only «أوقف» stops it.
+  function share() { const k = id + '|' + level; let job = XSHARE.get(k); if (!job || job.status === 'failed' || job.status === 'stopped') { job = makeShare(level); XSHARE.set(k, job); } showShare(job); }
+  function makeShare(lv) {
+    const job = { key: 'xs:' + id + '|' + lv, label: 'ملف شرح', title: data.title, pct: 0, msg: 'يجهّز شرح كل الشرائح…', status: 'running', result: null, view: null };
+    job.open = () => showShare(job); const say = () => { if (job.view) job.view(); bgSay(); };
+    bgJobs.set(job.key, job); bgSay();
+    (async () => {
+      const n = slides.length, xs = new Array(n).fill(null), imgs = new Array(n).fill(''), bxs = new Array(n).fill(null); let done = 0;
+      const step = () => { done++; job.pct = Math.round((100 * done) / (2 * n)); say(); };
+      const shrink = async (blob) => { const u = URL.createObjectURL(blob); try { const im = new Image(); im.src = u; await im.decode(); const k = Math.min(1, 1280 / (im.naturalWidth || 1280));
+        const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k)); const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
+        return c.toDataURL('image/jpeg', 0.72); } catch (_) { return ''; } finally { URL.revokeObjectURL(u); } };
+      const lanes = async (task) => { let next = 0; await Promise.all([0, 1, 2].map(async () => { while (next < n && job.status === 'running') { const i = next++; await task(i); } })); };
+      await lanes(async (i) => { for (let a = 0; a < 2 && !xs[i] && job.status === 'running'; a++) { try { xs[i] = await want(i, lv); } catch (_) { made.delete(keyOf(i, lv)); } } job.msg = `يجهّز الشرح… ${num(Math.min(n, done + 1))} من ${num(n)}`; step(); });
+      if (job.status !== 'running') return;
+      job.msg = 'يجهّز صور الشرائح…'; say();
+      await lanes(async (i) => { const p = slides[i].page_no;
+        try { const r = await api('GET', `/api/explain/${id}/image/${p}`, undefined, { raw: true }); if (r.ok) imgs[i] = await shrink(await r.blob()); } catch (_) { /* that slide shown as text */ }
+        try { const b = await api('GET', `/api/explain/${id}/boxes/${p}`); bxs[i] = (b && b.boxes) || []; } catch (_) { bxs[i] = []; } step(); });
+      if (job.status !== 'running') return;
+      const pick = (x) => (x ? { idea: x.idea || '', points: (x.points || []).map((p) => ({ ar: p.ar || '', quote: p.quote || '', pic: !!p.pic })), terms: (x.terms || []).map((t) => ({ en: t.en || '', ar: t.ar || '' })), remember: x.remember || [],
+        questions: (x.questions || (x.check ? [x.check] : [])).map((q) => ({ stem: q.stem, options: q.options, correct_index: q.correct_index, why: q.why || '', quote: q.quote || '' })) } : null);
+      const shared = { v: 1, kind: 'explain', id: 'x' + Date.now().toString(36), title: data.title, level: lv, made: new Date().toISOString().slice(0, 10),
+        slides: slides.map((s, i) => ({ p: s.page_no, img: imgs[i], lines: linesOf(s), boxes: bxs[i] || [], x: pick(xs[i]) })) };
+      const missing = shared.slides.filter((s) => !s.x).length;
+      // the page is the site's own explanation page: the site's stylesheet and fonts go into it
+      let siteCss = ''; try { const link = document.querySelector('link[rel=stylesheet][href*="app.css"]'); const cssUrl = link ? link.href : new URL('css/app.css', location.href).href;
+        siteCss = await inlineSiteCss(await (await fetch(cssUrl)).text(), async (n) => { const r = await fetch(new URL('../fonts/' + n, cssUrl)); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; }); } catch (_) { siteCss = ''; }
+      const html = pageHtml(data.title, shared, 'boot', siteCss); const filename = `${String(data.title).replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Lecture'} - شرح.html`; const blob = new Blob([html], { type: 'text/html' });
+      job.result = { blob, filename, n, missing }; job.pct = 100; job.status = 'ready';
+      job.msg = `جاهز: ${num(n)} شريحة${missing ? ` (${num(missing)} بدون شرح — ما تيسّر شرحها)` : ''} · ${(blob.size / 1048576).toFixed(1)} ميقا`;
+    })().catch((e) => { if (job.status === 'running') { job.status = 'failed'; job.msg = 'ما تجهّز ملف الشرح: ' + ((e && e.message) || 'خطأ') + '. اضغط «شارك الشرح» مرة ثانية.'; } })
+      .finally(() => { bgJobs.delete(job.key); say(); const seen = !!job.view;      // (said first: a window closed some other way is found closed)
+        if (job.status !== 'stopped' && !seen) bgNotice(job.status === 'ready', `${job.status === 'ready' ? 'جاهز: ملف شرح' : 'تعذّر تجهيز ملف شرح'} `, data.title, job.status === 'ready' ? 'نزّله' : 'التفاصيل', job.open); });
+    return job;
+  }
+  function showShare(job) {
+    const msg = h('p', { class: 'muted', id: 'xs-msg' }), bar = h('div', { style: 'width:0%' }), out = h('div', { id: 'xs-out' }), acts = h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:.8rem' });
+    let shown = '';
+    modal((close) => {
+      const draw = () => { if (!msg.isConnected && shown) { job.view = null; return; }      // (the window closed some other way: the work goes on, unseen)
+        msg.textContent = job.msg; bar.style.width = job.pct + '%';
+        if (job.status === shown) return; shown = job.status;
+        if (job.status === 'running') fill(acts, h('button', { class: 'btn ghost', type: 'button', id: 'xs-stop', onclick: () => { job.status = 'stopped'; job.view = null; close(); } }, 'أوقف'),
+          h('button', { class: 'btn', type: 'button', id: 'xs-bg', onclick: () => { job.view = null; close(); } }, 'كمّل بالخلفية'));
+        else { fill(acts, h('button', { class: 'btn ghost', type: 'button', onclick: () => { job.view = null; close(); } }, 'إغلاق')); if (job.status === 'ready') shareResult(job, out); } };
+      job.view = draw; setTimeout(draw, 0);
+      return h('div', {}, h('h2', {}, '🔗 شارك الشرح'), h('p', { class: 'muted' }, 'صفحة مستقلة فيها الشرائح وشرحها وأسئلتها، يفتحها زميلك بدون حساب ولا اشتراك.'), msg, h('div', { class: 'progress' }, bar),
+        h('p', { class: 'small muted', id: 'xs-bgnote' }, 'تقدر تقفل هالنافذة وتكمل في الموقع: يتجهّز بالخلفية، ويطلع لك تنبيه لما يجهز.'), out, acts); });
+    msg.textContent = job.msg; bar.style.width = job.pct + '%';
+  }
+  async function shareResult(job, out) {
+    const { blob, filename } = job.result; const note = out.parentNode && out.parentNode.querySelector('#xs-bgnote'); if (note) note.remove();
     let downloads = null; try { downloads = window.claude && window.claude.use ? await window.claude.use('downloads') : null; } catch (_) { downloads = null; }
     const owner = !!(state.caps && state.caps.sim);
     const how = owner ? h('ol', { class: 'small', style: 'margin:.5rem 0 0;padding-inline-start:1.2rem' }, h('li', {}, 'نزّل الملف (الزر فوق).'), h('li', {}, 'افتح ', h('a', { href: SIM_URL() + 'publish.html', target: '_blank', rel: 'noopener', id: 'xs-publish' }, 'صفحة النشر'), ' واختر الملف نفسه.'), h('li', {}, 'تعطيك رابط قصير ترسله لزميلك، يفتح على أي جهاز.'))

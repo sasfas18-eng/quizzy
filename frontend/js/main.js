@@ -1,4 +1,4 @@
-import { h, $, api, state, fill, toast, spinner, errorBox, emptyState, num, fmtDate, pct, confirmDialog, icon, logoMark } from './core.js';
+import { h, $, api, state, fill, toast, spinner, errorBox, emptyState, num, fmtDate, pct, confirmDialog, icon, logoMark, bgJobs } from './core.js';
 import { filesPage, fileDetail } from './pages_files.js';
 import { newQuizPage, quizPage, quizzesPage } from './pages_quiz.js';
 import { attemptPage, resultPage } from './pages_solve.js';
@@ -359,8 +359,25 @@ async function watchJobs() {
   let list = []; try { list = await api('GET', '/api/jobs', undefined, { noRedirect: true }); } catch (_) { /* tried again below */ }
   list.forEach((j) => jobTitles.set(j.id, j.title));
   const here = (location.hash.match(/^#\/quiz\/(\w+)/) || [])[1];
-  fill(jobsBar(), list.filter((j) => j.id !== here).map((j) => h('a', { class: 'jobpill', href: `#/quiz/${j.id}` }, h('span', { class: 'spin', 'aria-hidden': 'true' }), h('span', {}, 'يُنشأ كويز ', h('bdi', { translate: 'no' }, '«' + (j.title || '') + '»'), ` … ${num(j.pct)}%`))));      /* (the title isolated with its marks: an English title and the percent never run together) */
+  const bg = [...bgJobs.values()].filter((j) => j.status === 'running');
+  keepAwake(list.length > 0 || bg.length > 0);
+  fill(jobsBar(), bg.map((j) => h('button', { type: 'button', class: 'jobpill', onclick: () => j.open() }, h('span', { class: 'spin', 'aria-hidden': 'true' }), h('span', {}, `يجهّز ${j.label} `, h('bdi', { translate: 'no' }, '«' + (j.title || '') + '»'), ` … ${num(j.pct)}%`))),
+    list.filter((j) => j.id !== here).map((j) => h('a', { class: 'jobpill', href: `#/quiz/${j.id}` }, h('span', { class: 'spin', 'aria-hidden': 'true' }), h('span', {}, 'يُنشأ كويز ', h('bdi', { translate: 'no' }, '«' + (j.title || '') + '»'), ` … ${num(j.pct)}%`))));      /* (the title isolated with its marks: an English title and the percent never run together) */
   jobsTimer = setTimeout(watchJobs, list.length ? 2000 : 15000);
+}
+// THE SCREEN KEPT ON while something is being made (a quiz, an explanation's file): a phone that dims and locks stops the page, and the work with it. Asked again
+// when the page is seen again (the phone lets it go when the page is hidden); let go when nothing is being made. A browser or frame that refuses it changes nothing.
+let wake = null, waking = false;
+async function keepAwake(on) {
+  try { if (on && !wake && !waking && document.visibilityState === 'visible' && navigator.wakeLock) { waking = true; const w = await navigator.wakeLock.request('screen'); wake = w; w.addEventListener('release', () => { if (wake === w) wake = null; }); }
+    else if (!on && wake) { const w = wake; wake = null; await w.release(); } } catch (_) { /* refused: the screen as the phone wants it */ } finally { if (on) waking = false; }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') watchJobs(); });
+window.addEventListener('qz-bg', () => { if (!bgTimer) bgTimer = setTimeout(() => { bgTimer = null; watchJobs(); }, 150); }); let bgTimer = null;
+// a notice that something made in the background is ready (or failed), with the way to open it - from any page
+export function bgNotice(ok, text, title, linkText, open) {
+  const t = h('div', { class: 'toast ' + (ok ? 'ok' : 'bad'), role: 'status' }, h('span', {}, text, h('bdi', { translate: 'no' }, '«' + (title || '') + '»')), ' ', h('a', { href: '#', id: 'bg-open', onclick: (e) => { e.preventDefault(); t.remove(); open(); } }, linkText));
+  ($('#toasts') || document.body).append(t); setTimeout(() => t.remove(), 20000);
 }
 function readyNotice(id, status) {
   if ((location.hash.match(/^#\/quiz\/(\w+)/) || [])[1] === id) return;      // its own page shows it already
