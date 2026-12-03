@@ -51,7 +51,9 @@ console.log('5) recognised picture text: left out of a text deck, kept for a sca
 // 6) a bullet drawn with a symbol font (a private-use character, shown as an empty box «□ The blood is…») becomes a plain bullet
 eval(SRC.slice(SRC.indexOf('const fixGlyphs'), SRC.indexOf('const clean =')).replace('const fixGlyphs', 'global.__fg'));
 assert.strictEqual(global.__fg('The Nephron\n The blood is collected into a renal vein.\nBlood is drained into veins.'), 'The Nephron\n• The blood is collected into a renal vein.\n• Blood is drained into veins.');
-console.log('6) symbol-font bullets -> «•» (no empty box in a question)');
+assert.strictEqual(global.__fg('• Emotions: ABP (\uF0AD) due to neural factors.\n• Sympathetic activity: \uF0ADCO due to \uF0ADSV & \uF0AFHR \uF0AE rest\uF0AC.\n\uF0AD Exercise'),
+  '• Emotions: ABP (↑) due to neural factors.\n• Sympathetic activity: ↑CO due to ↑SV & ↓HR → rest←.\n• Exercise', 'an arrow of the symbol font inside a line is kept (a real lecture read «ABP () due to…»)');
+console.log('6) symbol-font bullets -> «•» (no empty box in a question); its arrows inside a line -> ↑ ↓ → ←');
 
 // 7) THE GENERAL RULE, not a word list: a slide that speaks to the students and shares almost none of its words with the rest of the lecture is about the class
 //    («Class Rules», «Today's plan: grab a pen, pair up…»); a procedure that also speaks in imperatives but runs on the lecture's words stays; a first slide that is a
