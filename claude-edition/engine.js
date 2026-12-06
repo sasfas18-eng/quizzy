@@ -159,6 +159,17 @@ const slideLoad = (o, use, words) => { if (!use) return 0; const ps = (o.pages |
 /* THE ACCEPTED QUESTIONS SHOWN TO A WRITER OR TO A CHECK (at most n: the request keeps its size): those on the same slides or in the same section first, then the
  * latest. The latest alone left out a long quiz's first questions: a real «7-CVS 2» quiz resumed with 45 questions, and its next run - writer and check alike - saw
  * questions 6-45 only; it wrote and accepted «the T wave is ventricular repolarization» again, the key of question 5 on the same slide. (Kept in the quiz's order.) */
+// THE PAGES THAT SPEAK OF THE QUESTION'S SUBJECT: an option can be right by another slide. In a real quiz a question asked what a hormone stimulates, its key
+// from one slide; one of its wrong options was, by a table twenty slides earlier, also stimulated by that hormone. The checker saw only the first slide and passed
+// a question with two right answers. So the checker also gets, around that word, the pages that name a rare word of the stem (a word of five letters or more on
+// three pages of the lecture at most): its rarest words first, one page per question in turn, at most `max` pages in all.
+function subjectPages(items, pages, pgs, max) { const refs = Object.keys(pages), N = new Map(refs.map((r) => [r, norm(pages[r])])), seen = new Map();
+  const on = (w) => { if (!seen.has(w)) seen.set(w, refs.filter((r) => N.get(r).includes(w))); return seen.get(w); };
+  const want = items.map((it) => [...new Set(toks(it.c.stem))].filter((w) => w.length >= 5 && /\p{L}/u.test(w)).map((w) => [w, on(w)]).filter(([, rs]) => rs.length && rs.length <= 3).sort((a, b) => a[1].length - b[1].length)
+    .flatMap(([w, rs]) => rs.map((r) => [w, r])));
+  let added = 0; for (let k = 0; added < max && want.some((l) => l.length > k); k++) for (const l of want) { if (added >= max) break; const x = l[k]; if (!x || pgs[x[1]]) continue;
+    const t = pages[x[1]], at = t.toLowerCase().indexOf(x[0]); pgs[x[1]] = t.length <= 1200 || at < 0 ? t.slice(0, 1200) : t.slice(Math.max(0, at - 400), at + x[0].length + 400); added++; }
+  return added; }
 function nearFirst(list, n, refs, secs) { if (list.length <= n) return list; const near = (a) => (a.evidence || []).some((e) => refs.has(e.page)) || (!!a.section_key && secs.has(a.section_key));
   const keep = new Set(); for (let i = list.length - 1; i >= 0 && keep.size < n; i--) if (near(list[i])) keep.add(i); for (let i = list.length - 1; i >= 0 && keep.size < n; i--) keep.add(i);
   return list.filter((_, i) => keep.has(i)); }
@@ -216,6 +227,11 @@ function placeRefs(text, opts, qtype) {
     return `${the || (start ? 'The' : 'the')} ${word} ${q(i)}`; })
     .replace(PLACE_AR, (m, noun, ord, letter) => { if (noun === 'العبارة' && qtype !== 'not_except') return m; const i = PLACE_N[ord || letter]; return i == null || !opts[i] ? m : `${noun} ${q(i)}`; });
 }
+// AN EXPLANATION SPEAKS OF THE SUBJECT, never of itself: a reviewer's correction came back ending in a note to itself («…, so the explanation should only state
+// why the key is right.») - and a student read that note as the explanation. A sentence that talks about what the explanation should do, or why «the key» is
+// right, is dropped (the explanation keeps its other sentences).
+const META_EXP = /\b(?:the|this|that|an?) explanation\s+(?:should|must|needs?\s+to|has\s+to|ought\s+to)\b|\bwhy the key is (?:right|correct)\b|\bthe (?:distractors?|wrong options?) (?:should|must)\b/i;
+const metaFree = (text) => { const t = String(text || ''); if (!META_EXP.test(t)) return t; return t.split(/(?<=[.!?؟])\s+/).filter((x) => !META_EXP.test(x)).join(' ').trim(); };
 const placeRef = (text) => PLACE_ANY.test(String(text || ''));      // an option still named by its place (after placeRefs): the explanation check is asked to word it again
 /** the owner's rules (shared/owner_rules.js: lecture_reader + quiz_engine), when the page loaded them */
 const ownerRules = () => { try { const g = typeof window !== 'undefined' ? window : globalThis; return (g && g.QZ_OWNER) || null; } catch (_) { return null; } };
@@ -983,6 +999,10 @@ const TW_CUES = { stem_implies: 'السؤال يدل عليها', odd_one_out: '
 // The two other flags are read only when given (absent = no objection, as before); a flag of the wrong kind makes the review incomplete - it is asked once more, then fails closed.
 const optBool = (v) => v === undefined || typeof v === 'boolean';
 function reviewValid(r) { return !!r && (r.chosen_index === null || (Number.isInteger(r.chosen_index) && r.chosen_index >= 0 && r.chosen_index < 4)) && typeof r.answerable_from_source === 'boolean' && typeof r.single_best_answer === 'boolean' && optBool(r.sufficient_data) && optBool(r.needs_outside_knowledge); }
+// A KEY READ FROM A BROKEN SENTENCE IS NOT A KEY: a reviewer found the source sentence garbled (a list of ordinals read as «the 5 … nerves», then «9, 10»
+// apart), called it minor since «five» was written - and the question went out with a wrong count as its key. A flaw that says the source text is garbled,
+// scrambled or broken decides: the question is written again (and asks what the page says whole).
+const GARBLED = /\b(?:source|text|page|slide|lecture|sentence|wording)\b[^.;]{0,40}\b(?:garbled|corrupt(?:ed)?|scrambled|jumbled|mangled|fragmented|broken up)\b|\b(?:garbled|corrupt(?:ed)?|scrambled|jumbled|mangled|fragmented)\b[^.;]{0,30}\b(?:source|text|page|slide|lecture|sentence)\b/i;
 function judge(r, c, st) {
   const out = [];
   if (!reviewValid(r)) return [iss('review_incomplete','بيانات التدقيق غير مكتملة؛ لم يُحكم على صحة السؤال.')];
@@ -992,7 +1012,7 @@ function judge(r, c, st) {
   if (!r.single_best_answer) out.push(iss('ambiguous_key', 'أكثر من إجابة مقبولة أو لا إجابة أرجح بوضوح.'));
   if (r.sufficient_data === false) out.push(iss('insufficient_data', 'المعطيات غير كافية.'));
   if (r.needs_outside_knowledge && st.external_mode !== 'supplement') out.push(iss('outside_knowledge', 'يحتاج معلومة من خارج المصدر.'));
-  (r.flaws || []).slice(0, 3).forEach((f) => out.push(iss('verifier_flaw', String(f).slice(0, 200), r.severity === 'decisive' ? 'decisive' : 'minor')));
+  (r.flaws || []).slice(0, 3).forEach((f) => out.push(iss('verifier_flaw', String(f).slice(0, 200), r.severity === 'decisive' || GARBLED.test(String(f)) ? 'decisive' : 'minor')));
   // the options: one generic, also-correct or repeated option, or two weak ones, and the question is written again (with this feedback); one weak one is a remark
   const weak = (Array.isArray(r.weak_options) ? r.weak_options : []).filter((w) => w && Number.isInteger(+w.index) && +w.index >= 0 && +w.index <= 3 && +w.index !== c.correct_index);
   // a reviewer's taste must not empty the quiz: an option that is ALSO right (two answers), or two plainly junk distractors, and the question is written again;
@@ -1052,7 +1072,7 @@ async function llmCheckBatch(llm, items, pages, st, accepted = [], allowRepair =
       list.forEach(([it]) => { const r = e[it.id]; if (!r) return; if (r.duplicate_of != null && r.duplicate_of !== '' && r.duplicate_of !== false) r.duplicate_of = refOf(r.duplicate_of); if (r.reveals != null && r.reveals !== '' && r.reveals !== false) r.reveals = refOf(r.reveals); });
       list.forEach(([it], i) => { const r = e[it.id]; const o = r && r.reveals != null ? String(r.reveals) : ''; if (!at.has(o) || o === String(it.id)) return; const j = at.get(o); const lo = Math.max(i, j); if (!later.has(lo)) later.set(lo, String(list[Math.min(i, j)][0].id)); });
       list.forEach(([it, k], i) => { const r = e[it.id]; if (!expValid(r)) { if (last) exp[k].push(iss('review_incomplete', 'لم يكتمل تدقيق التفسير.')); else again.add(k); return; } if (r.key_point_supported === false) it.c.key_point = '';      // (the printed key's sentence not supported: the sheet falls back to the explanation)
-        const fix = r && typeof r.corrected_explanation === 'string' && r.corrected_explanation.trim().length >= 25 ? placeRefs(r.corrected_explanation.trim(), it.c.options, it.c.qtype).slice(0, 700) : null;
+        let fix = r && typeof r.corrected_explanation === 'string' && r.corrected_explanation.trim().length >= 25 ? metaFree(placeRefs(r.corrected_explanation.trim(), it.c.options, it.c.qtype)).slice(0, 700) : null; if (fix && fix.length < 25) fix = null;
         if (r && (r.contradicts_source || r.explanation_supported === false)) exp[k].push(fix ? Object.assign(iss('explanation_fixed', 'صُحِّح التفسير من المصدر.', 'minor'), { fix }) : iss('explanation_unsupported', 'التفسير غير مدعوم بالمصدر: ' + String(r.notes || '').slice(0, 150)));      // the question is sound: its explanation is repaired, not the question thrown away
         if (r && r.duplicate_of != null && r.duplicate_of !== '' && r.duplicate_of !== false && String(r.duplicate_of) !== it.id) {
           const prev = accepted.find((x) => String(x.n) === String(r.duplicate_of)) || ((list.find(([y]) => y.id === String(r.duplicate_of)) || [])[0] || {}).c;
@@ -1229,7 +1249,7 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
       const c = { slot: s.slot, qtype: ORDER.includes(raw.type) ? raw.type : s.qtype, task: s.task,      /* the type the model actually wrote (it may adapt it to the pages) */ objective: s.objective, objective_id: s.objective_id, section_key: s.section_key || '', ai_form: String(raw.form || s.shape || '').slice(0, 160), difficulty: s.difficulty, stem: cleanStem(raw.stem), options: (raw.options || []).map((o) => String(o).trim()),
         correct_index: Number.isInteger(raw.correct_index) ? raw.correct_index : -1, explanation: String(raw.explanation || '').trim(), key_point: String(raw.key_point || '').replace(/\s+/g, ' ').trim().slice(0, 240), purpose: String(raw.purpose || '').trim(), reasoning_pattern: raw.reasoning_pattern || '',
         evidence: (raw.evidence || []).map((e) => ({ page: e.page, quote: String(e.quote || '').trim() })), uses_external: !!raw.uses_external, extra: !!s.extra, variant: s.variant || 0, angle: s.angle || null, pk: pageKey(s.pages) };
-      { const was = c.explanation; c.explanation = placeRefs(was, c.options, c.qtype); if (c.explanation !== was) stats.place_named = (stats.place_named || 0) + 1; }      // an option named by its place: its own words instead (see placeRefs)
+      { const was = c.explanation; c.explanation = placeRefs(was, c.options, c.qtype); if (c.explanation !== was) stats.place_named = (stats.place_named || 0) + 1; const mf = metaFree(c.explanation); if (mf !== c.explanation && mf.length >= 25) { c.explanation = mf; stats.meta_cut = (stats.meta_cut || 0) + 1; } }      // an option named by its place: its own words instead (see placeRefs)
       if(c.evidence.length){const refs=c.evidence.map(e=>e.page).filter(ref=>pagePositions.has(ref));if(refs.length)c.pk=multipleDocuments?Math.min(...refs.map(ref=>pagePositions.get(ref))):pageKey(refs);}
       const fi = (AI_FORMS[s.qtype] || []).indexOf(s.shape), used = c.qtype === s.qtype ? formIndex(c.qtype, raw.form) : -1;      // (the development track) the suggested form, and the one Claude says it wrote
       c.switched = fi >= 0 && (c.qtype !== s.qtype || (used >= 0 && used !== fi));
@@ -1268,7 +1288,8 @@ async function generate(llm, plan, pagesList, st, progress, opts = {}) {
       for(const it of items)for(const r of it.s.pages){if(pages[r]&&!pgs[r]&&Object.keys(pgs).length<refsMax)pgs[r]=pages[r].slice(0,limit);}
       if(sc>=0.6){const terms=[...new Set(items.flatMap(it=>it.c.options.filter((o,i)=>i!==it.c.correct_index&&o.length>=6&&o.length<=80)).map(norm))];
         let extras=0;for(const [r,t] of Object.entries(pages)){if(extras===2||Object.keys(pgs).length>=refsMax)break;if(pgs[r])continue;
-          const low=t.toLowerCase();const found=terms.find(v=>low.includes(v));if(found){const at=low.indexOf(found);pgs[r]=t.slice(Math.max(0,at-150),at+found.length+150);extras++;}}}
+          const low=t.toLowerCase();const found=terms.find(v=>low.includes(v));if(found){const at=low.indexOf(found);pgs[r]=t.slice(Math.max(0,at-150),at+found.length+150);extras++;}}
+        subjectPages(items,pages,pgs,Math.max(2,Math.round(4*sc)));}
       const accepted = nearFirst(known, sc >= 1 ? 40 : Math.max(6, Math.round(40 * sc)), new Set(items.flatMap((it) => (it.c.evidence || []).map((e) => e.page).concat(it.s.pages || []))), new Set(items.map((it) => it.s.section_key || it.c.section_key).filter(Boolean))).map((a, i) => ({ n: i + 1, purpose: a.purpose, stem: String(a.stem).slice(0, 160), type: a.qtype, key: String(a.options[a.correct_index] || '').slice(0, 120), ...(sc >= 0.6 ? { options: a.options.map((o) => String(o).slice(0, 90)) } : {}) }));      // (a provider that takes small requests: fewer accepted questions, their keys without the options - as its pages are shortened)      // (its key and options: the check finds an answer another question gives away)
       const checks = await check(items, pgs, accepted, sc); items.forEach((it, k) => (res.checks[it.id] = checks[k]));
     }
@@ -1760,5 +1781,5 @@ function reflowLines(lines) {
   return out.join('\n');
 }
 
-window.QZE = { repairV1, STEPS, STEP_TEXT, DEEP, CALIB, cleanStem, WHICH, _EXHAUSTED: EXHAUSTED, _placeRefs: placeRefs, _placeRef: placeRef, _nearFirst: nearFirst, labelOnlyPages, _titleLines: titleLines, makeExplain, makeExplainBatch, checkExplain, partialExplain, makeSlideAnswer, readFigure, checkFigure, FIG, makeTutorReply, makeSimilar, checkTutor, checkSimilar, assignForms, AI_FORMS, FL, FORM_TIPS, formIndex, densityOf, learnForms, mergeProfiles, formGuide, formsProgress, exploreSlots, famOf, META_OPT, _judge: judge, reflowLines, checkCorrection, makeCorrection, cleanFix, isArabicText, normRefs, normType, normObjectives, fallbackObjectives, normProfile, mergeAgentProfiles, reconcileProfile, attachSupports, profileAgent, levelOf, STOP, llmCheckBatch, QT, ORDER, detectField, support, buildPlan, analyse, generate, generateToCount, reinforcementSlots, difficultyFor, pageKey, orderQuestions, validateQ, quoteIn, norm, toks, jac, P, mapLimit, arRatio, pn, dupOf, leaks, _answeredBy: answeredBy, _ctoks: ctoks, _trueTexts: trueTexts };
+window.QZE = { repairV1, STEPS, STEP_TEXT, DEEP, CALIB, cleanStem, WHICH, _EXHAUSTED: EXHAUSTED, _placeRefs: placeRefs, _placeRef: placeRef, _nearFirst: nearFirst, _subjectPages: subjectPages, _metaFree: metaFree, _GARBLED: GARBLED, labelOnlyPages, _titleLines: titleLines, makeExplain, makeExplainBatch, checkExplain, partialExplain, makeSlideAnswer, readFigure, checkFigure, FIG, makeTutorReply, makeSimilar, checkTutor, checkSimilar, assignForms, AI_FORMS, FL, FORM_TIPS, formIndex, densityOf, learnForms, mergeProfiles, formGuide, formsProgress, exploreSlots, famOf, META_OPT, _judge: judge, reflowLines, checkCorrection, makeCorrection, cleanFix, isArabicText, normRefs, normType, normObjectives, fallbackObjectives, normProfile, mergeAgentProfiles, reconcileProfile, attachSupports, profileAgent, levelOf, STOP, llmCheckBatch, QT, ORDER, detectField, support, buildPlan, analyse, generate, generateToCount, reinforcementSlots, difficultyFor, pageKey, orderQuestions, validateQ, quoteIn, norm, toks, jac, P, mapLimit, arRatio, pn, dupOf, leaks, _answeredBy: answeredBy, _ctoks: ctoks, _trueTexts: trueTexts };
 })();

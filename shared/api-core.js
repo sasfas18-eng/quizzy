@@ -122,7 +122,24 @@ const cleanLines = (s) => s.replace(/\u0000/g, '').split('\n').map((l) => l.repl
 // of a line, nothing elsewhere - except AN ARROW OF THE SYMBOL FONT inside a line (U+F0AC-F0AF: ← ↑ → ↓), which is kept as the arrow: deleted, «ABP (↑) due to
 // venous return» read «ABP () due to venous return» and «↑CO due to ↑SV & ↑HR» read «CO due to SV & HR» (a real cardiovascular lecture lost every arrow of three
 // slides, and its questions there were refused or asked without the direction the slide teaches)
-const fixGlyphs = (s) => String(s || '').replace(/^([ \t]*)[\uE000-\uF8FF]+[ \t]*/gm, '$1• ').replace(/[\uF0AC-\uF0AF]/g, (c) => '←↑→↓'[c.charCodeAt(0) - 0xF0AC]).replace(/[\uE000-\uF8FF]/g, '');
+const fixGlyphs = (s) => fixFormulas(joinOrdinals(String(s || '').replace(/^([ \t]*)[\uE000-\uF8FF]+[ \t]*/gm, '$1• ').replace(/[\uF0AC-\uF0AF]/g, (c) => '←↑→↓'[c.charCodeAt(0) - 0xF0AC]).replace(/[\uE000-\uF8FF]/g, '')));
+// A RAISED ORDINAL ENDING («5ᵗʰ») read as a line of its own: «… supplied by / 5 / th / nerve.», and, where the slide goes on after it, the whole list thrown
+// after its sentence: «… by the 5 nerves. / th / , 9 / th / , 10 / th». A real quiz then counted such a list wrong (its key took «the 5» for a number of nerves,
+// where the slide names the 5th, 9th and 10th…). A line that is only st / nd / rd / th goes back on its number: the number that ends the line before it, or the
+// last number inside that line (the one it fits: 1st, 2nd, 3rd, 5th, 11th), with the rest of the list («, 9 / th …») after it.
+const ordOk = (n, suf) => { const k = +n % 100, d = +n % 10; return suf.toLowerCase() === (k >= 11 && k <= 13 ? 'th' : d === 1 ? 'st' : d === 2 ? 'nd' : d === 3 ? 'rd' : 'th'); };
+function joinOrdinals(s) { if (!/\n[ \t]*(?:st|nd|rd|th)[ \t]*(?:\n|$)/i.test(s)) return s;
+  const L = s.split('\n'), SUF = /^(st|nd|rd|th)$/i, ITEM = /^,\s*(?:(?:and|or|&)\s+)?(\d{1,3})$/i;
+  for (let i = 1; i < L.length; i++) { const suf = L[i].trim(); if (!SUF.test(suf)) continue;
+    let j = i + 1, tail = ''; while (j + 1 < L.length && ITEM.test(L[j].trim()) && SUF.test(L[j + 1].trim()) && ordOk(L[j].trim().match(ITEM)[1], L[j + 1].trim())) { tail += L[j].trim().replace(/^,\s*/, ', ') + L[j + 1].trim(); j += 2; }
+    const prev = L[i - 1].replace(/\s+$/, ''); let m = prev.match(/(\d{1,3})$/), out = null;
+    if (m && ordOk(m[1], suf)) { out = prev + suf + tail; if (j < L.length && /^\p{Ll}/u.test(L[j].trim())) { out += ' ' + L[j].trim(); j++; } }      // «7» / «th» / «nerve.» -> «7th nerve.»
+    else { m = [...prev.matchAll(/\b(\d{1,3})(?=\s+\p{L})/gu)].pop(); if (m && ordOk(m[1], suf)) { const at = m.index + m[0].length; out = prev.slice(0, at) + suf + tail + prev.slice(at); } }
+    if (out == null) continue; L.splice(i - 1, j - i + 1, out); i--; }
+  return L.join('\n'); }
+// A FORMULA'S LOWERED OR RAISED FIGURES apart from it: «HCO ₃⁻», «H ₂ O» (the space the slide's text run ended with), and a minus drawn as a bar over the line
+// («HCO₃» / «̅»): written as the formula («HCO₃⁻», «H₂O») - a real quiz showed the formula broken in an option
+const fixFormulas = (s) => s.replace(/(\p{L}|\))[ \t]+([₀-₉₊₋⁰¹²³⁴-⁹⁺⁻]+)/gu, '$1$2').replace(/([₀-₉])[ \t]+([A-Z][a-z]?)(?![\p{L}])/gu, '$1$2').replace(/([₀-₉])[ \t]*\n[ \t]*[̄̅¯‾][ \t]*(?=\n|$)/g, '$1⁻');
 const clean = (s) => cleanLines(fixGlyphs(unshape(String(s || ''))));
 function classify(text, images) {
   const n = text.length; if (n) { const bad = [...text].filter((c) => c === '\uFFFD' || (c >= '\uE000' && c <= '\uF8FF')).length; if (bad / n > .15) return ['garbled', ['النص المستخرج من هذه الصفحة تالف (خط غير قياسي)، فلن يُستخدم.']]; }
@@ -461,8 +478,9 @@ async function loadSource(sources, opts = {}) {
   if (opts.waitFigures) {
     const pending=[];for(const s of sources){const job=FIGJOBS.get(s.document_id);if(!job)continue;const d=await getDoc(K.doc(s.document_id));if(!d)continue;
       const wanted=new Set(parseSpec(s.pages,d.page_count));if(!job.refs||job.refs.some(n=>wanted.has(n)))pending.push(d.id);}
+    if (pending.length && opts.meanwhile) { try { opts.meanwhile(await loadSource(sources)); } catch (_) { /* the analysis then starts after the wait, as before */ } }
     await figuresSettled(pending);
-  }      // the quiz itself (not the read-ahead) waits a short while for pictures still being read
+  }      // the quiz itself (not the read-ahead) waits a while for pictures still being read (and meanwhile has the text analysed)
   const pages = [], excluded = [];
   for (let di = 0; di < sources.length; di++) { const s = sources[di]; const d = await getDoc(K.doc(s.document_id)); if (!d) throw new Error('ملف غير موجود.'); if (d.status !== 'ready') throw new Error(`الملف «${d.title}» لم تكتمل معالجته.`);
     const wanted = parseSpec(s.pages, d.page_count); const fromImage = imageTextPages(d.pages || []); const figOk = (m) => !!(m && m.figure_lines);      // a slide of a picture only, whose labels Claude read
@@ -486,7 +504,12 @@ async function loadSource(sources, opts = {}) {
  * quoting it quotes the slide. The cover, the objectives and the closing are not looked at; a page read by text recognition is not looked at again. */
 // a slide is shown only when its picture is large AND its own text is thin (under FIG_THIN words: a title, a label or two) - where the lesson is in the picture;
 // a slide whose text already teaches is not (its questions come from its text). Read side by side; the reading of the lecture waits at most FIG_WAIT_MS from the upload.
-const FIG_MIN_FRAC = 0.06, FIG_THIN = 30, FIG_MAX_PAGES = 24, FIG_BUDGET_MS = 60000, FIG_WAIT_MS = 45000;
+// ALL OF THEM, AND IN TIME FOR THE QUIZ: a real 76-slide lecture had 24 such slides; a slide could start being read only in the first minute, so the twelve
+// in its second half were never read - and the quiz, made five seconds after the upload, waited 45 s, got none of the twelve that were read (the first came at
+// 48 s) and was written from the text alone.
+// Now every one is read (a new one starts within FIG_BUDGET_MS), and a quiz made at once waits for them up to FIG_WAIT_MS from the upload - while it waits,
+// the lecture's text is analysed (loadSource's `meanwhile`), so the wait costs only what the pictures take beyond that.
+const FIG_MIN_FRAC = 0.06, FIG_THIN = 30, FIG_MAX_PAGES = 24, FIG_BUDGET_MS = 240000, FIG_WAIT_MS = 150000;
 const FIGJOBS = new Map();      // doc id -> { t0, p }: its figures being read (this visit)
 const wordsOf = (t) => (String(t || '').match(/\p{L}[\p{L}\p{N}'’-]*/gu) || []).length;
 // A SCATTERED slide (a PDF's diagram of text boxes, a table, columns): its text comes back as many short pieces that are not list points («Respiratory»,
@@ -504,8 +527,13 @@ function figureCandidates(pages, kind) { const fm = frontMatter(pages.map((p) =>
     if ((p.fig_frac || 0) >= FIG_MIN_FRAC && wordsOf(p.text) < FIG_THIN) out.push(Object.assign(p, { fig_mode: 'figure', fig_rank: 0 })); }
   return out.sort((a, b) => a.fig_rank - b.fig_rank || a.page_no - b.page_no).slice(0, FIG_MAX_PAGES).sort((a, b) => a.page_no - b.page_no); }      // over the cap: the slides with least approved text first
 /** the figures of these files still being read: waited for, at most until FIG_WAIT_MS after their upload (what is read later counts for the next quiz) */
-async function figuresSettled(ids) { const jobs = [...new Set(ids)].map((id) => FIGJOBS.get(id)).filter(Boolean); if (!jobs.length) return;
-  await Promise.all(jobs.map((j) => Promise.race([j.p, new Promise((r) => setTimeout(r, Math.max(0, j.t0 + FIG_WAIT_MS - Date.now())))]))); }
+async function figuresSettled(ids) { const own = [...new Set(ids)].filter((id) => FIGJOBS.has(id)), jobs = own.map((id) => FIGJOBS.get(id)); if (!jobs.length) return;
+  own.forEach((id) => FIGWAIT.set(id, (FIGWAIT.get(id) || 0) + 1));
+  try { await Promise.all(jobs.map((j) => Promise.race([j.p, new Promise((r) => setTimeout(r, Math.max(0, j.t0 + FIG_WAIT_MS - Date.now())))]))); }
+  finally { own.forEach((id) => { const n = (FIGWAIT.get(id) || 1) - 1; if (n > 0) FIGWAIT.set(id, n); else FIGWAIT.delete(id); }); } }
+// a quiz waiting for a file's pictures (doc id -> how many): while one waits, they are read as the quiz's own requests; once no quiz waits for them (what is read
+// later is for the next quiz and the slides' explanations), they go in the account's idle capacity only - they no longer take turns from the questions being written
+const FIGWAIT = new Map();
 async function unstick(d) { if (d && d.status === 'processing' && d.figures_pending && !FIGJOBS.has(d.id)) { delete d.figures_pending; const ok = usableOf(d); Object.assign(d, { status: ok ? 'ready' : 'unreadable' }); await putDoc(K.doc(d.id), d).catch(() => {}); } }
 const usableOf = (d) => (d.pages || []).some((p) => ['ok', 'low_text'].includes(p.status) || p.figure_lines);
 /** a page with the lines read in its picture after its own text (what the questions are written and checked on) */
@@ -518,11 +546,12 @@ async function analyseAll(src, st, sec) { const fp = src.pages.filter((p) => p.f
   return A; }
 async function readFigures(d, pages, todo) {
   const t0 = Date.now(); let done = 0, stop = false; const added = []; const at = new Map(pages.map((p, i) => [p.page_no, i]));
+  const fl = Object.create(llm); fl.json = (t, sy, pr, o) => llm.json(t, sy, pr, { ...(o || {}), low: !FIGWAIT.has(d.id) });      // (low: only while a quiz is made that is not waiting for them - see FIGWAIT)
   progress({ phase: 'figures', name: d.filename, done: 0, total: todo.length });
   await E.mapLimit(todo, Math.max(1, Math.min(8, H.concurrency || 3)), async (p) => {
     if (!stop && Date.now() - t0 < FIG_BUDGET_MS && !GONE.has(d.id)) {
       try { const imgs = await pages.figureImages(p.page_no);
-        if (imgs.length) { const i = at.get(p.page_no); const r = await E.readFigure(llm, { title: d.title, page_no: p.page_no, text: p.text, before: i > 0 ? pages[i - 1].text : '', after: (pages[i + 1] || {}).text || '' }, imgs, p.fig_mode);
+        if (imgs.length) { const i = at.get(p.page_no); const r = await E.readFigure(fl, { title: d.title, page_no: p.page_no, text: p.text, before: i > 0 ? pages[i - 1].text : '', after: (pages[i + 1] || {}).text || '' }, imgs, p.fig_mode);
           if (r.lines.length && !GONE.has(d.id)) { added.push({ page_no: p.page_no, lines: r.lines.length });
             await putDoc(K.page(d.id, p.page_no), { kind: 'page', doc: d.id, page_no: p.page_no, text: p.text, fig: r.lines, at: nowS() });
             const m = d.pages.find((x) => x.page_no === p.page_no); if (m) Object.assign(m, { figure_lines: r.lines.length, notes: 'أُضيف إلى نص الصفحة ما كُتب في صورتها.' }); } } }
@@ -1075,7 +1104,8 @@ async function aheadState(b, pl) {
 async function jobAnalyse(id, auto) {
   const q = await getDoc(K.quiz(id)); if (!q) { JOBS.delete(id); return; } jobSet(id, { stage: 'reading_source', pct: 2 }); let chain = false, fb = null; mark(q, 'analyse_start');
   try {
-    const src = await loadSource(q.settings.sources, { waitFigures: true }); mark(q, 'analyse_source'); if (!src.pages.length) throw new Error('لا توجد صفحات مقروءة في النطاق المختار.');
+    const early = q.settings.generator === 'rules' && !!E.rules && !AI_ONLY ? null : (s0) => { if (s0.pages.length) analyseCached(preRead(s0), q.settings, lectureSections(s0.pages)).catch(() => { /* asked again after the wait */ }); };      // (the text's analysis, the same key analyseAll asks below: it waits for this one)
+    const src = await loadSource(q.settings.sources, { waitFigures: true, meanwhile: early }); mark(q, 'analyse_source'); if (!src.pages.length) throw new Error('لا توجد صفحات مقروءة في النطاق المختار.');
     const heur = AI_ONLY ? null : E.support(src.pages.map((p) => p.text), q.settings.field); jobSet(id, { stage: 'analyzing_lecture', pct: 4 });      // Claude only: no keyword cue vetoes a type Claude found await new Promise((r) => setTimeout(r, 0));      // the screen shows the stage before the (local) analysis takes the processor
     const rules = q.settings.generator === 'rules' && !!E.rules && !AI_ONLY;
     const tR = Date.now(); let readSrc = null, analysis, tA = tR, tRead = tR;

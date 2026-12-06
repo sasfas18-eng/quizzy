@@ -54,6 +54,17 @@ assert.strictEqual(global.__fg('The Nephron\n The blood is collected into a r
 assert.strictEqual(global.__fg('• Emotions: ABP (\uF0AD) due to neural factors.\n• Sympathetic activity: \uF0ADCO due to \uF0ADSV & \uF0AFHR \uF0AE rest\uF0AC.\n\uF0AD Exercise'),
   '• Emotions: ABP (↑) due to neural factors.\n• Sympathetic activity: ↑CO due to ↑SV & ↓HR → rest←.\n• Exercise', 'an arrow of the symbol font inside a line is kept (a real lecture read «ABP () due to…»)');
 console.log('6) symbol-font bullets -> «•» (no empty box in a question); its arrows inside a line -> ↑ ↓ → ←');
+// 6b) a raised ordinal ending read as a line of its own goes back on its number (a real slide read «…by the 5 nerves. / th / , 9 / th …» - a question's key took it for a count)
+assert.strictEqual(global.__fg('• Fibres reach the region through the 3 nerves of the brain stem.\nrd\n, 4\nth\n, and 6\nth'),
+  '• Fibres reach the region through the 3rd, 4th, and 6th nerves of the brain stem.');
+assert.strictEqual(global.__fg('• The muscle is supplied by the\n7\nth\nnerve.\n• Next point'), '• The muscle is supplied by the\n7th nerve.\n• Next point');
+assert.strictEqual(global.__fg('the 21\nst\ncentury'), 'the 21st century');
+assert.strictEqual(global.__fg('item 1\nth\nnext'), 'item 1\nth\nnext', 'an ending that does not fit its number (1th) is not joined');
+assert.strictEqual(global.__fg('Glands open in\nthe wall of the tube:'), 'Glands open in\nthe wall of the tube:', 'a line starting with «the» is not an ending');
+// ...and a formula's figures apart from it: «HCO ₃⁻», «H ₂ O», a minus drawn as a bar on the next line
+assert.strictEqual(global.__fg('Buffer: HCO ₃⁻ in plasma.\nthe cells lose\nH ₂ O and ions.\nrich in HCO₃\n̅'), 'Buffer: HCO₃⁻ in plasma.\nthe cells lose\nH₂O and ions.\nrich in HCO₃⁻');
+assert.strictEqual(global.__fg('Ca²⁺ active transport; CO₂ out; Na⁺-K⁺ ATPase'), 'Ca²⁺ active transport; CO₂ out; Na⁺-K⁺ ATPase', 'a formula already whole is left as it is');
+console.log('6b) a raised «th» / «rd» back on its number (3rd, 4th, 6th); «HCO ₃⁻», «H ₂ O» -> «HCO₃⁻», «H₂O»');
 
 // 7) THE GENERAL RULE, not a word list: a slide that speaks to the students and shares almost none of its words with the rest of the lecture is about the class
 //    («Class Rules», «Today's plan: grab a pen, pair up…»); a procedure that also speaks in imperatives but runs on the lecture's words stays; a first slide that is a
