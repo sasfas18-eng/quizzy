@@ -389,7 +389,13 @@ mark.key{background:var(--mark);color:#12302B;font-weight:700;border-radius:.2em
   .xhead h1{font-size:1.45rem;margin:.1rem 0}
   .xstrip{padding:.25rem .1rem .45rem}
   .xdot{min-width:2rem;height:2rem;font-size:.8rem}
-  @media(max-height:480px){.xslide{position:static;max-height:none;overflow:visible}}
+  /* a short window too (a small floating window on an iPad, a phone on its side): still pinned, the picture a third of the room under the top bar */
+  @media(max-height:480px){
+    .xslide{max-height:calc(min(var(--ximgh,340px),340px,(100vh - var(--xtop,0px)) * .34) + 1.2rem);max-height:calc(min(var(--ximgh,340px),340px,(100dvh - var(--xtop,0px)) * .34) + 1.2rem)}
+    .xslide .ximg img{max-height:calc((100vh - var(--xtop,0px)) * .34);max-height:calc((100dvh - var(--xtop,0px)) * .34)}
+    .xexp :is(li,button,input,textarea,.xq,.xcheck,.xask){scroll-margin-top:calc(var(--xtop,0px) + (100dvh - var(--xtop,0px)) * .34 + 2.2rem)}
+  }
+  @media(max-height:300px){.xslide{position:static;max-height:none;overflow:visible}}
 }
 /* browsers without container queries: the window's width decides, as before */
 @supports not (container-type:inline-size){

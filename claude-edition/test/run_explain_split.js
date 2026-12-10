@@ -7,7 +7,8 @@
 //     the screen; a point lights its line on the picture, in sight in the pinned box
 //  4) nothing lost: the slide's text is still there under its picture (scrolled inside the pinned box), a phrase selected on it gets «اشرح هذا»;
 //     a line lit in the text (no picture to light) is brought into view inside the box
-//  5) a very short window (a phone on its side): the slide is not pinned, so the explanation has room
+//  5) a short window too - a small floating window on an iPad, a phone on its side: the slide still pinned under the top bar, its picture a third of
+//     the room under the bar, whole in sight; the explanation keeps more than half of that room and the slide stays while reading; only a tiny window lets it go
 const { chromium } = require('playwright'); const http = require('http'), fs = require('fs'), path = require('path'); const assert = require('assert');
 const dist = process.argv[2]; const PDF = path.join(dist, 'corpus', 'cardiac.pdf');
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2', '.pdf': 'application/pdf' };
@@ -77,10 +78,21 @@ const state = (p) => p.evaluate(() => { const g = document.querySelector('.xgrid
   await p.evaluate(() => { document.querySelector('.ximg').hidden = false; });
   console.log('4) nothing lost: the slide\'s text is under its picture (scrolled inside the pinned box), «اشرح هذا» on a selected phrase is answered, a lit text line comes into view');
 
-  // 5) a very short window
-  await p.setViewportSize({ width: 740, height: 400 }); await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(400);
-  st = await state(p); assert.strictEqual(st.cols, 1); assert.strictEqual(st.pos, 'static', '5) not pinned on a very short window'); assert(!st.sideways);
-  console.log('5) a very short window (a phone on its side): the slide is not pinned, the explanation has room');
+  // 5) short windows: still pinned, sized to the room under the top bar
+  for (const [w, h, what] of [[385, 425, 'a small floating window on an iPad'], [740, 400, 'a phone on its side'], [667, 375, 'a small phone on its side']]) {
+    await p.setViewportSize({ width: w, height: h }); await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(500);
+    st = await state(p); assert.strictEqual(st.cols, 1); assert(!st.sideways, `5) ${w}x${h}: no sideways scroll`);
+    assert.strictEqual(st.pos, 'sticky', `5) ${w}x${h}: the slide is pinned`); assert.strictEqual(st.xtop, Math.round(st.bar) + 'px', `5) ${w}x${h}: under the top bar`);
+    const cap = 0.34 * (h - st.bar); assert(st.imgH > 60 && st.imgH <= cap + 1 && st.imgBottom <= st.slideBottom + 1, `5) ${w}x${h}: the picture whole in sight, a third of the room (${Math.round(st.imgH)}px, cap ${Math.round(cap)})`);
+    await p.evaluate(() => scrollTo(0, document.querySelector('.xexp').getBoundingClientRect().top + scrollY - 40)); await p.waitForTimeout(500);
+    const pinned = await state(p); assert(Math.abs(pinned.slideTop - pinned.bar) <= 1, `5) ${w}x${h}: the slide stays in sight while reading (${pinned.slideTop} vs ${pinned.bar})`);
+    const room = h - pinned.slideBottom, under = h - pinned.bar; assert(room >= 0.5 * under, `5) ${w}x${h}: the explanation keeps more than half the room under the bar (${Math.round(room)} of ${Math.round(under)})`);
+    if (process.env.QZ_SHOT) await p.screenshot({ path: `${process.env.QZ_SHOT}-${w}x${h}.png` });
+    console.log(`5) ${w}x${h} (${what}): the slide pinned (picture ${Math.round(st.imgH)}px), stays while reading, the explanation keeps ${Math.round(100 * room / under)}% of the room under the bar`);
+  }
+  await p.setViewportSize({ width: 740, height: 280 }); await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(400);
+  st = await state(p); assert.strictEqual(st.pos, 'static', '5) a tiny window: not pinned'); assert(!st.sideways);
+  console.log('5) a tiny window (280px high): the slide is not pinned, the explanation has room');
 
   // back to wide: as it was
   await p.setViewportSize({ width: 1280, height: 860 }); await p.waitForTimeout(400); st = await state(p);
