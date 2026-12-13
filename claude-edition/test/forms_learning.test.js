@@ -3,7 +3,7 @@
 //  2) learning: first attempts only add up per type x form x density; a cell stops at FL.MAX (settled - no later quiz moves it)
 //  3) guidance: an untried form sits in the middle, a form that works costs less than one that fails, never more than FL.W; a reminder only from the
 //     fixed catalogue, only for a recurring failure
-//  4) the forms plan holds with ANY profile: inside a section the four forms still rotate (a «bad» form is not dropped), only fixed forms are offered;
+//  4) the forms plan holds with ANY profile: inside a section the type's exam-level forms still rotate (a «bad» form is not dropped), only fixed forms are offered;
 //     across sections a form that fails is offered less than one that works
 //  5) progress / ready: a cell is learned at FL.READY, unfit when refused three times and never passed; ready only when every reachable cell is
 //  6) exploration: the cells that learned least, the four fixed forms only, spread over the sections, never the same objective and type twice
@@ -53,12 +53,14 @@ let seed = 7; const rnd = () => { seed = (seed * 1103515245 + 12345) % 214748364
   const sec = (k, n, type) => Array.from({ length: n }, (_, j) => ({ qtype: type, objective_id: 'o' + k, objective: 'Section ' + k, section_key: 'S' + k, section_label: 'Section ' + k, pages: ['d1p' + (k + 1)], slot: k * 10 + j }));
   const harsh = { cells: Object.fromEntries([0, 1, 2, 3].map((i) => ['understanding|' + i + '|heavy', i === 3 ? { n: 30, ok: 0, f: { unfit: 30 } } : { n: 30, ok: 30, f: {} }])) };
   const one = E.assignForms(sec(1, 4, 'understanding'), null, E.formGuide(harsh, 'heavy'));
-  assert.strictEqual(new Set(one.map((s) => s.shape)).size, 4, 'four slots of one type in one section still get the four forms - a form that fails is never dropped');
+  // (since the owner's college-exam level, a slot is offered only its type's exam-level forms - E.EXAM_FORMS: three for this type - and they all rotate)
+  assert.strictEqual(new Set(one.map((s) => s.shape)).size, E.EXAM_FORMS.understanding.length, 'slots of one type in one section still get every exam-level form - a form that fails is never dropped');
+  assert(one.every((s) => E.examForms('understanding').includes(s.shape)), 'only exam-level forms are offered');
   const many = E.assignForms(Array.from({ length: 12 }, (_, k) => sec(k, 1, 'understanding')[0]), null, E.formGuide(harsh, 'heavy')); const used = {}; many.forEach((s) => { used[s.shape] = (used[s.shape] || 0) + 1; });
-  assert((used[AI_FORMS.understanding[3]] || 0) < (used[AI_FORMS.understanding[0]] || 0), 'across sections the failing form is offered less: ' + JSON.stringify(Object.values(used)));
+  assert((used[AI_FORMS.understanding[3]] || 0) < (used[AI_FORMS.understanding[2]] || 0), 'across sections the failing form is offered less: ' + JSON.stringify(Object.values(used)));
   assert((used[AI_FORMS.understanding[3]] || 0) >= 1, 'but it is still offered (bounded weight)');
   const plain = E.assignForms(Array.from({ length: 12 }, (_, k) => sec(k, 1, 'understanding')[0]), null, null); const pu = {}; plain.forEach((s) => { pu[s.shape] = (pu[s.shape] || 0) + 1; });
-  assert.deepStrictEqual(Object.values(pu), [3, 3, 3, 3], 'without a profile: the plain rotation'); assert(plain.every((s) => !s.form_tip));
+  assert.deepStrictEqual(Object.values(pu), [4, 4, 4], 'without a profile: the plain rotation of the exam-level forms (12 slots, 3 forms)'); assert(plain.every((s) => !s.form_tip));
   const tipped = E.assignForms(sec(2, 4, 'scenarios'), null, E.formGuide(prof, 'heavy')); assert(tipped.some((s) => s.form_tip === FORM_TIPS.giveaway), 'the slot given the failing form carries its reminder');
   tipped.forEach((s) => { assert(AI_FORMS.scenarios.includes(s.shape)); if (s.form_tip) assert(TIPS.has(s.form_tip)); });
   console.log('4) the plan holds: one section keeps its four forms; across 12 sections the failing form', used[AI_FORMS.understanding[3]], 'x, a working one', used[AI_FORMS.understanding[0]], 'x');

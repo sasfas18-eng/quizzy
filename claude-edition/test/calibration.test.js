@@ -1,12 +1,14 @@
-// node claude-edition/test/calibration.test.js — THE CALIBRATION ON THE OWNER'S REAL EXAMS (docs/EXAM-CALIBRATION.md): a quiz is about one step above them, never a trick.
+// node claude-edition/test/calibration.test.js — THE CALIBRATION ON THE OWNER'S REAL EXAMS (docs/EXAM-CALIBRATION.md): since the owner's choice of 13 Dec a quiz
+// is AT their level - clear and direct like their college exams, nothing between the lines (it was one step above them).
 //  1) the forms: the four fixed forms of each type are untouched, in place (the development track counts each form by its place); the new ones are appended
-//  2) one step deeper: about 40% of the slots that can take a step get one, spread evenly, continued across rounds; critical thinking and NOT/EXCEPT never
-//     (already a step above the exam); each type its own steps (sequence: close orders; a case: an indirect cue; the rest: reworded key / reversed detail, in turn)
-//  3) the full prompt (Claude) explains the level and exactly the steps used, «reword» with the steps that fall back on it; the compact prompt of a small
-//     provider is exactly what it was (no step, no new rule: its size is unchanged)
+//  2) no step deeper: no slot is given one, in any round; the slots are offered only their type's exam-level forms (EXAM_FORMS), which rotate
+//  2b) the mix of types on Claude's path: the exams' shares times the square root of the lecture's material (equal material: the exams' own mix);
+//     the local generator keeps its former weights
+//  3) the full prompt (Claude): the college-exam rule (direct stems close to the slide, short sibling options, the exam's difficulty), the exam-level formats
+//     and forms; a slot that still carries a step is explained as before; the compact prompt of a small provider is exactly what it was
 //  4) a static check: options of two items each whose key is made of the items the options repeat most - a student counts and picks; the balanced set passes,
 //     and so do the real exam's tie, the 2x2 grid of directions and Arabic options that only start with «و»
-//  5) NOT/EXCEPT asked less (the real exams: 0-2%)
+//  5) NOT/EXCEPT asked less (the real exams: 0-2%) - the local generator's weights (Claude's path: 2b)
 global.window = {}; require('../engine.js'); const E = window.QZE; const assert = require('assert');
 const OLD = {"basic_recall": ["term from its meaning (options: four terms of the same kind from this lecture)", "complete a key statement with one decisive term blanked (options: four terms of the same kind)", "which item belongs to a group the lecture lists (options: one member and three items from other groups of the lecture)", "what a named structure / item does, as stated (options: four functions named in this lecture)"], "understanding": ["meaning in other words (options: four paraphrases, three of them wrong in one detail)", "which statement about this section is true (options: four statements, three altered in one detail)", "what an abbreviation used in the pages stands for (options: four expansions)", "why: which explanation of a stated point is correct (options: four explanations)"], "mechanisms": ["cause -> effect (options: four effects)", "effect -> cause (options: four causes)", "purpose of a step / structure (options: four purposes)", "what follows when a stated step / factor is absent, only as the lecture states it (options: four outcomes)"], "application": ["classify a new example into the lecture's categories (options: four categories of the lecture)", "apply a value / range from the lecture (options: four values or ranges)", "which member of a family fits a description (options: four members)", "which finding is expected in a described example (options: four findings)"], "critical_thinking": ["inference: two findings from the pages; which state / group / conclusion follows (options: four states or conclusions from this lecture)", "prediction: a stated condition; which combination of findings follows (options: four combinations; wrong ones reverse or swap one element)", "correct the claim: a claim with one detail altered; which corrected version matches the lecture (options: four versions of the claim, each changing a different detail; only one restores the lecture)", "best-supported conclusion from the lecture's evidence (options: four conclusions; wrong ones over-reach, reverse or misattribute)"], "scenarios": ["vignette: a short case through two findings from the pages; which state / phase / category explains them (options: four sibling states)", "prediction in a case: which further finding is expected (options: four findings)", "decision in context: the interpretation the lecture supports (options: four interpretations)", "two cases: which pairing of states / groups is correct (options: four pairings of named states)"], "compare_contrast": ["difference between two items (options: four contrasts)", "match items to their groups (options: four pairings of named items)", "which feature distinguishes A from B (options: four features)", "which feature is shared by both (options: four features)"], "best_answer": ["best description (options: four descriptions)", "most accurate statement (options: four statements)", "best example (options: four examples)", "best justification for a stated point (options: four justifications)"], "not_except": ["all of the following EXCEPT (options: three true items of one list and one item from elsewhere in the lecture)", "which is NOT true (options: three true statements and one altered)", "which is LEAST related (options: four items)", "which pairing is INCORRECT (options: four pairings)"], "sequence": ["correct order (options: four orders of the same steps)", "what comes next (options: four steps)", "what comes first (options: four steps)", "which step is missing from the sequence (options: four steps)"]};
 const ORDER = Object.keys(OLD);
@@ -18,38 +20,56 @@ const REPLACED = { critical_thinking: { 2: 'identify the decisive condition that
 for (const t of ORDER) { const want = OLD[t].map((f, i) => (REPLACED[t] && REPLACED[t][i]) || f); assert.deepStrictEqual(E.AI_FORMS[t].slice(0, 4), want, `the four forms of ${t} are untouched and in place`); }
 assert(!Object.values(E.AI_FORMS).flat().some((f) => /matches the (?:lecture|source)/i.test(f)), 'no form asks a stem to name the source');
 const added = Object.fromEntries(ORDER.map((t) => [t, E.AI_FORMS[t].length - 4]).filter(([, n]) => n));
-assert.deepStrictEqual(added, { basic_recall: 3, application: 1, scenarios: 1 }, 'the forms the real exams asked for, appended: ' + JSON.stringify(added));
+assert.deepStrictEqual(added, { basic_recall: 3, understanding: 1, application: 1, scenarios: 1 }, 'the forms the real exams asked for, appended: ' + JSON.stringify(added));
 for (const t of ORDER) for (const f of E.AI_FORMS[t]) assert(/\(options: [^)]*\)$/.test(f), 'every form says what its options are: ' + f);
 assert(/each item in exactly two options/.test(E.AI_FORMS.basic_recall[5]), 'the pairs form keeps every item twice (no counting cue)');
 console.log('1) forms: the 40 fixed forms untouched and in place; appended', JSON.stringify(added));
 
-// 2) one step deeper
+// 2) no step deeper; the exam-level forms
 const types = ORDER; const mk = (n, from = 0) => Array.from({ length: n }, (_, i) => ({ slot: from + i + 1, qtype: types[(from + i) % types.length], objective: 'Section ' + ((from + i) % 5), section_key: 'S' + ((from + i) % 5), pages: ['d1p1'] }));
-const r1 = E.assignForms(mk(60), null, null); const elig = r1.filter((s) => E.STEPS[s.qtype]); const deep = elig.filter((s) => s.step);
-const share = deep.length / elig.length; assert(share >= 0.37 && share <= 0.43, 'about 40% of the slots that can take a step: ' + share.toFixed(2));
-assert(r1.filter((s) => s.qtype === 'critical_thinking' || s.qtype === 'not_except').every((s) => !s.step), 'critical thinking and NOT/EXCEPT: no step (already above the exam)');
-for (const s of deep) assert(E.STEPS[s.qtype].includes(s.step), `${s.qtype} takes only its own steps (${s.step})`);
-assert(r1.filter((s) => s.qtype === 'sequence' && s.step).every((s) => s.step === 'near_order') && r1.some((s) => s.qtype === 'sequence' && s.step), 'sequence: close orders');
-assert(r1.filter((s) => (s.qtype === 'scenarios' || s.qtype === 'application') && s.step).every((s) => s.step === 'indirect_cue'), 'a case: an indirect cue');
-const rr = deep.filter((s) => ['reword', 'reverse'].includes(s.step)).map((s) => s.step); assert(rr.includes('reword') && rr.includes('reverse') && Math.abs(rr.filter((x) => x === 'reword').length - rr.filter((x) => x === 'reverse').length) <= 1, 'reword and reverse in turn: ' + rr.join(','));
-let run = 0, worst = 0; for (const s of elig) { run = s.step ? run + 1 : 0; worst = Math.max(worst, run); } assert(worst <= 1, 'spread evenly: never two stepped slots in a row among those that can take one');
-const r2 = E.assignForms(mk(30, 60), r1, null); const all = r1.concat(r2).filter((s) => E.STEPS[s.qtype]); const share2 = all.filter((s) => s.step).length / all.length;
-assert(share2 >= 0.37 && share2 <= 0.43, 'continued across rounds: ' + share2.toFixed(2));
-const again = E.assignForms(r1.map((s) => ({ ...s })), null, null); assert.deepStrictEqual(again.map((s) => s.step || null), r1.map((s) => s.step || null), 'the same plan gives the same steps (deterministic)');
-console.log(`2) one step deeper: ${deep.length}/${elig.length} (${Math.round(100 * share)}%), across two rounds ${Math.round(100 * share2)}%; steps by type; never two in a row; deterministic`);
+assert.strictEqual(E.DEEP, 0, 'no step deeper');
+const r1 = E.assignForms(mk(60), null, null); const r2 = E.assignForms(mk(30, 60), r1, null);
+assert(r1.concat(r2).every((s) => !s.step), 'no slot is given a step, in any round');
+for (const t of ORDER) { const idx = E.EXAM_FORMS[t]; assert(idx && idx.length >= 1 && new Set(idx).size === idx.length && idx.every((i) => E.AI_FORMS[t][i] != null), `${t}: its exam-level forms are forms of the list`); }
+assert(r1.concat(r2).every((s) => E.examForms(s.qtype).includes(s.shape)), 'every slot is offered an exam-level form');
+for (const [t, bad] of [['understanding', /three of them wrong in one detail|altered in one detail/], ['basic_recall', /which two items together/], ['scenarios', /two cases|prediction/], ['not_except', /NOT true|LEAST|INCORRECT/], ['critical_thinking', /prediction|inference: two findings/]])
+  assert(!E.examForms(t).some((f) => bad.test(f)), `${t}: the forms above the exam (${bad}) are no longer offered`);
+const big = E.assignForms(Array.from({ length: 30 }, (_, i) => ({ slot: i + 1, qtype: 'basic_recall', objective: 'Section 1', section_key: 'S1', pages: ['d1p1'] })), null, null);
+assert.strictEqual(new Set(big.map((s) => s.shape)).size, E.EXAM_FORMS.basic_recall.length, 'inside a section the exam-level forms of a type all rotate');
+console.log(`2) no step deeper (${r1.length + r2.length} slots, two rounds); every slot offered one of its type's exam-level forms; the forms above the exam no longer offered`);
+
+// 2b) the mix of types
+const fakeA = (caps) => ({ objectives: Array.from({ length: 60 }, (_, i) => ({ id: 'o' + (i + 1), statement: 's' + i, pages: ['d1p' + (i % 20 + 1)], capacity: 2, supports: Object.fromEntries(ORDER.filter((c) => caps[c] > 0).map((c) => [c, { pages: ['d1p' + (i % 20 + 1)] }])) })),
+  profile: { types: Object.fromEntries(ORDER.map((c) => [c, { capacity: caps[c] || 0, level: 'strong', pages: ['d1p1'] }])) } });
+const eq = E.buildPlan(fakeA(Object.fromEntries(ORDER.map((c) => [c, 20]))), { count: 50, focus: 'balanced', difficulty: 'mixed', generator: 'claude' }, null).distribution;
+assert(eq.basic_recall >= 18 && eq.basic_recall <= 22 && eq.scenarios >= 6 && eq.scenarios <= 8 && eq.best_answer >= 5 && eq.best_answer <= 7, 'equal material: the exams\' own mix (recall ~42%, cases ~14%, best answer ~13%): ' + JSON.stringify(eq));
+assert(['critical_thinking', 'not_except', 'compare_contrast'].every((t) => eq[t] === 1), 'the rare types: one question each (the balanced focus keeps every type)');
+const thin = E.buildPlan(fakeA({ basic_recall: 30, mechanisms: 20, scenarios: 1, best_answer: 4, understanding: 8, application: 4, critical_thinking: 2, compare_contrast: 3, not_except: 3, sequence: 2 }), { count: 50, focus: 'balanced', difficulty: 'mixed', generator: 'claude' }, null).distribution;
+assert(thin.scenarios <= 1, 'a type the lecture barely supports stays small: ' + thin.scenarios);
+const loc = E.buildPlan(fakeA(Object.fromEntries(ORDER.map((c) => [c, 20]))), { count: 50, focus: 'balanced', difficulty: 'mixed', generator: 'rules' }, null).distribution;
+assert(loc.basic_recall <= 8, 'the local generator keeps its former weights: ' + JSON.stringify(loc));
+console.log('2b) the mix on Claude\'s path:', JSON.stringify(eq), '- the local generator as before');
 
 // 3) the prompts
 const st = { language: 'source', field: 'health' }; const pages = { d1p1: 'The pectoral girdle is formed by the scapula and clavicle.' };
 const slots = [{ slot: 1, qtype: 'basic_recall', objective: 'o', pages: ['d1p1'], difficulty: 'easy', shape: E.AI_FORMS.basic_recall[0], step: 'reverse' }, { slot: 2, qtype: 'sequence', objective: 'o', pages: ['d1p1'], difficulty: 'medium', shape: E.AI_FORMS.sequence[0], step: 'near_order' }, { slot: 3, qtype: 'mechanisms', objective: 'o', pages: ['d1p1'], difficulty: 'medium', shape: E.AI_FORMS.mechanisms[0] }];
 const [sys, user] = E.P.generate(slots, pages, st, [], {}, false, []);
-assert(/8\. Exam-like/.test(sys), 'the full prompt: the exam-like rule');
+assert(/8\. Exam-like - the owner's college exams: clear and direct, nothing between the lines/.test(sys) && /taken from the SAME list of the lecture as the key/.test(sys) && /No near-misses that differ from the key in one small detail/.test(sys), 'the full prompt: the college-exam rule');
+assert(/it replaces the Difficulty line above/.test(sys) && /hard = a short case whose one key detail must be recognised - never multi-step/.test(sys), 'the exam\'s own difficulty');
+{ const sl = [{ slot: 1, qtype: 'scenarios', objective: 'o', pages: ['d1p1'], difficulty: 'hard', shape: E.examForms('scenarios')[0] }, { slot: 2, qtype: 'understanding', objective: 'o', pages: ['d1p1'], difficulty: 'easy', shape: E.examForms('understanding')[0] }];
+  const [, u] = E.P.generate(sl, pages, st, [], {}, false, []); const sj2 = JSON.parse(u.slice(u.indexOf('SLOTS:\n') + 7, u.indexOf('\nPAGES:\n')));
+  assert.strictEqual(sj2[0].format, E.QT_EXAM.scenarios); assert.strictEqual(sj2[1].format, E.QT_EXAM.understanding);
+  const forms = JSON.parse(u.slice(u.indexOf('FORMS (by type):\n') + 17, u.indexOf('\n', u.indexOf('FORMS (by type):\n') + 17)));
+  assert.deepStrictEqual(forms.understanding, E.examForms('understanding'), 'the FORMS the writer may switch to: the exam-level ones');
+  assert(/use it for the short cases - one key detail each/.test(u) && !/not recall a sentence/.test(u), 'the material note: short cases, not deep reasoning');
+  const [, cu2] = E.P.generate(sl, pages, st, [], {}, true, []); assert(/not recall a sentence/.test(cu2) && !cu2.includes(E.QT_EXAM.scenarios), 'the compact prompt keeps its own text'); }
 assert(/LEVEL: a slot without "step" is written at the level of a real university exam/.test(user) && /ONE STEP DEEPER/.test(user), 'the level, explained');
 const legend = (user.match(/^- (\w+): /gm) || []).map((x) => x.slice(2, -2)).sort(); assert.deepStrictEqual(legend, ['near_order', 'reverse', 'reword'], 'exactly the steps used, with reword (reverse falls back on it): ' + legend);
 const sj = JSON.parse(user.slice(user.indexOf('SLOTS:\n') + 7, user.indexOf('\nPAGES:\n'))); assert.deepStrictEqual(sj.map((x) => x.step || null), ['reverse', 'near_order', null], 'each slot carries its own step');
 const [, userNo] = E.P.generate([slots[2]], pages, st, [], {}, false, []); assert(!/LEVEL:/.test(userNo), 'no step in the batch: no level paragraph');
 const [csys, cuser] = E.P.generate(slots, pages, st, [], {}, true, []); const [csys0, cuser0] = E.P.generate(slots.map(({ step, ...x }) => x), pages, st, [], {}, true, []);
 assert(!/Exam-like|LEVEL:|"step"/.test(csys + cuser) && csys === csys0 && cuser === cuser0, 'the compact prompt of a small provider is exactly what it was');
-console.log('3) prompts: full = the exam-like rule + the level + the steps used (reword with reverse); compact = unchanged, byte for byte');
+console.log('3) prompts: full = the college-exam rule (direct, sibling options, the exam\'s difficulty), exam-level formats and forms, short cases; a slot that still carries a step is explained; compact = unchanged, byte for byte');
 
 // 4) the pairs' counting cue
 const ctx = { pages: { d1p1: 'The pectoral girdle is formed by the scapula and clavicle.' }, field: 'health', language: 'source', sourceAr: false };
@@ -94,7 +114,7 @@ console.log('4d) openings: the real exams\' mix told; above one «Which» in thr
 
 // 5) NOT/EXCEPT asked less
 assert(E.CALIB.not_except > 0 && E.CALIB.not_except < 0.6 && Object.keys(E.CALIB).join() === 'not_except', 'only NOT/EXCEPT is weighed down: ' + JSON.stringify(E.CALIB));
-console.log('5) NOT/EXCEPT weighed down (x' + E.CALIB.not_except + '); every other type follows its lecture as before');
+console.log('5) the local generator: NOT/EXCEPT weighed down (x' + E.CALIB.not_except + '); Claude\'s questions follow the college exams\' mix (NOT/EXCEPT ' + Math.round(100 * E.EXAM_MIX.not_except) + '%)');
 // 6) the logic of the options (a real quiz after the calibration, «7-CVS 2»): the stem answering half of a two-part option; every distractor the key with ONE part
 //    changed (the key in the middle); the writer and the blind reviewer told about synonyms, impossible values and the stem's own kind
 const has = (x, code) => E.validateQ(x, ctx).some((i) => i.code === code && i.severity === 'decisive');

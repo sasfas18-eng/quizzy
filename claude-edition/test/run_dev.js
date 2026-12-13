@@ -1,7 +1,7 @@
 // node claude-edition/test/run_dev.js <dist> — THE DEVELOPMENT TRACK in Chromium with the shim (a stand-in for the viewer's Claude):
 //  1) a student (not the artifact's owner) has no «مسار التطوير» in the menu, and the page and its API refuse them
 //  2) the owner runs it: every study file of the corpus is read in memory (nothing is added to «ملفاتي»), then step after step until it is READY - and ready
-//     means ALL TEN TYPES x their fixed forms x three kinds of lecture (135 cells) learned or proven unfit by Claude itself, never only the types a lecture seems to support
+//     means ALL TEN TYPES x their fixed forms x three kinds of lecture (138 cells) learned or proven unfit by Claude itself, never only the types a lecture seems to support
 //  3) every slot the track sent to Claude used one of the type's four fixed forms (nothing new), and its reminders are from the fixed catalogue
 //  4) a later quiz reads what was learned: a form that keeps failing is offered less, and its slot carries the reminder for the failure it keeps hitting
 //  5) the owner's own lectures are in the track: what each quiz taught (its density), and «حلّلها الآن» analyses one at once
@@ -27,8 +27,8 @@ const RECORD = `(() => { window.__gen = []; const t = setInterval(() => { const 
   await p.goto('http://localhost:8799/#/dev'); await p.waitForSelector('#dev-corpus summary', { timeout: 20000 }); await p.click('#dev-corpus summary'); await p.waitForSelector('#dev-run', { timeout: 20000 });      // the study files are an optional, folded part of the page (they use the owner's quota) assert.strictEqual(await p.locator('nav a[href="#/dev"]').count(), 1, 'the owner has it in the menu');
   const t0 = Date.now(); await p.click('#dev-run'); await p.waitForSelector('#dev-ready', { timeout: 300000 }); const secs = Math.round((Date.now() - t0) / 1000);
   const st = await p.evaluate(async () => (await fetch('/api/dev')).json());
-  const CELLS = 3 * Object.values(st.forms).reduce((a, f) => a + f.length, 0);      // ten types x their fixed forms x three densities (four forms each, a few more since the calibration on real exams)
-  assert(CELLS === 135 && st.ready && st.pct === 100 && st.need === CELLS && st.learned === CELLS, 'ready = all ' + CELLS + ' cells: ' + JSON.stringify({ need: st.need, learned: st.learned, pct: st.pct }));
+  const CELLS = 3 * Object.values(st.forms).reduce((a, f) => a + f.length, 0);      // ten types x their fixed forms x three densities (four forms each, a few more since the calibration on real exams, one more «understanding» form at the college-exam level)
+  assert(CELLS === 138 && st.ready && st.pct === 100 && st.need === CELLS && st.learned === CELLS, 'ready = all ' + CELLS + ' cells: ' + JSON.stringify({ need: st.need, learned: st.learned, pct: st.pct }));
   const types = new Set(st.cells.filter((c) => c.n > 0 || c.status === 'unfit').map((c) => c.type)); assert.strictEqual(types.size, 10, 'all ten types were tried: ' + [...types].join(','));
   for (const d of ['heavy', 'medium', 'light']) assert.strictEqual(st.cells.filter((c) => c.dens === d && (c.n >= 4 || c.status === 'unfit')).length, CELLS / 3, d + ': ten types x their fixed forms settled');
   assert(st.corpus.every((l) => l.read) && st.corpus.length === 9, 'every study file was read'); assert(st.steps <= st.max_steps);
