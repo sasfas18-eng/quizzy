@@ -36,7 +36,7 @@ const RECORD = `(() => { window.__gen = []; const t = setInterval(() => { const 
   const n = await v.evaluate(async () => { const id = location.hash.split('/')[2]; return (await (await fetch('/api/quizzes/' + id + '/questions')).json()).length; }); assert.strictEqual(n, 20, 'the student\'s quiz: 20 questions');
   console.log('2) a link visitor: no banner, no development track (403), upload and a 20-question quiz on their own device, nothing written to the claude.ai store');
   // 3) the student's quiz starts from what the owner shared
-  const forms = await v.evaluate(() => ({ list: window.QZE.AI_FORMS.basic_recall, tips: window.QZE.FORM_TIPS })); const slots = (await v.evaluate(() => window.__gen)).flat().filter((x) => x.type === 'basic_recall');
+  const forms = await v.evaluate(() => ({ list: window.QZE.AI_FORMS.basic_recall, tips: window.QZE.FORM_TIPS })); const slots = (await v.evaluate(() => window.__gen.flat().map((x) => ({ ...x, shape: window.QZE.formText(x.type, x.shape) })))).filter((x) => x.type === 'basic_recall');      // (each form is sent by its code: read back as its text)
   const n0 = slots.filter((x) => x.shape === forms.list[0]).length, n1 = slots.filter((x) => x.shape === forms.list[1]).length, half = slots.filter((x) => x.shape === forms.list[2]);
   assert(slots.length >= 3 && n1 < n0, `the form that keeps failing (${n1}) is offered less than the one that works (${n0})`); assert(half.every((x) => x.form_tip === forms.tips.options_same), 'a recurring failure carries its reminder');
   console.log(`3) the student's quiz used what was shared: basic recall form 1 ${n0}x, form 2 (keeps failing) ${n1}x, form 3 ${half.length}x with its reminder`);

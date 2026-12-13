@@ -20,7 +20,7 @@ const srv = http.createServer((q, r) => { let f = path.join(dist, decodeURICompo
   // widened again, so that a busy machine does not cut the second run as well)
   // (watched from the page: the quiz is never «ready» with fewer than asked while it goes on)
   const seen = await p.evaluate(async (i) => { const out = []; for (let k = 0; k < 600; k++) { const q = await (await fetch('/api/quizzes/' + i)).json();
-      const n = (await (await fetch('/api/quizzes/' + i + '/questions')).json()).length; out.push([q.status, n]); if (q.status === 'generating' && n > 0) window.QZ_CONFIG.quizHardMs = 600000; if (!['generating', 'planned', 'analyzing'].includes(q.status)) break; await new Promise((r) => setTimeout(r, 150)); } return out; }, id);
+      const n = (await (await fetch('/api/quizzes/' + i + '/questions')).json()).length; out.push([q.status, n]); if (q.status === 'generating' && n > 0 && q.report) window.QZ_CONFIG.quizHardMs = 600000; /* (a report while still generating: the first run is over - its questions show live while it is written) */ if (!['generating', 'planned', 'analyzing'].includes(q.status)) break; await new Promise((r) => setTimeout(r, 150)); } return out; }, id);
   const last = seen[seen.length - 1];
   await p.waitForSelector('h2:has-text("جاهز للحل")', { timeout: 30000 }); const ms = Date.now() - t0;
   const rep = await p.evaluate(async (i) => { const q = await (await fetch('/api/quizzes/' + i)).json(); return { status: q.status, report: q.report, auto: q.auto_more }; }, id);
