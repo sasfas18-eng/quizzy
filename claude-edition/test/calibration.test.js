@@ -59,8 +59,9 @@ assert(/it replaces the Difficulty line above/.test(sys) && /hard = a short case
 { const sl = [{ slot: 1, qtype: 'scenarios', objective: 'o', pages: ['d1p1'], difficulty: 'hard', shape: E.examForms('scenarios')[0] }, { slot: 2, qtype: 'understanding', objective: 'o', pages: ['d1p1'], difficulty: 'easy', shape: E.examForms('understanding')[0] }];
   const [, u] = E.P.generate(sl, pages, st, [], {}, false, []); const sj2 = JSON.parse(u.slice(u.indexOf('SLOTS:\n') + 7, u.indexOf('\nPAGES:\n')));
   assert.strictEqual(sj2[0].format, E.QT_EXAM.scenarios); assert.strictEqual(sj2[1].format, E.QT_EXAM.understanding);
-  const forms = JSON.parse(u.slice(u.indexOf('FORMS (by type):\n') + 17, u.indexOf('\n', u.indexOf('FORMS (by type):\n') + 17)));
-  assert.deepStrictEqual(forms.understanding, E.examForms('understanding'), 'the FORMS the writer may switch to: the exam-level ones');
+  const H = 'FORMS (by type, code: form):\n', forms = JSON.parse(u.slice(u.indexOf(H) + H.length, u.indexOf('\n', u.indexOf(H) + H.length)));
+  assert.deepStrictEqual(Object.values(forms.understanding), E.examForms('understanding'), 'the FORMS the writer may switch to: the exam-level ones');
+  assert.deepStrictEqual(Object.keys(forms.understanding), E.examForms('understanding').map((f) => E.formCode('understanding', f)), '...each by its code');
   assert(/use it for the short cases - one key detail each/.test(u) && !/not recall a sentence/.test(u), 'the material note: short cases, not deep reasoning');
   const [, cu2] = E.P.generate(sl, pages, st, [], {}, true, []); assert(/not recall a sentence/.test(cu2) && !cu2.includes(E.QT_EXAM.scenarios), 'the compact prompt keeps its own text'); }
 assert(/LEVEL: a slot without "step" is written at the level of a real university exam/.test(user) && /ONE STEP DEEPER/.test(user), 'the level, explained');

@@ -35,7 +35,7 @@ const RECORD = `(() => { window.__gen = []; const t = setInterval(() => { const 
   assert.strictEqual((await p.evaluate(async () => (await fetch('/api/documents')).json())).length, 0, 'the study files were read in memory: nothing added to «ملفاتي»');
   console.log(`2) ready after ${st.steps} steps (${secs} s with the stand-in): ${st.learned}/${st.need} cells, all ten types x their fixed forms x three kinds of lecture`);
   // 3) only the fixed forms and reminders went to Claude
-  const E = await p.evaluate(() => ({ forms: window.QZE.AI_FORMS, tips: Object.values(window.QZE.FORM_TIPS) })); const slots = (await p.evaluate(() => window.__gen)).flat();
+  const E = await p.evaluate(() => ({ forms: window.QZE.AI_FORMS, tips: Object.values(window.QZE.FORM_TIPS) })); const slots = await p.evaluate(() => window.__gen.flat().map((x) => ({ ...x, shape: window.QZE.formText(x.type, x.shape) })));      // (the writer is sent each form by its code: read back as its text)
   assert(slots.length >= 400, 'many first attempts: ' + slots.length); slots.forEach((x) => { assert((E.forms[x.type] || []).includes(x.shape), 'a fixed form: ' + x.shape); if (x.form_tip) assert(E.tips.includes(x.form_tip), 'a fixed reminder'); });
   assert(slots.some((x) => x.form_tip), 'a form that kept failing in the track was sent with its reminder, as a real quiz sends it');
   const forced = st.cells.filter((c) => ['not_except', 'sequence'].includes(c.type)); assert(forced.every((c) => c.n >= 4 || c.status === 'unfit'), 'types no study file seemed to support were still tried');
@@ -47,7 +47,7 @@ const RECORD = `(() => { window.__gen = []; const t = setInterval(() => { const 
   await p.goto('http://localhost:8799/#/files'); await p.reload(); await p.waitForSelector('#file', { state: 'attached', timeout: 20000 });
   await p.setInputFiles('#file', path.join(dist, 'corpus', 'cardiac.pdf')); await p.waitForSelector('tbody tr a.fquiz', { timeout: 30000 }); await p.waitForFunction(() => !/قيد القراءة/.test(document.body.textContent), null, { timeout: 30000 });
   await p.click('tbody tr a.fquiz'); await p.waitForSelector('#create-quiz'); await p.click('.chips button:text-is("20")'); await p.waitForTimeout(300); await p.click('#create-quiz'); await p.waitForSelector('h2:has-text("جاهز للحل")', { timeout: 120000 });
-  const later = (await p.evaluate(() => window.__gen)).flat().filter((x) => x.type === 'basic_recall'); const n0 = later.filter((x) => x.shape === E.forms.basic_recall[0]).length, n1 = later.filter((x) => x.shape === E.forms.basic_recall[1]).length;
+  const later = (await p.evaluate(() => window.__gen.flat().map((x) => ({ ...x, shape: window.QZE.formText(x.type, x.shape) })))).filter((x) => x.type === 'basic_recall'); const n0 = later.filter((x) => x.shape === E.forms.basic_recall[0]).length, n1 = later.filter((x) => x.shape === E.forms.basic_recall[1]).length;
   assert(later.length >= 3 && n1 < n0, `the form that keeps failing is offered less (${n1}) than the one that works (${n0})`);
   const half = later.filter((x) => x.shape === E.forms.basic_recall[2]); assert(half.length >= 1 && half.every((x) => x.form_tip === E.tips[1]), 'a form that fails half the time is still offered, with the reminder for its failure (two options alike): ' + half.length);
   assert(later.filter((x) => x.shape === E.forms.basic_recall[0]).every((x) => !x.form_tip), 'a form that works carries no reminder');

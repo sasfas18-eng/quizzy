@@ -27,7 +27,7 @@
   let used={};if(quotaFixture)try{used=JSON.parse(sessionStorage.getItem(keyUsed)||'{}')||{};}catch(_){}
   const advance=ref=>{const i=used[ref]||0;used[ref]=i+1;if(quotaFixture)sessionStorage.setItem(keyUsed,JSON.stringify(used));return i;};
   const fake = {
-    analyze(p) { const pages = JSON.parse(between(p, 'PAGES:\n')); let objs = pages.filter((x) => x.text.length >= 80).map((x, i) => ({ id: 'o' + i, statement: x.text.split('\n')[0], pages: [x.ref], key_terms: [], capacity: 2, supports: { basic_recall: { pages: [x.ref] }, understanding: { pages: [x.ref] } } }));
+    analyze(p) { const pages = JSON.parse(between(p, 'PAGES:\n')); let objs = pages.filter((x) => x.text.length >= 80).map((x, i) => ({ id: 'o' + i, statement: x.text.split('\n')[0], pages: [x.ref], key_terms: [], capacity: 2, exam_odds: [5, 3, 1, 4, 2][i % 5], exam_points: sents(x.text).slice(-1), supports: { basic_recall: { pages: [x.ref] }, understanding: { pages: [x.ref] } } }));      /* («نظرة المنسق»: odds 5,3,1,4,2 in turn; the page's LAST sentence is its most likely point - not the first, which the plain focus takes) */
       const fold = (location.search.match(/[?&]fold=([^&]+)/) || [])[1];      // ?fold=WORD: the objective of a page whose text starts with WORD also names the page before it, first (as a real analysis did: one objective for slides 24-25, filed under 24)
       if (fold) objs.forEach((o) => { const t = (pages.find((x) => x.ref === o.pages[0]) || {}).text || ''; if (!t.trim().startsWith(decodeURIComponent(fold))) return;
         const prev = o.pages[0].replace(/p(\d+)$/, (m, n) => 'p' + (n - 1)); o.pages.unshift(prev); Object.values(o.supports).forEach((x) => x.pages.unshift(prev)); });

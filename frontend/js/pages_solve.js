@@ -32,6 +32,18 @@ export async function attemptPage(id) {
   let remaining = a.time.remaining;
   const practice = a.mode === 'practice';
   const root = h('div', {});
+  // A LIVE ATTEMPT (started while the rest of the quiz is written): every few seconds the questions written since join at the end of the list - the one on screen,
+  // its answer and its explanation are never touched; at the last question ready, «the next one is being written» until it comes.
+  let live = a.live || null, liveT = null, repaint = null;
+  const waiting = () => !!(live && live.writing && idx === a.total - 1 && a.total < live.expected);
+  const pullLive = async () => { liveT = null; if (!live) return; let b = null; try { b = await api('GET', `/api/attempts/${id}`); } catch (_) { /* tried again below */ }
+    if (b) { if (b.status === 'submitted') { location.hash = `#/attempt/${id}/result`; return; }
+      const have = new Set(a.questions.map((x) => x.id)), add = (b.questions || []).filter((x) => !have.has(x.id)), was = waiting(), wasLive = live;
+      if (add.length) { a.questions.push(...add); a.total = a.questions.length; }
+      live = b.live || null;
+      if (add.length || !live !== !wasLive || (live && wasLive && live.writing !== wasLive.writing)) { if (was || !repaint) draw(); else repaint(); } }
+    if (live) liveT = setTimeout(pullLive, 3000); };
+  if (live) liveT = setTimeout(pullLive, 3000);
   const clockEl = h('span', { class: 'timer', 'aria-live': 'off' });
   let tick = setInterval(() => {
     elapsed += 1;
@@ -51,7 +63,7 @@ export async function attemptPage(id) {
     else if (e.key === 'ArrowLeft') go(idx + 1); else if (e.key === 'ArrowRight') go(idx - 1);
   };
   document.addEventListener('keydown', keyh);
-  onLeave(() => { clearInterval(tick); document.removeEventListener('keydown', keyh); saveRemote('pos', () => api('PUT', `/api/attempts/${id}/position`, { index: idx, elapsed_seconds: elapsed })).catch(() => {}); });
+  onLeave(() => { clearInterval(tick); clearTimeout(liveT); live = null; document.removeEventListener('keydown', keyh); saveRemote('pos', () => api('PUT', `/api/attempts/${id}/position`, { index: idx, elapsed_seconds: elapsed })).catch(() => {}); });
 
   // the time on the result is the time spent: saved right before submitting (it was saved every 20 seconds, so the result could show 00:40 for a full minute)
   const saveTime = () => api('PUT', `/api/attempts/${id}/position`, { index: idx, elapsed_seconds: elapsed }).catch(() => {});
@@ -94,9 +106,10 @@ export async function attemptPage(id) {
   }
   async function submit() {
     const un = a.questions.filter((q) => !q.answered).length, fl = a.questions.filter((q) => q.flagged).length;
-    const ok = await confirmDialog('تسليم المحاولة؟', `${un ? `لديك ${num(un)} سؤالًا بلا إجابة (تُحتسب صفرًا). ` : 'أجبت عن كل الأسئلة. '}${fl ? `و${num(fl)} سؤالًا معلّمًا للمراجعة. ` : ''}بعد التسليم لا يمكن تعديل الإجابات.`, 'سلّم الآن');
+    const rest = live && live.writing ? Math.max(0, live.expected - a.total) : 0;
+    const ok = await confirmDialog('تسليم المحاولة؟', `${rest ? `ما زال ${num(rest)} سؤالًا يُكتب؛ إن سلّمت الآن تُحسب المحاولة على الأسئلة التي ظهرت (${num(a.total)}) فقط. ` : ''}${un ? `لديك ${num(un)} سؤالًا بلا إجابة (تُحتسب صفرًا). ` : 'أجبت عن كل الأسئلة. '}${fl ? `و${num(fl)} سؤالًا معلّمًا للمراجعة. ` : ''}بعد التسليم لا يمكن تعديل الإجابات.`, 'سلّم الآن');
     if (!ok) return;
-    try { await saveTime(); await saveRemote('submit', () => api('POST', `/api/attempts/${id}/submit`)); clearInterval(tick); location.hash = `#/attempt/${id}/result`; }
+    try { await saveTime(); await saveRemote('submit', () => api('POST', `/api/attempts/${id}/submit`)); clearInterval(tick); clearTimeout(liveT); live = null; location.hash = `#/attempt/${id}/result`; }
     catch (e) { toast(e.message, 'bad'); }
   }
   function draw() {
@@ -109,26 +122,31 @@ export async function attemptPage(id) {
       return h('button', { type: 'button', dir: dirOf(o.text), class: cls, role: 'radio', 'aria-checked': String(o.id === q.selected_option_id), disabled: !!revealed, onclick: () => choose(q, o.id) },
         h('span', { class: 'let' }, LET[i]), h('span', { class: 'txt' }, o.text));
     }));
-    const pal = h('div', { class: 'palette' }, a.questions.map((x, i) => {
+    const palOf = () => h('div', { class: 'palette' }, a.questions.map((x, i) => {
       let cls = 'pal'; if (x.answered) cls += ' done'; if (x.flagged) cls += ' flag'; if (i === idx) cls += ' cur';
       if (practice && x.correct_option_id) cls += x.is_correct ? ' right' : ' wrong';
       return h('button', { type: 'button', class: cls, 'aria-label': `السؤال ${i + 1}${x.answered ? ' مُجاب' : ''}${x.flagged ? ' معلّم' : ''}`, onclick: () => go(i) }, String(i + 1));
     }));
+    const liveLine = () => (live ? h('div', { class: 'alert info small', id: 'live-note', role: 'status' }, live.writing ? `يُكتب باقي الأسئلة الآن: ظهر ${num(a.total)} من ${num(live.expected)}، وتنضم الجديدة هنا تلقائيًا.` : `ظهر ${num(a.total)} من ${num(live.expected)} سؤالًا.`) : null);
+    const navOf = () => (idx === a.total - 1 ? (waiting() ? h('button', { class: 'btn primary', id: 'live-wait', disabled: true }, 'السؤال التالي يُكتب الآن…') : h('button', { class: 'btn primary', onclick: submit }, 'مراجعة وتسليم')) : h('button', { class: 'btn primary', onclick: () => go(idx + 1) }, 'التالي ←'));
+    const badge = h('span', { class: 'badge info' }), navEnd = h('span', { style: 'display:contents' }), side = h('div', {});
+    repaint = () => { badge.textContent = `السؤال ${num(idx + 1)} من ${num(a.total)}${live && live.writing ? ' (والباقي يُكتب)' : ''}`; fill(navEnd, navOf());
+      fill(side, palOf(), h('p', { class: 'small muted' }, `أجبت ${num(a.answered)} من ${num(a.total)}`), liveLine()); };
+    repaint();
     const nextBy = (pred) => { for (let k = 1; k <= a.total; k++) { const i = (idx + k) % a.total; if (pred(a.questions[i])) return go(i); } toast('لا يوجد'); };
     fill(root,
       a.generator === 'test-generator' && h('div', { class: 'alert warn' }, 'محتوى اختباري: ولّده المولّد التجريبي للتحقق من النظام وليس مولّد الإنتاج.'),
       h('div', { class: 'row between', style: 'margin-bottom:.6rem' }, h('div', {}, h('strong', { class: 'bidi' }, a.quiz_title), h('span', { class: 'badge info', style: 'margin-inline-start:.5rem' }, practice ? 'تدريب' : 'اختبار')), clockEl),
       h('div', { class: 'solve' },
         h('div', {}, h('div', { class: 'card' },
-          h('div', { class: 'qhead' }, h('span', { class: 'badge info' }, `السؤال ${num(idx + 1)} من ${num(a.total)}`),
+          h('div', { class: 'qhead' }, badge,
             h('span', { class: 'spacer' }), h('button', { class: 'btn small' + (q.flagged ? ' primary' : ''), 'aria-pressed': String(q.flagged), onclick: () => toggleFlag(q) }, q.flagged ? '⚑ معلّم للمراجعة' : '⚐ علّم للمراجعة')),
           stem, opts,
           revealed ? h('div', { class: 'explain', role: 'region', 'aria-label': 'التفسير' }, h('strong', { style: 'color:' + (q.is_correct ? 'var(--ok)' : 'var(--bad)') }, q.is_correct ? '✓ إجابة صحيحة' : '✗ إجابة غير صحيحة'),
             afterAnswer(q, id, evidenceBlock), h('button', { class: 'btn small ghost', onclick: () => reportDialog('question', q.id) }, '⚠ أبلغ عن مشكلة في هذا السؤال')) : null),
           h('div', { class: 'row between' }, h('button', { class: 'btn', disabled: idx === 0, onclick: () => go(idx - 1) }, '→ السابق'),
-            idx === a.total - 1 ? h('button', { class: 'btn primary', onclick: submit }, 'مراجعة وتسليم') : h('button', { class: 'btn primary', onclick: () => go(idx + 1) }, 'التالي ←'))),
-        h('aside', { class: 'card sticky' }, h('h3', {}, 'الأسئلة'), pal,
-          h('p', { class: 'small muted' }, `أجبت ${num(a.answered)} من ${num(a.total)}`),
+            navEnd)),
+        h('aside', { class: 'card sticky' }, h('h3', {}, 'الأسئلة'), side,
           h('div', { class: 'col' }, h('button', { class: 'btn small', onclick: () => nextBy((x) => !x.answered) }, 'أقرب سؤال بلا إجابة'), h('button', { class: 'btn small', onclick: () => nextBy((x) => x.flagged) }, 'أقرب سؤال معلّم'), h('button', { class: 'btn small primary', onclick: submit }, 'تسليم')))));
     typeset(root);
   }

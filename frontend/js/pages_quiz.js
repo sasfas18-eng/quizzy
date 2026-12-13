@@ -45,7 +45,7 @@ export async function newQuizPage() {
   const preset = new URLSearchParams(location.hash.split('?')[1] || '').get('doc');
   const opts = await api('GET', '/api/quizzes/options');
   // The question types are NOT a student choice: the analysis decides which of them the lecture supports and the planner adds them.
-  const S = { count: 20, difficulty: 'mixed', language: 'source', focus: 'balanced', mode: 'practice', shuffle_options: true, timer_minutes: null, delivery: 'online', pdf_include_key: true, external_mode: 'source_only' };
+  const S = { count: 20, difficulty: 'mixed', language: 'source', focus: 'balanced', coordinator: false, mode: 'practice', shuffle_options: true, timer_minutes: null, delivery: 'online', pdf_include_key: true, external_mode: 'source_only' };
   if (state.caps?.rules_mode) S.generator = 'claude';      // browser editions can also build quizzes locally, without any AI
   else S.generator = chatgptConnection?.plan_usage ? 'chatgpt_plan' : 'site';
   const chosen = new Map(); // docId -> pages string
@@ -160,7 +160,10 @@ export async function newQuizPage() {
       h('div', { class: 'grid g2' },
         h('div', { class: 'field' }, h('label', {}, 'عدد الأسئلة المطلوب'), h('div', { class: 'row' }, countBox, customCount), h('div', { class: 'hint' }, 'هذا سقف مطلوب: إن لم يكفِ المحتوى لعدد صحيح وغير مكرر نُسلّمك العدد الممكن بدل الحشو، ونخبرك بذلك.')),
         h('div', { class: 'field' }, h('label', {}, 'الصعوبة'), chipGroup('difficulty', ['easy', 'medium', 'hard', 'mixed'], (v) => opts.difficulty[v])),
-        h('div', { class: 'field' }, h('label', {}, 'لغة الأسئلة'), chipGroup('language', ['source', 'ar', 'en'], (v) => ({ source: 'لغة المصدر', ar: 'العربية', en: 'English' })[v]))),
+        h('div', { class: 'field' }, h('label', {}, 'لغة الأسئلة'), chipGroup('language', ['source', 'ar', 'en'], (v) => ({ source: 'لغة المصدر', ar: 'العربية', en: 'English' })[v])),
+        // «نظرة المنسق» (Claude only): the questions on what the course coordinator most likely asks from this lecture, worded as the coordinator words the exam
+        !aiOff() && !rulesOK() && h('div', { class: 'field', id: 'coord-field' }, h('label', {}, 'نظرة المنسق'), chipGroup('coordinator', [false, true], (v) => (v ? 'تشغيل' : 'إيقاف')),
+          h('div', { class: 'hint' }, 'تُبنى الأسئلة على أكثر ما يُرجَّح أن يختاره منسق المقرر من هذه المحاضرة، وبصياغته.'))),
       !aiOff() && h('details', {}, h('summary', {}, 'خيارات إضافية'),
         h('div', { class: 'field', style: 'margin-top:.6rem' }, h('label', {}, 'مصدر المعلومات'), chipGroup('external_mode', ['source_only', 'supplement'], (v) => (v === 'source_only' ? 'المصدر فقط (الافتراضي)' : 'المصدر + معلومات خارجية موسومة'), () => ahead && ahead.look(0)))),
       h('p', { class: 'hint' }, 'تُختار أنواع الأسئلة تلقائيًا بحسب ما يدعمه ملفك فعلًا. وضع الحل (تدريب/اختبار) والمؤقت تختارهما عند بدء الحل.')),
@@ -237,8 +240,26 @@ export async function quizPage(id) {
       liveBar(q.progress.pct),
       h('p', { class: 'muted', id: 'stage' }, STAGES[q.progress.stage] || q.progress.stage || ''),
       q.progress.resumed ? h('div', { class: 'alert info small', id: 'resumed-note', role: 'status' }, 'تابعنا إنشاء هذا الكويز من حيث توقف، والأسئلة التي كُتبت قبل ذلك محفوظة.') : null,
+      liveBox(q),
       progressNote(q.progress),
       h('p', { class: 'small muted', id: 'bg-note' }, browserRun ? 'تستغرق عادةً من دقيقة إلى بضع دقائق. يمكنك التنقل في كويزي أثناءها (ملفاتك، كويزاتك، البطاقات) وسنخبرك حين يجهز. وإن أُغلقت الصفحة أو أعاد الجوال تحميلها، نكمل من حيث توقفنا حين تفتحها.' : 'يمكنك مغادرة الصفحة؛ المعالجة تستمر على الخادم وستجدها في «كويزاتي».'));
+  }
+  // START SOLVING WHILE THE REST IS WRITTEN (Claude): the questions accepted so far are ready to solve; the next ones join the attempt as they come. An attempt
+  // already open on this quiz is continued, never started twice.
+  let liveAtt, liveAsked = false;
+  function liveBox(q) { const L = q.live; if (!L) return null;
+    if (!liveAsked) { liveAsked = true; api('GET', `/api/attempts?quiz_id=${q.id}`).then((l) => { liveAtt = l.find((a) => a.status !== 'submitted' && !a.sim) || null; if (liveAtt) draw().catch(() => {}); }).catch(() => { liveAsked = false; }); }
+    return h('div', { class: 'alert ok', id: 'live-box', role: 'status' }, h('strong', {}, `جاهز الآن ${num(L.ready)} من ${num(L.expected)} سؤالًا. `),
+      liveAtt ? h('a', { class: 'btn small primary', id: 'live-resume', href: `#/attempt/${liveAtt.id}`, style: 'margin-inline-start:.5rem' }, 'تابع محاولتك')
+        : L.can_start ? [h('span', {}, 'ابدأ بها الآن، والباقي ينضم إليك وأنت تحل. '), h('button', { class: 'btn small primary', id: 'live-start', onclick: () => liveDialog(q) }, 'ابدأ الحل الآن')]
+        : h('span', {}, `يظهر زر البدء حين يجهز ${num(L.min)} أسئلة.`)); }
+  function liveDialog(q) { const st = q.settings; const o = { mode: st.mode || 'practice', shuffle: st.shuffle_options !== false };
+    modal((close) => h('div', { id: 'live-dialog' }, h('h2', {}, 'ابدأ الحل الآن'),
+      h('p', { class: 'small muted' }, 'تحل الأسئلة الجاهزة بترتيب كتابتها، وتنضم الأسئلة الجديدة إلى آخر القائمة تلقائيًا حتى يكتمل العدد.'),
+      h('div', { class: 'field' }, h('label', {}, 'الوضع'), h('div', { class: 'chips' }, ['practice', 'exam'].map((m) => h('button', { type: 'button', class: 'chip-btn', id: 'live-mode-' + m, 'aria-pressed': String(o.mode === m), onclick: (e) => { o.mode = m; [...e.target.parentNode.children].forEach((c) => c.setAttribute('aria-pressed', String(c === e.target))); } }, m === 'practice' ? 'تدريب' : 'اختبار')))),
+      h('label', { class: 'row', style: 'cursor:pointer' }, h('input', { type: 'checkbox', checked: o.shuffle, style: 'width:20px;height:20px', onchange: (e) => { o.shuffle = e.target.checked; } }), 'ترتيب الخيارات عشوائيًا'),
+      h('div', { class: 'alert info' }, q.scoring.text),
+      h('div', { class: 'row' }, h('button', { class: 'btn primary', id: 'live-go', onclick: async (e) => { const b = e.currentTarget; b.disabled = true; try { const a = await api('POST', `/api/quizzes/${q.id}/attempts`, { mode: o.mode, shuffle_options: o.shuffle }); close(); location.hash = `#/attempt/${a.id}`; } catch (ex) { b.disabled = false; toast(ex.message, 'bad'); } } }, 'ابدأ'), h('button', { class: 'btn', onclick: close }, 'إلغاء'))));
   }
   // what the student is told while the quiz is being made, besides the step: Claude waits for their permission, the connection is gone, Claude asked for a short wait,
   // or a long step (nothing new for a while is not a page that hangs)
@@ -279,7 +300,7 @@ export async function quizPage(id) {
   function ownerReview(q) { if (!(state.caps?.dev || state.caps?.sim)) return null; const r = q.report || {}, s = r.stats || {}, tm = r.timing || q.timing || {}, R = runsOf(q);
     const sec = (ms) => (ms == null ? '-' : `${num(Math.round(ms / 1000))} ث`), n = (v) => (v == null ? '-' : num(v));
     const rows = [['المطلوب / المسلَّم', `${n(r.requested)} / ${n(r.delivered)}`], ['الوقت الكلي (من أول ضغطة)', sec(R.total)], ['الجولات', R.n > 1 ? `${num(R.n)}: ` + R.hist.map((x) => `${num(x.delivered)} في ${sec(x.total_ms)}`).concat(`${n(r.delivered)} في ${sec(tm.total_ms)}`).join(' ← ') : '1'], ['فهم اللكتشر', sec(tm.analysis_ms)], ['كتابة الأسئلة وفحصها (آخر جولة)', sec(tm.generation_ms)],
-      ['طلبات Claude', n(tm.calls)], ['المسودات', n(s.drafted)], ['رفضها الفحص الثابت', n(s.rejected_validation || 0)], ['رفضها المدقق', n(s.rejected_verifier || 0)], ['تكرار / كشف إجابة', `${n(s.rejected_duplicate || 0)} / ${n(s.rejected_leak || 0)}`],
+      ['نظرة المنسق', q.settings && q.settings.coordinator ? 'تشغيل' : 'إيقاف'], ['طلبات Claude', n(tm.calls)], ['المسودات', n(s.drafted)], ['رفضها الفحص الثابت', n(s.rejected_validation || 0)], ['رفضها المدقق', n(s.rejected_verifier || 0)], ['تكرار / كشف إجابة', `${n(s.rejected_duplicate || 0)} / ${n(s.rejected_leak || 0)}`],
       ['رفض Claude كتابتها', n(s.unwritable || 0)], ['أُصلحت خياراتها', n(s.options_rewritten || 0)], ['أُصلح اقتباسها', n(s.evidence_fixed || 0)], ['خُففت قاعدة كشف الإجابة', s.giveaway_eased ? 'نعم (اللكتشر أصغر من العدد)' : 'لا'], ['أسئلة عليها ملاحظة', n(r.flagged || 0)]];
     const rej = Object.entries(s).filter(([k, v]) => /^rej_/.test(k) && v > 0).sort((a, b) => b[1] - a[1]);
     const drops = (r.dropped || []).filter((d) => d.final && !d.replaced);

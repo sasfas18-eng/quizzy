@@ -54,7 +54,7 @@ const inLecture = (t) => texts.some((x) => E.norm(x).includes(E.norm(t)));
   const aiPlan = E.buildPlan(R.analyse(pages), st(30), null); E.assignForms(aiPlan.slots); const byAi = {};
   aiPlan.slots.forEach((s) => { assert(s.shape && E.AI_FORMS[s.qtype].includes(s.shape) && !s.material, 'an AI slot carries an engine form and no locally mined material'); ((byAi[s.qtype] ||= {})[s.shape] = (byAi[s.qtype][s.shape] || 0) + 1); });
   Object.values(E.AI_FORMS).flat().forEach((f) => assert(!/only student|student a\b|both students|neither student|what exactly is wrong/i.test(f), 'no AI form asks for options about the claim: ' + f));
-  const [sys, prompt] = E.P.generate(aiPlan.slots.slice(0, 3), { d1p1: byRef.d1p1 }, st(30), [], {}); assert(/"shape"/.test(prompt) && /SUGGESTED question form/.test(prompt) && /FORMS \(by type\)/.test(prompt) && /THE OPTIONS ARE LECTURE CONTENT/.test(sys), 'the AI is told the suggested form, the forms of its type and the options rule');
+  const [sys, prompt] = E.P.generate(aiPlan.slots.slice(0, 3), { d1p1: byRef.d1p1 }, st(30), [], {}); assert(/"shape"/.test(prompt) && /SUGGESTED question form/.test(prompt) && /FORMS \(by type, code: form\)/.test(prompt) && /THE OPTIONS ARE LECTURE CONTENT/.test(sys), 'the AI is told the suggested form, the forms of its type and the options rule');
   console.log(`6) AI guidance: ${plan.slots.length} slots shaped, ${deepSlots.filter((s) => s.material).length}/${deepSlots.length} scenario/critical slots with deep material`);
 
   // 7) a form added later joins its identity and the composer uses it (no other change)
