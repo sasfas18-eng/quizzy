@@ -846,16 +846,26 @@ const ownerRules = () => (typeof window !== 'undefined' && window.QZ_OWNER) || n
 /* A LIST UNDER ITS HEADING IS A TAUGHT FACT (our rule beside the owner's reader, which reads every short item alone as a label): «Its divided into 4 parts» +
  * «Fimbria / Infundibulum / Ampulla / Isthmus» are the four parts of the fallopian tube. A real 48-page lecture lost such slides entirely (14 of its 42 text pages:
  * the female organs, the parts of the tube, the external genitalia, the male duct system) and a quiz chased one of them round after round. A heading followed by
- * three or more short items - never an objective, an outline, the references or a credit - is kept for the questions, and a quote from inside it is evidence. */
+ * three or more short items - never an objective, an outline, the references or a credit - is kept for the questions, and a quote from inside it is evidence.
+ * A BULLETED ITEM IS A LIST ITEM AT ANY LENGTH (up to 40 words): a real lecture made of lists had items of seven to nine words and items with their sub-points;
+ * each one broke its list, every list was lost, and 70 of its 180 drafts were thrown away for quoting a line that was not «approved» - and three of its slides
+ * were never asked. */
 const ENUM_META = /\b(objectives?|outline|contents|agenda|references?|bibliography|acknowledg\w*|questions?\??|thank\w*)\b/i;
 const wordsIn = (x) => (String(x).match(/[\p{L}\p{N}]+/gu) || []).length;
+const BULLETED = /^\s*(?:[•▪◦●∙○■□➢➤►▸‣⁃*\-–‒—]|\d{1,2}[.)])\s*\S/u;
 function enumBlocks(O, us) {
-  const listy = (u) => !u.hard_exclusion && u.decision !== 'exclude' && u.category !== 'topic_heading' && wordsIn(u.text) >= 1 && wordsIn(u.text) <= 6;
+  const listy = (u) => { const w = wordsIn(u.text); return !u.hard_exclusion && u.decision !== 'exclude' && u.category !== 'topic_heading' && w >= 1 && (w <= 6 || (w <= 40 && BULLETED.test(u.text))); };
   const out = [];
-  for (let i = 0; i < us.length; i++) { const hd = us[i]; if (hd.category !== 'topic_heading' || hd.decision === 'exclude' || ENUM_META.test(hd.text) || (O.QUESTION_META && O.matches(O.QUESTION_META, hd.text))) continue;
+  const title = (u, i) => i === 0 && wordsIn(u.text) <= 6 && !BULLETED.test(u.text) && !/[.:;?!؟]\s*$/.test(u.text);      // (the slide's own first line, short, no full stop: its title, whatever the rules filed it as - a two-word title read as a claim)
+  for (let i = 0; i < us.length; i++) { const hd = us[i]; if ((hd.category !== 'topic_heading' && !title(hd, i)) || hd.decision === 'exclude' || ENUM_META.test(hd.text) || (O.QUESTION_META && O.matches(O.QUESTION_META, hd.text))) continue;
     let j = i + 1; while (j < us.length && listy(us[j])) j++; if (j - i - 1 >= 3) { out.push(us.slice(i, j)); i = j - 1; } }
   return out;
 }
+/** the lines of a list that only name what follows: its heading, and in a list of two levels («• Parent» over «– its points») each parent followed by its own points -
+ *  read by the writer, never evidence alone (a real lecture of fragments: «• Thick part» was a label over its facts, not a fact) */
+const LIST_MARK = /^\s*([•▪◦●∙○■□➢➤►▸‣⁃*\-–‒—]|\d{1,2}[.)])/u; const markOf = (t) => { const m = LIST_MARK.exec(String(t)); return m ? (/\d/.test(m[1]) ? 'n' : m[1]) : null; };
+function listLabels(bl) { const out = new Set([bl[0].unit_id]), items = bl.slice(1), top = items.map((u) => markOf(u.text)).find(Boolean);
+  items.forEach((u, i) => { const m = markOf(u.text), n = i + 1 < items.length ? markOf(items[i + 1].text) : null; if (m && m === top && n && n !== top) out.add(u.unit_id); }); return out; }
 const CTX_MARK = '\u27e6context\u27e7 ';      // (see readForAI: a heading or label the writer reads but never quotes)
 const aiText = (O, us) => us.filter((u) => u.decision !== 'exclude').map((u) => String(u.category === 'topic_heading' ? O.cleanLead(u.text) : u.text).trim()).filter(Boolean).join('\n');
 const rKeyOf = (src) => 'rcache_' + hash53(READ_V + '|' + src.pages.map((p) => p.ref + '\u0001' + p.text).join('\u0002'));
@@ -882,17 +892,21 @@ async function readForAI(src) {
     if (complete) { try { await putDoc(key, { kind: 'rcache', id: key, v: READ_V, decisions: decided, at: nowS() }); const all = (await listKind('rcache')).sort((x, y) => (y.at || 0) - (x.at || 0)); for (const x of all.slice(20)) await delDoc(x.id); } catch (_) { /* optimisation only */ } }
     done(decided); READING.delete(key);
   }
-  report = O.makeReport('lecture', report.units.map((u) => (decided[u.unit_id] ? { ...u, decision: decided[u.unit_id], category: 'semantic_review' } : u)), report.warnings);
+  // A SLIDE'S HEADING STAYS ITS HEADING: Claude's reading may put a heading out («not a fact»), and the writer then lost what the slide is about and the list under it
+  // (a real lecture lost every heading this way, and with them every list of the lecture). A heading is context - read by the writer, never evidence - whatever is decided.
+  report = O.makeReport('lecture', report.units.map((u) => { const d = decided[u.unit_id]; if (!d || (d === 'exclude' && u.category === 'topic_heading' && !u.hard_exclusion)) return u; return { ...u, decision: d, category: 'semantic_review' }; }), report.warnings);
   const counts = report.counts(); const byNo = new Map();
   report.units.forEach((u) => { if (!byNo.has(u.page)) byNo.set(u.page, []); byNo.get(u.page).push(u); });
   const fin = new Map(report.units.map((u) => [u.unit_id, u])); const by0 = new Map(); report0.units.forEach((u) => { if (!by0.has(u.page)) by0.set(u.page, []); by0.get(u.page).push(u); });
-  const enums = new Map(); by0.forEach((us, n) => { const bl = enumBlocks(O, us).filter((b) => b.every((u) => (fin.get(u.unit_id) || u).decision !== 'exclude')); if (bl.length) enums.set(n, bl); });      // a list Claude put out (not lecture content) stays out
+  // a list Claude put out (not lecture content) stays out; the items of a list it put out leave only themselves (more than half of the items out: the whole list is out)
+  const finOut = (u) => (fin.get(u.unit_id) || u).decision === 'exclude';
+  const enums = new Map(); by0.forEach((us, n) => { const bl = enumBlocks(O, us).map((b) => { const items = b.slice(1), out = items.filter(finOut).length; return finOut(b[0]) || out * 2 > items.length ? null : [b[0], ...items.filter((u) => !finOut(u))]; }).filter((b) => b && b.length >= 4); if (bl.length) enums.set(n, bl); });
   const hasFig = (p) => !!(p.fig && p.fig.length);
   const kept = src.pages.map((p, i) => { const us = byNo.get(i + 1) || []; if (!us.some((u) => u.decision === 'include') && !enums.has(i + 1) && !hasFig(p)) return null; return withFig({ ...p, text: aiText(O, us) }); }).filter(Boolean);
   // WHAT THE WRITER MAY QUOTE: the pages keep their headings and labels (they tell what a slide is about), but only a taught sentence, a line of a list, or a line read in
   // the slide's picture passes the check below. Unmarked, Claude quoted the headings and labels too: a real 50-question quiz («7-CVS 2») lost 58 of its 190 drafts to
   // «the quote is not from an approved part» - each a written question thrown away and written again. The writer's copy of a page marks those lines (the check is unchanged)
-  const inEnum = new Set([...enums.values()].flat(2).map((u) => u.unit_id));
+  const labels = new Set([...enums.values()].flat().flatMap((b) => [...listLabels(b)])), inEnum = new Set([...enums.values()].flat(2).map((u) => u.unit_id).filter((x) => !labels.has(x)));
   const writer = {}; src.pages.forEach((p, i) => { const us = byNo.get(i + 1) || []; if (!us.length) return;
     const t = us.filter((u) => u.decision !== 'exclude').map((u) => { const x = String(u.category === 'topic_heading' ? O.cleanLead(u.text) : u.text).trim(); const short = u.decision === 'context' && u.category !== 'topic_heading' && (String(u.text).match(/[\p{L}\p{N}]+/gu) || []).length <= 3;      /* (a short label may end a sentence the slide broke in two: the check takes it inside a quote) */
       return x && u.decision !== 'include' && !inEnum.has(u.unit_id) && !short ? CTX_MARK + x : x; }).filter(Boolean).join('\n');
@@ -914,7 +928,9 @@ async function readForAI(src) {
       for (let j = i; j < Math.min(us.length, i + 6) && passable(us[j]); j++) { const x = sq(us[j].text); segs.push([t.length, t.length + x.length, us[j].decision === 'include']); t += x;
         const k = t.indexOf(q); if (k < 0) continue; const inc = segs.reduce((n, [a, b, ok]) => n + (ok ? Math.max(0, Math.min(b, k + q.length) - Math.max(a, k)) : 0), 0); if (inc >= 0.7 * q.length) return true; } }
     const unNum = (x) => sq(String(x).replace(/(^|\s)(\d{1,2}[.)]|[•▪◦●\-–])(?=\s)/g, ' '));      // a list's own numbering and bullets are not part of what it says
-    for (const bl of enums.get(pageNo) || []) { const t = bl.map((u) => unNum(u.category === 'topic_heading' ? O.cleanLead(u.text) : u.text)).join(''); const qq = unNum(quote); if (qq.length >= 8 && t.includes(qq)) return true; }
+    for (const bl of enums.get(pageNo) || []) { const lab = listLabels(bl), parts = bl.map((u) => unNum(u.category === 'topic_heading' ? O.cleanLead(u.text) : u.text)), t = parts.join(''), qq = unNum(quote); if (qq.length < 8) continue;
+      const spans = []; let a = 0; parts.forEach((x, i) => { if (!lab.has(bl[i].unit_id)) spans.push([a, a + x.length]); a += x.length; });
+      for (let k = t.indexOf(qq); k >= 0; k = t.indexOf(qq, k + 1)) if (spans.some(([x, y]) => Math.min(y, k + qq.length) > Math.max(x, k))) return true; }      // (into an item: the list's heading or a label over its points alone is never evidence)
     return false; };
   const check = (c) => { if (O.matches(O.QUESTION_META, c.stem)) return 'السؤال عن بيانات العرض أو أهداف المحاضرة، لا عن محتواها (قواعد قراءة المحاضرة).';
     for (const e of c.evidence || []) if (!inApproved(noOf[e.page], e.quote)) return 'الاقتباس ليس من جزء معتمد للأسئلة (عنوان أو هدف أو بيانات محاضر أو جزء غير محسوم). استشهد بجملة تعليمية من الصفحة.';
@@ -1172,6 +1188,26 @@ function coverageFor(analysis,pages,acc){
   const keys=[...names.keys()], at=keys.map((k,i)=>done.has(k)?i:-1).filter(i=>i>=0),edge=Math.max(1,Math.round(keys.length/10));
   return {basis:native?'headings':'objectives',covered:done.size,total:names.size,missing:keys.filter(k=>!done.has(k)).map(k=>names.get(k)),spread:at.length>=2&&at[0]<edge&&at.at(-1)>=keys.length-edge&&at.every((v,i)=>!i||v-at[i-1]<=Math.max(2,Math.ceil(keys.length/4)))};
 }
+/* THE LECTURE'S OWN QUESTIONS (E.lectureQuestions: a «Clicker Question» slide with its options and its «Answer» slide): they go into the quiz as the lecturer asked
+ * them, each on the slot of the plan aimed at its slides (a new slot when there is none). Their quotes pass the owner's rules like every question's (a quote out of an
+ * approved part is left out; none left, no question); the structural checks are the owner's and the engine's. A cue the checks see in them (the key named in the stem,
+ * the longest option) is the lecturer's own wording: kept, and flagged. */
+const LQ_HARD = new Set(['stem_short', 'options_count', 'key_invalid', 'options_duplicate', 'all_none_above', 'meta_options', 'no_evidence', 'evidence_not_found', 'evidence_out_of_scope', 'explanation_missing', 'language_mismatch', 'source_meta', 'cross_field_import', 'external_not_allowed']);
+function lectureSeeds(found, src, read, q) {
+  const O = ownerRules(), text = Object.fromEntries(src.pages.map((p) => [p.ref, p.text])), st = q.settings || {}, plan = q.plan || {}, slots = plan.slots || [], pool = plan.pool || [], ps = (q.analysis && q.analysis.page_sections) || {};
+  const ctx = { pages: text, field: st.field, language: st.language, allowExternal: st.external_mode === 'supplement', sourceAr: E.arRatio(src.pages.slice(0, 10).map((p) => p.text).join(' ')) > .4 };
+  const used = new Set(), seen = { stems: new Set() }, out = []; let next = Math.max(0, ...slots.map((s) => +s.slot || 0));
+  for (const s of found || []) {
+    const evidence = s.evidence.filter((e) => text[e.page] != null && (!read.check || !read.check({ stem: s.stem, evidence: [e] }))); if (!evidence.length) continue;
+    const pg = new Set([s.q_page, s.a_page]), sl = slots.find((x) => !used.has(x.slot) && (x.pages || []).length && x.pages.every((r) => pg.has(r)));
+    const o = sl ? null : pool.find((x) => (x.pages || []).some((r) => pg.has(r)));
+    const c = { slot: sl ? sl.slot : ++next, qtype: 'basic_recall', task: sl ? sl.task : null, objective: sl ? sl.objective : (o ? o.statement : s.stem), objective_id: sl ? sl.objective_id : (o ? o.id : null), section_key: sl ? sl.section_key || '' : (o ? o.section || '' : ps[s.q_page] || ''),
+      difficulty: sl ? sl.difficulty : 'easy', stem: s.stem, options: s.options.slice(), correct_index: s.correct_index, evidence, explanation: s.explanation, purpose: '', form: null, from_lecture: true, seed_pages: [...pg] };      // (no purpose text: the duplicate check compares the drafts' purposes, and the stem is already compared)
+    if (O && O.questionProblem(c, text, seen)) continue;
+    const iss = E.validateQ(c, ctx); if (iss.some((x) => LQ_HARD.has(x.code))) continue;
+    c.issues = iss.map((x) => ({ ...x, severity: 'minor' })); if (sl) used.add(sl.slot); out.push(c); }
+  return out;
+}
 async function jobGenerate(id) {
   const q = await getDoc(K.quiz(id)); if (!q) { JOBS.delete(id); return; } jobSet(id, { stage: 'drafting', pct: PREP }); let fb=null, ck=null, liveOff=null, finalAccepted=null, runDiag=null, autoMore=false, diagRun=null, diagSrc=null, diagReqs=null;const previous=q.status==='generating'&&q.report?.can_complete&&q.questions?.length?q.report:null;const history=(q.report?.run_diagnostics?.history||[]).slice(-7);if(q.report?.delivered!=null)history.push({delivered:q.report.delivered,total_ms:q.report?.timing?.total_ms??null,drafted:q.report?.stats?.drafted??null,calls:q.report?.timing?.calls??null,stop:q.report?.run_diagnostics?.stop||null,eased:!!q.report?.stats?.giveaway_eased});      // (each earlier run of this quiz, for the owner's report: its time, drafts, requests and why it stopped)
   try {
@@ -1185,8 +1221,8 @@ async function jobGenerate(id) {
     const labelOf = (r) => { const p = src.pages.find((x) => x.ref === r); return p ? { doc_id: p.doc_id, doc_title: p.doc_title, page: p.page_no, page_no: p.page_no, ref: r } : { ref: r }; };
     const had = new Map((q.questions || []).map((x) => [x.stem, x]));      // COMPLETING a quiz (its first run was cut short): the questions it already has stay exactly as they were - ids, options, attempts
     return acc.map((c, i) => { const was = had.get(c.stem); if (was) return { ...was, position: i + 1 }; const [opts, key] = assignOptions(c, pos[i], rnd); const ev = c.evidence.map((e) => ({ ...e, ...labelOf(e.page) })); const minor = (c.issues || []).filter((x) => x.severity === 'minor');
-      return { id: rid(), position: i + 1, form: c.form || null, qtype: c.qtype, type_label: E.QT[c.qtype][0], task: c.task, objective: c.objective, difficulty: c.difficulty, stem: c.stem, options: opts, correct_option_id: key, explanation: c.explanation, ...(c.key_point ? { key_point: c.key_point } : {}), purpose: c.purpose,
-        source_pages: [...new Set(ev.map((e) => e.page_no).filter(Boolean))].sort((a, b) => a - b), evidence: ev, version: 1, review_status: minor.length ? 'flagged' : 'machine_verified', validation: { issues: c.issues || [], verified: { static: true, blind_solver: !rules }, objective_id: c.objective_id, ...(c.ai_form ? { ai_form: c.ai_form } : {}) }, prompt_version: rules || c.local ? 'rules-1.0' : 'web-p1.0' }; }); };
+      return { id: rid(), position: i + 1, form: c.form || null, qtype: c.qtype, type_label: E.QT[c.qtype][0], task: c.task, objective: c.objective, difficulty: c.difficulty, stem: c.stem, options: opts, correct_option_id: key, explanation: c.explanation, ...(c.key_point ? { key_point: c.key_point } : {}), purpose: c.purpose, ...(c.from_lecture ? { from_lecture: true } : {}),
+        source_pages: [...new Set(ev.map((e) => e.page_no).filter(Boolean))].sort((a, b) => a - b), evidence: ev, version: 1, review_status: minor.length ? 'flagged' : 'machine_verified', validation: { issues: c.issues || [], verified: { static: true, blind_solver: !rules && !c.from_lecture, ...(c.from_lecture ? { lecture_key: true } : {}) }, objective_id: c.objective_id, ...(c.ai_form ? { ai_form: c.ai_form } : {}) }, prompt_version: rules || c.local ? 'rules-1.0' : 'web-p1.0' }; }); };
     let resume = []; if (!rules) { try { const c0 = await getDoc(K.ckpt(id)); if (c0 && c0.sig === sig && Array.isArray(c0.accepted)) resume = c0.accepted; } catch (_) { /* none kept */ } ck = checkpointer(id, sig); }
     const f0 = Math.min(0.9, resume.length / Math.max(1, want)); const prog = (s, p) => jobSet(id, { stage: s, pct: genPct(f0 + (p / 100) * (1 - f0)) });      // (resumed: the bar goes on from where it was)
     // what the quizzes so far taught about the forms in lectures like this one (the development track: the profile shipped with the app + this account's own)
@@ -1205,7 +1241,7 @@ async function jobGenerate(id) {
     const admit=()=>{const code=stop();if(code){diag.stop=code;throw Object.assign(new Error(code),{code});}};
     const tracked=Object.create(llm);tracked.repairWeakOptions=CFG.repairWeakOptions!==false;tracked.json=async(task,sys,pr,opt)=>{admit();const start=Date.now();const z=stages[task]||=( {calls:0,errors:0,total_ms:0,max_ms:0} );z.calls++;
       try{return await llm.json(task,sys,pr,{...(opt||{}),admit});}catch(e){z.errors++;throw e;}finally{const d=Date.now()-start;z.total_ms+=d;z.max_ms=Math.max(z.max_ms,d);}};
-    const res = rules ? await E.rules.generate(q.plan, src.pages, q.settings, prog) : await E.generateToCount(AI_ONLY?tracked:llm, q.plan, src.pages, q.settings, prog, { onRequest, pinned: (c) => LIVE_STARTED.has(id) && !!q.live && (q.questions || []).some((x) => x.stem === c.stem), refusedPrior: q.refused_memo && q.refused_memo.sig === sig ? q.refused_memo : null, onRefusedNote: (oid, qtype, out) => { if (!q.refused_memo || q.refused_memo.sig !== sig) q.refused_memo = { sig, types: {}, exhausted: [] }; const m = q.refused_memo; if (qtype) { const ts = (m.types[oid] ||= []); if (!ts.includes(qtype)) ts.push(qtype); } if (out && !m.exhausted.includes(oid)) m.exhausted.push(oid); }, concurrency: H.genConcurrency || H.concurrency || 1, extraLanes: H.concurrency || 1, served: H.served || 0, pipeline:AI_ONLY && CFG.quizPipeline!==false,stopReason:AI_ONLY?stop:null,event:AI_ONLY?(slot,reason)=>{if(events.length<400)events.push([slot,String(reason).slice(0,42),Date.now()-startGen]);}:null,checkWaitMs: H.served && H.served <= 3 ? 6000 : 0,      /* an account that answers two at once: the checks of two batches in one request (half the check requests; nothing waits longer, the line is full) */ evidenceCheck: read.check, evidenceFix: read.fix || null, giveOK: !!(resume.length && q.report?.stats?.giveaway_eased),      /* (a run that goes on from one that had to ease the giveaway rule starts eased) */ writerText: read.writer || null, budgetMs: AI_ONLY ? 0 : Math.max(25000, 70000 - (q.timing && q.timing.t0 ? Date.now() - q.timing.t0 : 0)), until: AI_ONLY ? quizDeadline(q) : null, hardUntil: AI_ONLY ? quizDeadline(q, hardMs) : null, topupRounds: AI_ONLY ? 8 : 1, aiOnly: AI_ONLY, sectionPages: secPagesOf(q.analysis, src.pages), pageSection: q.analysis.page_sections || {}, shape: (slots, prior) => E.assignForms(slots, prior, guide), resume, checkpoint: ck ? (list) => { ck.put(list); if (live) live(list); } : null });      // Claude only: what is missing is written by Claude in a further round, never filled locally
+    const res = rules ? await E.rules.generate(q.plan, src.pages, q.settings, prog) : await E.generateToCount(AI_ONLY?tracked:llm, q.plan, src.pages, q.settings, prog, { onRequest, pinned: (c) => LIVE_STARTED.has(id) && !!q.live && (q.questions || []).some((x) => x.stem === c.stem), refusedPrior: q.refused_memo && q.refused_memo.sig === sig ? q.refused_memo : null, onRefusedNote: (oid, qtype, out) => { if (!q.refused_memo || q.refused_memo.sig !== sig) q.refused_memo = { sig, types: {}, exhausted: [] }; const m = q.refused_memo; if (qtype) { const ts = (m.types[oid] ||= []); if (!ts.includes(qtype)) ts.push(qtype); } if (out && !m.exhausted.includes(oid)) m.exhausted.push(oid); }, concurrency: H.genConcurrency || H.concurrency || 1, extraLanes: H.concurrency || 1, served: H.served || 0, pipeline:AI_ONLY && CFG.quizPipeline!==false,stopReason:AI_ONLY?stop:null,event:AI_ONLY?(slot,reason)=>{if(events.length<400)events.push([slot,String(reason).slice(0,42),Date.now()-startGen]);}:null,checkWaitMs: H.served && H.served <= 3 ? 6000 : 0,      /* an account that answers two at once: the checks of two batches in one request (half the check requests; nothing waits longer, the line is full) */ evidenceCheck: read.check, evidenceFix: read.fix || null, giveOK: !!(resume.length && q.report?.stats?.giveaway_eased),      /* (a run that goes on from one that had to ease the giveaway rule starts eased) */ writerText: read.writer || null, budgetMs: AI_ONLY ? 0 : Math.max(25000, 70000 - (q.timing && q.timing.t0 ? Date.now() - q.timing.t0 : 0)), until: AI_ONLY ? quizDeadline(q) : null, hardUntil: AI_ONLY ? quizDeadline(q, hardMs) : null, topupRounds: AI_ONLY ? 8 : 1, aiOnly: AI_ONLY, sectionPages: secPagesOf(q.analysis, src.pages), pageSection: q.analysis.page_sections || {}, shape: (slots, prior) => E.assignForms(slots, prior, guide), resume, seed: rules || !E.lectureQuestions ? [] : lectureSeeds(E.lectureQuestions(src0.pages), src, read, q), checkpoint: ck ? (list) => { ck.put(list); if (live) live(list); } : null });      // Claude only: what is missing is written by Claude in a further round, never filled locally
     if (liveOff) await liveOff();
     if (!rules && res.outcomes && res.outcomes.length) learnFrom(res.outcomes, dens, { id: (q.settings.sources[0] || {}).document_id, title: (src.pages[0] || {}).doc_title }).catch(() => { /* the learning never stands in a quiz's way */ });      // every quiz teaches the forms (first attempts only)
     if (!rules && !res.accepted.length && AI_ONLY) { const bad = (res.dropped || []).find((d) => (d.reasons || []).some((r) => /^خطأ في خدمة التوليد/.test(r)));      // nothing usable from Claude: say why (no local quiz)

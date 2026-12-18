@@ -15,6 +15,7 @@
 //  9) a visitor whom claude.ai gives no Claude on someone else's page is told the way (their own copy) up front or at the first refusal
 // 10) the owner of a copy has everything in their account; the development track stays the author's
 const { chromium } = require('playwright'); const http = require('http'), fs = require('fs'), path = require('path'); const assert = require('assert');
+const until = async (p, fn, arg, ms) => { const t0 = Date.now(); for (;;) { if (await p.evaluate(fn, arg)) return; if (Date.now() - t0 > ms) throw new Error('timed out after ' + ms + ' ms'); await p.waitForTimeout(250); } };      // (waitForFunction never awaits an async check: it took the promise as «true» at once)
 const dist = process.argv[2]; const PDF = path.join(dist, 'corpus', 'cardiac.pdf');
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2', '.pdf': 'application/pdf' };
 const srv = http.createServer((q, r) => { let f = path.join(dist, decodeURIComponent(q.url.split('?')[0])); if (f.endsWith('/')) f += 'index.html'; fs.readFile(f, (e, d) => { if (e) { r.writeHead(404); r.end(); } else { r.writeHead(200, { 'Content-Type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(d); } }); });
@@ -113,7 +114,7 @@ const quizId = (p) => p.evaluate(() => (location.hash.match(/#\/quiz\/(\w+)/) ||
   await p.goto('http://localhost:8806/?viewer&perm=prompt&norequest&s=8#/files'); await p.waitForSelector('tbody tr a.fquiz', { timeout: 20000 });      // (a new query: a real reload, the permission asked again)
   await toNewQuiz(p, 10); await p.click('#create-quiz'); await p.waitForSelector('#consent-note', { timeout: 30000 }); const id8 = await quizId(p);
   await p.evaluate(async (i) => { await fetch('/api/quizzes/' + i, { method: 'DELETE' }); location.hash = '#/quizzes'; }, id8); await p.evaluate(() => window.__allow());
-  await p.waitForFunction(async (i) => !(await (await fetch('/api/quizzes')).json()).some((x) => x.id === i), id8, { timeout: 20000 }); await p.waitForTimeout(4000);      // its job ends meanwhile
+  await until(p, async (i) => !(await (await fetch('/api/quizzes')).json()).some((x) => x.id === i), id8, 20000); await p.waitForTimeout(4000);      // its job ends meanwhile
   await p.reload(); await p.waitForSelector('h1', { timeout: 20000 });
   const left = await p.evaluate(async (i) => (await (await fetch('/api/quizzes')).json()).some((x) => x.id === i), id8); assert(!left, 'the deleted quiz did not come back');
   console.log('8) a quiz deleted while it was being made stayed deleted after its job ended and the page was reloaded');

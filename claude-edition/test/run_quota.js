@@ -3,6 +3,7 @@
 // 1) from the very first request: no minutes of silent retrying - within seconds the page says the quota ran out, and offers to try again later;
 // 2) in the middle of the writing: what Claude already wrote and checked is the quiz, and the page says so; the time it took is shown.
 const { chromium } = require('playwright'); const http = require('http'), fs = require('fs'), path = require('path'); const assert = require('assert');
+const until = async (p, fn, arg, ms) => { const t0 = Date.now(); for (;;) { if (await p.evaluate(fn, arg)) return; if (Date.now() - t0 > ms) throw new Error('timed out after ' + ms + ' ms'); await p.waitForTimeout(250); } };      // (waitForFunction never awaits an async check: it took the promise as «true» at once)
 const [dist, pdf] = process.argv.slice(2); const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2' };
 const srv = http.createServer((q, r) => { let f = path.join(dist, decodeURIComponent(q.url.split('?')[0])); if (f.endsWith('/')) f += 'index.html'; fs.readFile(f, (e, d) => { if (e) { r.writeHead(404); r.end(); } else { r.writeHead(200, { 'Content-Type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(d); } }); });
 async function run(b, query) {
@@ -36,7 +37,7 @@ async function run(b, query) {
     const att = await p.evaluate(async (i) => { const a = await (await fetch('/api/quizzes/' + i + '/attempts', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: 'practice' }) })).json(); return a; }, id);
     await p.goto(`http://localhost:8796/?quotaback#/quiz/${id}`); await p.waitForSelector('#complete-quiz', { timeout: 20000 }); await p.click('#complete-quiz');
     await p.waitForSelector('h2:has-text("جاهز للحل")', { timeout: 90000 });
-    await p.waitForFunction(async (i) => { const q = await (await fetch('/api/quizzes/' + i)).json(); return q.status === 'ready' && !q.job && (await (await fetch('/api/quizzes/' + i + '/questions')).json()).length >= 10; }, id, { timeout: 60000, polling: 500 }).catch(async(e)=>{const d=await p.evaluate(async(id)=>await(await fetch('/api/quizzes/'+id+'/diagnostics')).json(),id);throw new Error('quota completion timed out: '+JSON.stringify(d)+'; '+e.message);});      // (the heading is there before the completion ends: wait for the job itself)
+    await until(p, async (i) => { const q = await (await fetch('/api/quizzes/' + i)).json(); return q.status === 'ready' && !q.job && (await (await fetch('/api/quizzes/' + i + '/questions')).json()).length >= 10; }, id, 60000).catch(async(e)=>{const d=await p.evaluate(async(id)=>await(await fetch('/api/quizzes/'+id+'/diagnostics')).json(),id);throw new Error('quota completion timed out: '+JSON.stringify(d)+'; '+e.message);});      // (the heading is there before the completion ends: wait for the job itself)
     const qs1 = await p.evaluate(async (i) => (await (await fetch('/api/quizzes/' + i + '/questions')).json()), id);
     assert.strictEqual(qs1.length, 10, 'completed to the count: ' + qs1.length); const ids1 = new Set(qs1.map((x) => x.id)); assert(qs0.every((x) => ids1.has(x.id)), 'the questions it had are kept as they were');
     assert.strictEqual(await p.locator('#quota-note').count(), 0, 'no quota note once complete');

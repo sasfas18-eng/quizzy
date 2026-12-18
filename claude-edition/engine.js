@@ -1609,6 +1609,35 @@ const EXTRA_SHARE = 0.15;
 const TOPUP_ROUNDS = 1;
 /** the slides whose own text is their title and whose picture gave only short labels (no line of five words): a diagram, nothing a question can be asked from
  *  without the picture - not chased by the quiz, and not counted among the lecture's sections in its coverage */
+// THE LECTURE'S OWN QUESTIONS (a «Clicker Question», a quiz slide): the lecturer's question with its options A-D on a slide, and its answer on the same slide or on
+// the next one («Correct Answer: B. …» and why). A real lecture had two; the plan gave the question slide and the answer slide a slot each, Claude refused the
+// question slide every time («the page states no answer»: 12 refusals) and wrote the answer's fact twice. The lecturer's question is the closest thing to the exam:
+// it is taken as it is - its stem, its options, its key from the answer slide, the answer slide's reason as its explanation, both slides as its evidence.
+const LQ_HEAD = /^(?:clicker|(?:pop\s+)?quiz|questions?|check(?:point)?|check your understanding|knowledge check|test yourself|self[- ]?(?:check|assessment)|practice|review questions?|سؤال|اختبر نفسك)\b/i;
+const LQ_OPT = /^\(?([A-Ea-e])[.)]\s+(\S.*)$/;
+const LQ_AHEAD = /^(?:answers?|correct answer|rationale|الإجابة|الجواب)\b[^.?!]{0,25}$/i;      // the answer slide's own heading («Answer (continued)»)
+const lqAnswer = (line) => { const m = /^(?:the\s+)?(?:correct\s+)?answer(?:\s+is)?\s*[:：\-–]?\s*\(?|^(?:الإجابة|الجواب)(?:\s+الصحيحة)?\s*[:：\-–]?\s*\(?/i.exec(line); if (!m) return null;
+  const r = line.slice(m[0].length), x = /^([A-E])(?![\p{L}\p{N}])[.)]?\s*(.*)$/u.exec(r); return x ? { idx: 'ABCDE'.indexOf(x[1]), named: x[2].trim() } : null; };      // (the letter in capitals: «answer is a …» is a sentence)
+function lectureQuestions(pagesList) {
+  const lines = (p) => String((p && p.text) || '').split('\n').map((x) => x.trim()).filter(Boolean), same = (a, b) => { const x = norm(a), y = norm(b); return !!x && !!y && (x === y || x.includes(y) || y.includes(x)); };
+  const out = [];
+  for (let i = 0; i < (pagesList || []).length; i++) { const L = lines(pagesList[i]); const k = L.findIndex((x) => { const m = LQ_OPT.exec(x); return m && m[1].toUpperCase() === 'A'; }); if (k < 1) continue;
+    const opts = []; let j = k; for (; j < L.length; j++) { const m = LQ_OPT.exec(L[j]); if (!m || m[1].toUpperCase() !== 'ABCDE'[opts.length]) break; opts.push(m[2].trim()); }
+    if (opts.length < 4 || opts.length > 5) continue;
+    const titled = (x) => { const w = x.match(/\p{L}+/gu) || []; return w.length >= 1 && w.length <= 6 && !/[.?!:؟]$/.test(x) && w.every((y) => y.length < 4 || /^\p{Lu}/u.test(y)); };      // («Case Study 2»: the slide's title, not the question)
+    const head = L.slice(0, k), stemL = head.length > 1 && (LQ_HEAD.test(head[0]) || titled(head[0])) ? head.slice(1) : head, stem = stemL.join(' ').replace(/\s+/g, ' ').trim(); if (stem.length < 15) continue;
+    let ans = null; const look = [[i, L.slice(j)]]; if (i + 1 < pagesList.length) look.push([i + 1, lines(pagesList[i + 1])]);
+    for (const [pi, LL] of look) { for (let a = 0; a < LL.length; a++) { const m = lqAnswer(LL[a]); if (!m) continue; if (m.idx < 0 || m.idx >= opts.length || (m.named && !same(m.named, opts[m.idx]))) break;
+        const why = LL.slice(a + 1).filter((x) => !LQ_AHEAD.test(x) && !LQ_OPT.test(x)); ans = { page: pagesList[pi].ref, idx: m.idx, line: LL[a], why }; break; }
+      if (ans) break; }
+    if (!ans) continue;
+    let options = opts.slice(), ci = ans.idx; if (options.length === 5) { const drop = ci === 4 ? 3 : 4; options.splice(drop, 1); if (drop < ci) ci--; }      // (four options in a quiz: a fifth distractor is left out)
+    const why = ans.why.join(' ').replace(/\s+/g, ' ').trim(), ar = arRatio(stem) > .3;
+    const said = ar ? `إجابة المحاضرة: ${options[ci]}.` : `The lecture's answer: ${options[ci]}.`, explanation = why.length >= 20 ? `${said} ${/[.!?؟]$/.test(why) ? why : why + '.'}` : (ar ? `هذا سؤال المحاضرة نفسها، وجوابها فيه: ${options[ci]}.` : `The lecture gives the answer to its own question: ${options[ci]}.`);      // (the answer slide's reason does not always name the answer)
+    const evidence = [{ page: pagesList[i].ref, quote: stem }, { page: ans.page, quote: why.length >= 20 ? ans.why[0] : ans.line }];      // (the whole stem: a question the slide wrapped onto two lines is quoted whole)
+    out.push({ q_page: pagesList[i].ref, a_page: ans.page, stem: /[.?!:؟…_]$/.test(stem) ? stem : stem + '.', options, correct_index: ci, explanation, evidence }); }
+  return out;
+}
 function labelOnlyPages(pagesList) { const words = (l) => (String(l || '').match(/\p{L}+/gu) || []).length;
   return new Set((pagesList || []).filter((p) => { const fig = Array.isArray(p.fig) ? p.fig.map((x) => String(x).trim()).filter(Boolean) : []; if (!fig.length) return false; const fs = new Set(fig);
     const own = String(p.text || '').split('\n').map((x) => x.trim()).filter((x) => x && !fs.has(x)).slice(1); return !own.some((l) => words(l) >= 3) && fig.every((l) => words(l) < 5); }).map((p) => p.ref)); }
@@ -1619,7 +1648,11 @@ async function generateToCount(llm, plan, pagesList, st, progress, opts = {}) {
   const want = plan.requested || plan.slots.length; const tries = {};
   // RESUMING A QUIZ (its page was closed or reloaded while it was being made - a phone does that to a page left in the background): the questions the interrupted run
   // had already written and checked are kept, their slots are not written again, and only what is still missing is asked
-  const prior = (opts.resume || []).filter((c) => c && c.stem && Array.isArray(c.options) && Array.isArray(c.evidence)); const plan0 = plan;      // plan0: the whole plan (what the coverage is measured on)
+  const okC = (c) => c && c.stem && Array.isArray(c.options) && Array.isArray(c.evidence), resumed = (opts.resume || []).filter(okC);
+  // THE LECTURE'S OWN QUESTIONS (opts.seed, see lectureQuestions) are taken like questions already written: their slots are not written again, the new drafts are
+  // checked against them (a draft asking the same is a duplicate), and they are kept first. A resumed run already has them.
+  const seeds = (opts.seed || []).filter(okC).filter((c) => !resumed.some((r) => norm(r.stem) === norm(c.stem)));
+  const prior = resumed.concat(seeds); const plan0 = plan;      // plan0: the whole plan (what the coverage is measured on)
   if (prior.length) { const done = new Set(prior.map((c) => c.slot)); plan = { ...plan, slots: plan.slots.filter((s) => !done.has(s.slot)) }; }
   // ...and only as many of its slots as the missing questions need (a margin for what the checks refuse), the sections the kept questions do not reach first: a
   // real quiz resumed with 47 of 50 wrote 40 drafts - every slot of the plan still open - for its last 3 questions
@@ -1651,6 +1684,9 @@ async function generateToCount(llm, plan, pagesList, st, progress, opts = {}) {
   // short bullet points of its OWN text (a list of parts) is not concerned: the rule is on lines read from a picture.
   const labelOnly = labelOnlyPages(pagesList);
   const skip = new Set(pool.filter((o) => (o.pages || []).length && o.pages.every((r) => labelOnly.has(r))).map((o) => o.id));
+  // the slides of the lecture's own questions are asked by them: what is aimed at those slides only is not asked again (the question slide alone was refused 12 times
+  // in a real quiz - «no answer on this page» - and its answer slide gave two more questions on the same fact)
+  { const sp = new Set(prior.filter((c) => c.from_lecture).flatMap((c) => c.seed_pages || (c.evidence || []).map((e) => e.page))); if (sp.size) pool.forEach((o) => { if ((o.pages || []).length && o.pages.every((r) => sp.has(r))) skip.add(o.id); }); }
   const diagramSec = new Set([...new Set(pool.map((o) => o.section || '').filter(Boolean))].filter((k) => pool.filter((o) => (o.section || '') === k).every((o) => skip.has(o.id))));
   const target = new Set(plan0.slots.map((s) => s.section_key || secOfObj[s.objective_id] || '').filter((k) => k && !diagramSec.has(k)));
   // A SECTION IS COVERED BY A QUESTION THAT QUOTES IT: the sections of the pages a question quotes - where its fact really is - not the section it was asked for (a
@@ -1726,7 +1762,7 @@ async function generateToCount(llm, plan, pagesList, st, progress, opts = {}) {
   const hardUntil = () => (opts.hardUntil ? opts.hardUntil() : 0);      // never past this (Claude only): a quiz that cannot finish is delivered as it is, never left waiting
   const first = await generate(llm, extra.length ? { ...plan, slots: plan.slots.concat(extra) } : plan, pagesList, st, progress, { ...opts, want: left, base: prior, refill, pipeline: !!opts.pipeline, deadline: until, hardDeadline: hardUntil });
   const roundMs = Date.now() - tRound; const budget = opts.budgetMs || 0;      // a further AI round only when it still fits the time the student is promised; otherwise the rest is finished locally
-  const all = { accepted: prior.concat(first.accepted), dropped: first.dropped.slice(), stats: { ...first.stats, topup_rounds: 0, asked_extra: extra.length, ...(prior.length ? { resumed_with: prior.length } : {}) }, outcomes: (first.outcomes || []).slice() };
+  const all = { accepted: prior.concat(first.accepted), dropped: first.dropped.slice(), stats: { ...first.stats, topup_rounds: 0, asked_extra: extra.length, ...(resumed.length ? { resumed_with: resumed.length } : {}), ...(seeds.length ? { lecture_questions: seeds.length } : {}) }, outcomes: (first.outcomes || []).slice() };
   const down = (r) => r.dropped.length > 0 && r.accepted.length === 0 && r.dropped.every((d) => (d.reasons || []).some((x) => /^خطأ في خدمة التوليد/.test(x)));
   if (down(first) || (left > 0 && !first.accepted.length)) return all;               // the service failed, or nothing the model wrote was usable: more rounds would only repeat that (the caller finishes locally)
   judge(first); base0 = all.accepted;
@@ -1828,5 +1864,5 @@ function reflowLines(lines) {
   return out.join('\n');
 }
 
-window.QZE = { repairV1, STEPS, STEP_TEXT, DEEP, CALIB, EXAM_MIX, EXAM_FORMS, examForms, QT_EXAM, EXAM_RULE, RULES_EXAM, COORD_RULE, COORD_PEN, formCode, formText, cleanStem, WHICH, _EXHAUSTED: EXHAUSTED, _placeRefs: placeRefs, _placeRef: placeRef, _nearFirst: nearFirst, _subjectPages: subjectPages, _metaFree: metaFree, _GARBLED: GARBLED, labelOnlyPages, _titleLines: titleLines, makeExplain, makeExplainBatch, checkExplain, partialExplain, makeSlideAnswer, readFigure, checkFigure, FIG, makeTutorReply, makeSimilar, checkTutor, checkSimilar, assignForms, AI_FORMS, FL, FORM_TIPS, formIndex, densityOf, learnForms, mergeProfiles, formGuide, formsProgress, exploreSlots, famOf, META_OPT, _judge: judge, reflowLines, checkCorrection, makeCorrection, cleanFix, isArabicText, normRefs, normType, normObjectives, fallbackObjectives, normProfile, mergeAgentProfiles, reconcileProfile, attachSupports, profileAgent, levelOf, STOP, llmCheckBatch, QT, ORDER, detectField, support, buildPlan, analyse, generate, generateToCount, reinforcementSlots, difficultyFor, pageKey, orderQuestions, validateQ, quoteIn, norm, toks, jac, P, mapLimit, arRatio, pn, dupOf, leaks, _answeredBy: answeredBy, _ctoks: ctoks, _trueTexts: trueTexts };
+window.QZE = { repairV1, STEPS, STEP_TEXT, DEEP, CALIB, EXAM_MIX, EXAM_FORMS, examForms, QT_EXAM, EXAM_RULE, RULES_EXAM, COORD_RULE, COORD_PEN, formCode, formText, cleanStem, WHICH, _EXHAUSTED: EXHAUSTED, _placeRefs: placeRefs, _placeRef: placeRef, _nearFirst: nearFirst, _subjectPages: subjectPages, _metaFree: metaFree, _GARBLED: GARBLED, labelOnlyPages, lectureQuestions, _titleLines: titleLines, makeExplain, makeExplainBatch, checkExplain, partialExplain, makeSlideAnswer, readFigure, checkFigure, FIG, makeTutorReply, makeSimilar, checkTutor, checkSimilar, assignForms, AI_FORMS, FL, FORM_TIPS, formIndex, densityOf, learnForms, mergeProfiles, formGuide, formsProgress, exploreSlots, famOf, META_OPT, _judge: judge, reflowLines, checkCorrection, makeCorrection, cleanFix, isArabicText, normRefs, normType, normObjectives, fallbackObjectives, normProfile, mergeAgentProfiles, reconcileProfile, attachSupports, profileAgent, levelOf, STOP, llmCheckBatch, QT, ORDER, detectField, support, buildPlan, analyse, generate, generateToCount, reinforcementSlots, difficultyFor, pageKey, orderQuestions, validateQ, quoteIn, norm, toks, jac, P, mapLimit, arRatio, pn, dupOf, leaks, _answeredBy: answeredBy, _ctoks: ctoks, _trueTexts: trueTexts };
 })();
