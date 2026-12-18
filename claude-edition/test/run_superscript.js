@@ -15,6 +15,10 @@ const srv = http.createServer((q, r) => { let f = path.join(dist, decodeURICompo
   assert(/Ca²⁺ active transport pumps use ATP to move Ca²⁺/.test(text), '1) the raised figures in their line: ' + JSON.stringify(text)); assert(/CO₂ out of the lungs/.test(text), '1) a lowered figure: ' + JSON.stringify(text));
   assert(!/^\s*\+?2\+?\s*$/m.test(text), '1) no line of a figure alone');
   console.log('1) «Ca²⁺ active transport pumps use ATP to move Ca²⁺» and «CO₂ out of the lungs» read whole, no «2+» line of its own');
+  const ord = await p.evaluate(async () => { const d = (await (await fetch('/api/documents')).json())[0]; const src = await window.QZ_API._source([{ document_id: d.id, pages: null }]); return src.pages.find((x) => x.page_no === 4).text; });
+  assert(/collected on the 1st, 7th, 14th, and 28th/.test(ord) && /rinsed in the 2nd cycle of the run/.test(ord) && /Readings from the 3rd–5th wells are averaged/.test(ord), '1b) an ordinal ending in its line: ' + JSON.stringify(ord));
+  assert(!/^\s*(st|nd|rd|th)\s*$/m.test(ord), '1b) no line of an ordinal ending alone: ' + JSON.stringify(ord));
+  console.log('1b) «on the 1st, 7th, 14th, and 28th», «the 2nd cycle» and «the 3rd–5th wells» read whole, no «th» line of its own');
   await p.click('tbody tr a.fexplain'); await p.waitForSelector('.xidea', { timeout: 30000 });
   if (!(await p.evaluate(() => /Relaxation/.test(document.querySelector('.xslide').textContent)))) { await p.click('.xdot:text-is("2")'); await p.waitForSelector('.xidea', { timeout: 30000 }); }
   await p.waitForFunction(() => { const im = document.querySelector('.ximg img'); return im && im.complete && im.naturalWidth > 0; }, null, { timeout: 15000 });

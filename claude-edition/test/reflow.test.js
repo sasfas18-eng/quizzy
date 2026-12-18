@@ -25,6 +25,8 @@ assert(t.includes('and the filtration rate'), 'a sentence that goes on at the to
 assert.strictEqual(E.reflowLines([line('Only one line', 700)]), 'Only one line'); assert.strictEqual(E.reflowLines([]), '');
 t = E.reflowLines([line('•', 700, { w: 6 }), line('one of the earliest decision tree algorithms', 700, { x0: 70, w: 260 }), line('•', 680, { w: 6 }), line('cannot handle numeric features', 680, { x0: 70, w: 200 }), line('ID3 -- Iterative Dichotomizer 3', 760, { h: 28, w: 300 })]);
 assert.deepStrictEqual(t.split('\n'), ['ID3 -- Iterative Dichotomizer 3', '• one of the earliest decision tree algorithms', '• cannot handle numeric features'], 'Keynote export: the title written LAST comes first, a lone bullet glyph joins its text: ' + JSON.stringify(t));
+t = E.reflowLines([line('THE FILTERED SAMPLE CONTAINS ALL', 700, { w: 300 }), line('DISSOLVED SALTS OF THE SOURCE', 680, { w: 280 }), line('EXCEPT', 655, { h: 28, w: 90 }), line('SUSPENDED SAND AND CLAY', 630, { w: 240 })]);
+assert.strictEqual(t.split('\n')[0], 'THE FILTERED SAMPLE CONTAINS ALL', 'a big word in the middle of the slide is no title moved first: ' + JSON.stringify(t)); assert(/SOURCE\nEXCEPT\nSUSPENDED/.test(t), 'it stays in its place: ' + JSON.stringify(t));
 console.log('ok   1) reflow: hyphen, compound, slide title + short bullets, wrapped bullet, paragraph gap, sentence end, Arabic, next column');
 
 // ---------------------------------------------------------------- 2) what the question builder no longer takes as a term, a list or a number

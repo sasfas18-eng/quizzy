@@ -26,5 +26,29 @@ global.window = {}; require('../engine.js'); const E = window.QZE; const assert 
     assert.strictEqual(E.lectureQuestions([pg('d1p1', 'Igneous Rocks', 'A. Granite', 'B. Basalt', 'C. Marble')]).length, 0, 'three lettered lines are not a question');
     const ar = E.lectureQuestions([pg('d1p1', 'سؤال', 'ما الصخر الذي يتكون عندما تبرد الحمم بسرعة على السطح؟', 'A. الجرانيت', 'B. البازلت', 'C. الرخام', 'D. الطفل', 'الإجابة الصحيحة: B')]);
     assert.strictEqual(ar.length, 1); assert.strictEqual(ar[0].options[ar[0].correct_index], 'البازلت'); assert(/البازلت\.$/.test(ar[0].explanation) && ar[0].explanation.length >= 25, 'an explanation long enough for the checks: ' + ar[0].explanation); }
+  {      // the lecturer's question with Arabic letters (abjad أ ب ج د, and the alphabet's أ ب ت ث as a deck numbers them), and «A- …» options
+    const pg = (ref, ...l) => ({ ref, text: l.join('\n') });
+    const ab = E.lectureQuestions([pg('d1p1', 'سؤال', 'ما الصخر الذي يتكون عندما تبرد الحمم بسرعة على السطح؟', 'أ) الجرانيت', 'ب) البازلت', 'ج) الرخام', 'د) الطفل'), pg('d1p2', 'الإجابة: ج')]);
+    assert.strictEqual(ab.length, 1); assert.strictEqual(ab[0].options[ab[0].correct_index], 'الرخام', 'abjad: ج is the third option');
+    const al = E.lectureQuestions([pg('d1p1', 'سؤال', 'ما الصخر الذي يتكون عندما تبرد الحمم بسرعة على السطح؟', 'أ- الجرانيت', 'ب- البازلت', 'ت- الرخام', 'ث- الطفل', 'الإجابة الصحيحة: ب')]);
+    assert.strictEqual(al.length, 1); assert.strictEqual(al[0].options[al[0].correct_index], 'البازلت');
+    const da = E.lectureQuestions([pg('d1p1', 'Quiz', 'Which rock forms when lava cools quickly at the surface?', 'A- Granite', 'B- Basalt', 'C- Marble', 'D- Shale', 'Answer: B')]);
+    assert.strictEqual(da.length, 1); assert.strictEqual(da[0].options[da[0].correct_index], 'Basalt');
+    const st = (t) => (E.lectureQuestions([pg('d1p1', 'Quiz', t, 'A. One', 'B. Two', 'C. Three', 'D. Four', 'Answer: B')])[0] || {}).stem;
+    assert.strictEqual(st('Someone who prefers hands-on practice would likely learn best by'), 'Someone who prefers hands-on practice would likely learn best by:', 'an unfinished sentence ends with «:»');
+    assert.strictEqual(st('Which rock forms when lava cools quickly at the surface'), 'Which rock forms when lava cools quickly at the surface?', 'a question without its mark gets «?»');
+    assert.strictEqual(st('ما الصخر الذي يتكون عندما تبرد الحمم بسرعة على السطح'), 'ما الصخر الذي يتكون عندما تبرد الحمم بسرعة على السطح؟', 'an Arabic question gets «؟»');
+    assert.strictEqual(E.lectureQuestions([pg('d1p1', 'Waves', 'The venous pulse shows these waves in order of the cycle:', 'a-wave from atrial contraction', 'b-wave', 'c-wave from valve bulging', 'd-wave', 'Answer: a')]).length, 0, '«a-wave» is a word, not an option');
+  }
+  {      // the key's own line of a cited page as first evidence, when the quote is only beside it (E.anchorKey) - and never where that would mislead
+    const pages = { d1p2: 'Sample Handling\n• Labelling the bottle\n• Cooling the sample to 4 °C\n• Recording the collection time\nCorrect Answer: B. Filtration\nFlow is expressed in L/min.\n• Do not freeze the sample' };
+    const mk = (key, quote, extra = {}) => ({ qtype: 'basic_recall', stem: 'Which step is listed for sample handling?', options: [key, 'Boiling the bottle', 'Shaking the sample', 'Opening the seal'], correct_index: 0, evidence: [{ page: 'd1p2', quote }], ...extra });
+    assert.deepStrictEqual(E.anchorKey(mk('Cooling the sample to 4 °C', '• Labelling the bottle'), pages), { page: 'd1p2', quote: '• Cooling the sample to 4 °C' }, 'the key line of a list joins the quote beside it');
+    assert.strictEqual(E.anchorKey(mk('Cooling the sample to 4 °C', '• Cooling the sample to 4 °C'), pages), null, 'a quote that carries the key is enough');
+    assert.strictEqual(E.anchorKey(mk('Recording the collection time', '• Labelling the bottle', { stem: 'Which step is NOT listed?' }), pages), null, 'never in a NOT question');
+    assert.strictEqual(E.anchorKey(mk('Filtration', '• Labelling the bottle'), pages), null, "never the lecturer's «Correct Answer: B» line");
+    assert.strictEqual(E.anchorKey(mk('2.4 L/min', '• Labelling the bottle'), pages), null, 'a figure of the key must be in the line, not only its unit');
+    assert.strictEqual(E.anchorKey(mk('Freezing the sample', '• Labelling the bottle'), pages), null, 'never a line that negates the key');
+  }
   console.log('engine tests ok');
 })();

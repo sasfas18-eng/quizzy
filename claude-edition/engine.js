@@ -277,6 +277,27 @@ const famToks = (s) => toks(s).filter((t) => t.length > 2 || /^\d+$/.test(t)).ma
 function keyInStem(stem, opts, ci) { const key = [...new Set(famToks(opts[ci]).filter((t) => !/^\d+$/.test(t)))], others = new Set(opts.filter((_, i) => i !== ci).flatMap(famToks));
   const own = key.filter((t) => !others.has(t)); if (!own.length) return null; const st = new Set(famToks(stem));
   return own.every((t) => st.has(t)) && key.filter((t) => st.has(t)).length >= key.length / 2 ? own : null; }
+/* THE KEY'S OWN LINE AS EVIDENCE. The writer quoted the line BESIDE the answer («• Labelling the bottle» for the key «Cooling the sample to 4 °C», two items of one
+ * list; a definition's sub-point for the key that names the group): the question was sound - the page holds its key - but the explanation lit the wrong line on the
+ * slide (a real quiz: 36 of 476 questions). When the quotes carry under half of the key's words and ONE line of a page the question cites IS the key (all of its words, or 80% of a
+ * long one, and mostly nothing else), that line is the first evidence. Never in a NOT/EXCEPT question (its key is what the lecture does not say), never for a long key;
+ * never a line that negates where the key does not, nor the lecturer's «Correct Answer: C» line (a letter of ITS options); a figure of the key must be in the line.
+ * (A line the owner's reading does not approve is not added: api-core checks it.) */
+const ANS_LINE = /\banswer\b(?:\s+is)?\s*[:：]|(?:^|\s)(?:الإجابة|الاجابة|الجواب)(?:\s+الصحيحة)?\s*[:：]/i;      // the lecturer's «Correct Answer: C. …» names a letter of ITS options, not the quiz's
+const NEG_W = /\b(?:not|no|never|without|except|cannot|neither|nor)\b|(?:^|\s)(?:لا|ليس|ليست|غير|دون|عدا)(?=\s|$)/i;
+function anchorKey(c, pages) {
+  const key = (c.options || [])[c.correct_index]; if (typeof key !== 'string' || negated(c)) return null;
+  const kt = [...new Set(famToks(key).filter((t) => !/^\d+$/.test(t)))]; if (!kt.length || kt.length > 8) return null;
+  const ev = c.evidence || [], have = new Set(ev.flatMap((e) => famToks(e.quote || ''))); if (kt.filter((t) => have.has(t)).length * 2 >= kt.length) return null;
+  const negK = NEG_W.test(key), nums = key.match(/\d+(?:[.,]\d+)?/g) || [], seen = new Set(ev.map((e) => norm(e.quote || ''))); let best = null, tie = false;
+  for (const ref of [...new Set(ev.map((e) => e.page))]) { const text = pages && pages[ref]; if (typeof text !== 'string') continue;
+    for (const raw of text.split('\n')) { const line = raw.trim(), n = norm(line); if (line.length < 3 || seen.has(n) || (!negK && NEG_W.test(line)) || ANS_LINE.test(line)) continue;
+      if (nums.some((d) => !new RegExp('(^|[^\\d.,])' + d.replace(/[.,]/g, '[.,]') + '(?![\\d])').test(line))) continue;      // a figure of the key is in the line («More than 100%»), not only its unit («4.8 L/min» is no «CO is expressed in L/min»)
+      const lt = new Set(famToks(line)); const hit = kt.filter((t) => lt.has(t)).length;
+      if (!lt.size || hit < (kt.length <= 3 ? kt.length : Math.ceil(kt.length * 0.8)) || hit * 2 < lt.size) continue;
+      const score = hit / kt.length + hit / lt.size;
+      if (!best || score > best.score + 1e-9) { best = { page: ref, quote: line, n, score }; tie = false; } else if (score > best.score - 1e-9 && n !== best.n) tie = true; } }
+  return best && !tie ? { page: best.page, quote: best.quote } : null; }
 // words that join a sentence and name nothing (a stem and an option may share them freely) - as famToks gives them
 const FUNC_W = new Set('between during after before about above below their there other through throughout within without because while more less most least than into onto over under each every only also same both either neither such than then they them when where whereas which whose would could should shall must have has had does did been being very much many some most well just even still yet against among upon toward towards across along around'.split(' ').map((w) => stemW(w)));
 const DIR_W = new Set('increased increase increases decreased decrease decreases reduced reduce reduces raised raise raises rise rises rising fall falls falling higher lower high greater smaller larger more less normal stimulated inhibited enhanced diminished elevated'.split(' ').map((w) => stemW(w)));
@@ -1614,28 +1635,32 @@ const TOPUP_ROUNDS = 1;
 // question slide every time («the page states no answer»: 12 refusals) and wrote the answer's fact twice. The lecturer's question is the closest thing to the exam:
 // it is taken as it is - its stem, its options, its key from the answer slide, the answer slide's reason as its explanation, both slides as its evidence.
 const LQ_HEAD = /^(?:clicker|(?:pop\s+)?quiz|questions?|check(?:point)?|check your understanding|knowledge check|test yourself|self[- ]?(?:check|assessment)|practice|review questions?|سؤال|اختبر نفسك)\b/i;
-const LQ_OPT = /^\(?([A-Ea-e])[.)]\s+(\S.*)$/;
+const LQ_OPT = /^(?:[•◦▪‣]\s+)?\(?(?:([A-Ea-e])(?:[.)]|\s?[-–])\s+|([أبجتثده])\s?[.)\-–]\s*)(\S.*)$/u; const lqOpt = (x) => { const m = LQ_OPT.exec(x); return m ? { letter: (m[1] || m[2]).toUpperCase(), text: m[3].trim() } : null; };      // (a deck's own numbering of a sub-level: «• A. Granite»; Arabic «أ) … ب) …» / «أ- …»)
+const LQ_ORDERS = ['ABCDE', 'أبجده', 'أبتثج'];      // (Arabic options by the abjad order - أ ب ج د - or the alphabet's - أ ب ت ث, as a deck numbers them)
 const LQ_AHEAD = /^(?:answers?|correct answer|rationale|الإجابة|الجواب)\b[^.?!]{0,25}$/i;      // the answer slide's own heading («Answer (continued)»)
 const lqAnswer = (line) => { const m = /^(?:the\s+)?(?:correct\s+)?answer(?:\s+is)?\s*[:：\-–]?\s*\(?|^(?:الإجابة|الجواب)(?:\s+الصحيحة)?\s*[:：\-–]?\s*\(?/i.exec(line); if (!m) return null;
-  const r = line.slice(m[0].length), x = /^([A-E])(?![\p{L}\p{N}])[.)]?\s*(.*)$/u.exec(r); return x ? { idx: 'ABCDE'.indexOf(x[1]), named: x[2].trim() } : null; };      // (the letter in capitals: «answer is a …» is a sentence)
+  const r = line.slice(m[0].length), x = /^([A-E]|[أبجتثده])(?![\p{L}\p{N}])[.)\-–]?\s*(.*)$/u.exec(r); return x ? { letter: x[1], named: x[2].trim() } : null; };      // (the letter in capitals: «answer is a …» is a sentence)
 function lectureQuestions(pagesList) {
   const lines = (p) => String((p && p.text) || '').split('\n').map((x) => x.trim()).filter(Boolean), same = (a, b) => { const x = norm(a), y = norm(b); return !!x && !!y && (x === y || x.includes(y) || y.includes(x)); };
   const out = [];
-  for (let i = 0; i < (pagesList || []).length; i++) { const L = lines(pagesList[i]); const k = L.findIndex((x) => { const m = LQ_OPT.exec(x); return m && m[1].toUpperCase() === 'A'; }); if (k < 1) continue;
-    const opts = []; let j = k; for (; j < L.length; j++) { const m = LQ_OPT.exec(L[j]); if (!m || m[1].toUpperCase() !== 'ABCDE'[opts.length]) break; opts.push(m[2].trim()); }
-    if (opts.length < 4 || opts.length > 5) continue;
+  for (let i = 0; i < (pagesList || []).length; i++) { const L = lines(pagesList[i]); const k = L.findIndex((x) => { const m = lqOpt(x); return m && (m.letter === 'A' || m.letter === 'أ'); }); if (k < 1) continue;
+    const seq = []; for (let x = k; x < L.length; x++) { const m = lqOpt(L[x]); if (!m) break; seq.push([m.letter, m.text]); }
+    let order = LQ_ORDERS[0], n = 0; for (const o of LQ_ORDERS) { let c = 0; while (c < seq.length && c < o.length && seq[c][0] === o[c]) c++; if (c > n) { n = c; order = o; } }      // (the letters as the slide runs them)
+    const opts = seq.slice(0, n).map((x) => x[1]), j = k + n; if (opts.length < 4 || opts.length > 5) continue;
     const titled = (x) => { const w = x.match(/\p{L}+/gu) || []; return w.length >= 1 && w.length <= 6 && !/[.?!:؟]$/.test(x) && w.every((y) => y.length < 4 || /^\p{Lu}/u.test(y)); };      // («Case Study 2»: the slide's title, not the question)
     const head = L.slice(0, k), stemL = head.length > 1 && (LQ_HEAD.test(head[0]) || titled(head[0])) ? head.slice(1) : head, stem = stemL.join(' ').replace(/\s+/g, ' ').trim(); if (stem.length < 15) continue;
     let ans = null; const look = [[i, L.slice(j)]]; if (i + 1 < pagesList.length) look.push([i + 1, lines(pagesList[i + 1])]);
-    for (const [pi, LL] of look) { for (let a = 0; a < LL.length; a++) { const m = lqAnswer(LL[a]); if (!m) continue; if (m.idx < 0 || m.idx >= opts.length || (m.named && !same(m.named, opts[m.idx]))) break;
-        const why = LL.slice(a + 1).filter((x) => !LQ_AHEAD.test(x) && !LQ_OPT.test(x)); ans = { page: pagesList[pi].ref, idx: m.idx, line: LL[a], why }; break; }
+    for (const [pi, LL] of look) { for (let a = 0; a < LL.length; a++) { const m = lqAnswer(LL[a]); if (!m) continue; const idx = order.indexOf(m.letter); if (idx < 0 || idx >= opts.length || (m.named && !same(m.named, opts[idx]))) break;
+        const why = LL.slice(a + 1).filter((x) => !LQ_AHEAD.test(x) && !LQ_OPT.test(x)); ans = { page: pagesList[pi].ref, idx, line: LL[a], why }; break; }
       if (ans) break; }
     if (!ans) continue;
     let options = opts.slice(), ci = ans.idx; if (options.length === 5) { const drop = ci === 4 ? 3 : 4; options.splice(drop, 1); if (drop < ci) ci--; }      // (four options in a quiz: a fifth distractor is left out)
     const why = ans.why.join(' ').replace(/\s+/g, ' ').trim(), ar = arRatio(stem) > .3;
     const said = ar ? `إجابة المحاضرة: ${options[ci]}.` : `The lecture's answer: ${options[ci]}.`, explanation = why.length >= 20 ? `${said} ${/[.!?؟]$/.test(why) ? why : why + '.'}` : (ar ? `هذا سؤال المحاضرة نفسها، وجوابها فيه: ${options[ci]}.` : `The lecture gives the answer to its own question: ${options[ci]}.`);      // (the answer slide's reason does not always name the answer)
     const evidence = [{ page: pagesList[i].ref, quote: stem }, { page: ans.page, quote: why.length >= 20 ? ans.why[0] : ans.line }];      // (the whole stem: a question the slide wrapped onto two lines is quoted whole)
-    out.push({ q_page: pagesList[i].ref, a_page: ans.page, stem: /[.?!:؟…_]$/.test(stem) ? stem : stem + '.', options, correct_index: ci, explanation, evidence }); }
+    // (a slide's question without its mark: a question asks «?», an unfinished sentence - «… would likely prefer to learn by» - is completed by its options: «:»)
+    const asks = /^(?:which|what|who|whom|whose|when|where|why|how|is|are|was|were|do|does|did|can|could|should|would|will|has|have|ما|ماذا|من|متى|أين|لماذا|كيف|هل|أي|كم)(?=[\s,،]|$)/iu.test(stem);
+    out.push({ q_page: pagesList[i].ref, a_page: ans.page, stem: /[.?!:؟…_]$/.test(stem) ? stem : stem + (asks ? (ar ? '؟' : '?') : ':'), options, correct_index: ci, explanation, evidence }); }
   return out;
 }
 function labelOnlyPages(pagesList) { const words = (l) => (String(l || '').match(/\p{L}+/gu) || []).length;
@@ -1838,7 +1863,10 @@ function reflowLines(lines) {
   // the slide TITLE (the biggest type on the page) comes first, wherever the export put it: Keynote writes it LAST, and the questions then did not know what the slide is about
   const hs = L.map((l) => l.h).filter((x) => x > 0).sort((a, b) => a - b); const med = hs.length >= 3 ? hs[Math.floor(hs.length / 2)] : 0;
   if (med) { const maxH = Math.max(...L.map((l) => l.h || 0)); const big = L.filter((l) => l.h >= med * 1.12 && l.h >= maxH * 0.97 && l.text.split(/\s+/).length <= 12); const at = big.length ? L.indexOf(big[0]) : -1;      // (Keynote titles are only ~15% bigger than the text)
-    if (big.length && big.length <= 3 && at > 0 && at >= L.length - 3) { const rest = L.filter((l) => !big.includes(l)); L.length = 0; L.push(...big, ...rest); } }
+    // (and only a title AT THE TOP of the slide: a big word in its middle - «… DISSOLVED SALTS OF THE SOURCE / EXCEPT / SUSPENDED SAND …», as a real slide had it -
+    // is the sentence's own, and moved first it broke the sentence and named the slide's section «EXCEPT»)
+    const rest = L.filter((l) => !big.includes(l)), top = (l) => l.y + (l.h || 0), placed = L.every((l) => Number.isFinite(l.y));
+    if (big.length && big.length <= 3 && at > 0 && at >= L.length - 3 && (!placed || Math.min(...big.map(top)) >= Math.max(...rest.map(top)) - 0.5 * big[0].h)) { L.length = 0; L.push(...big, ...rest); } }
   if (L.length < 2) return L.map((l) => l.text).join('\n');
   const wide = L.filter((l) => l.text.length >= 25).map((l) => l.x1 - l.x0); const ref = wide.length >= 4 ? pct(wide, 0.85) : 0, maxW = wide.length ? Math.max(...wide) : 0;
   const gaps = []; for (let i = 1; i < L.length; i++) { const g = L[i - 1].y - L[i].y; if (g > 0) gaps.push(g); } const gap = pct(gaps, 0.5) || 0;
@@ -1864,5 +1892,5 @@ function reflowLines(lines) {
   return out.join('\n');
 }
 
-window.QZE = { repairV1, STEPS, STEP_TEXT, DEEP, CALIB, EXAM_MIX, EXAM_FORMS, examForms, QT_EXAM, EXAM_RULE, RULES_EXAM, COORD_RULE, COORD_PEN, formCode, formText, cleanStem, WHICH, _EXHAUSTED: EXHAUSTED, _placeRefs: placeRefs, _placeRef: placeRef, _nearFirst: nearFirst, _subjectPages: subjectPages, _metaFree: metaFree, _GARBLED: GARBLED, labelOnlyPages, lectureQuestions, _titleLines: titleLines, makeExplain, makeExplainBatch, checkExplain, partialExplain, makeSlideAnswer, readFigure, checkFigure, FIG, makeTutorReply, makeSimilar, checkTutor, checkSimilar, assignForms, AI_FORMS, FL, FORM_TIPS, formIndex, densityOf, learnForms, mergeProfiles, formGuide, formsProgress, exploreSlots, famOf, META_OPT, _judge: judge, reflowLines, checkCorrection, makeCorrection, cleanFix, isArabicText, normRefs, normType, normObjectives, fallbackObjectives, normProfile, mergeAgentProfiles, reconcileProfile, attachSupports, profileAgent, levelOf, STOP, llmCheckBatch, QT, ORDER, detectField, support, buildPlan, analyse, generate, generateToCount, reinforcementSlots, difficultyFor, pageKey, orderQuestions, validateQ, quoteIn, norm, toks, jac, P, mapLimit, arRatio, pn, dupOf, leaks, _answeredBy: answeredBy, _ctoks: ctoks, _trueTexts: trueTexts };
+window.QZE = { repairV1, STEPS, STEP_TEXT, DEEP, CALIB, EXAM_MIX, EXAM_FORMS, examForms, QT_EXAM, EXAM_RULE, RULES_EXAM, COORD_RULE, COORD_PEN, formCode, formText, cleanStem, WHICH, _EXHAUSTED: EXHAUSTED, _placeRefs: placeRefs, _placeRef: placeRef, _nearFirst: nearFirst, _subjectPages: subjectPages, _metaFree: metaFree, _GARBLED: GARBLED, labelOnlyPages, lectureQuestions, _titleLines: titleLines, makeExplain, makeExplainBatch, checkExplain, partialExplain, makeSlideAnswer, readFigure, checkFigure, FIG, makeTutorReply, makeSimilar, checkTutor, anchorKey, checkSimilar, assignForms, AI_FORMS, FL, FORM_TIPS, formIndex, densityOf, learnForms, mergeProfiles, formGuide, formsProgress, exploreSlots, famOf, META_OPT, _judge: judge, reflowLines, checkCorrection, makeCorrection, cleanFix, isArabicText, normRefs, normType, normObjectives, fallbackObjectives, normProfile, mergeAgentProfiles, reconcileProfile, attachSupports, profileAgent, levelOf, STOP, llmCheckBatch, QT, ORDER, detectField, support, buildPlan, analyse, generate, generateToCount, reinforcementSlots, difficultyFor, pageKey, orderQuestions, validateQ, quoteIn, norm, toks, jac, P, mapLimit, arRatio, pn, dupOf, leaks, _answeredBy: answeredBy, _ctoks: ctoks, _trueTexts: trueTexts };
 })();

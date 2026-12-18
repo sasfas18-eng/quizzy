@@ -308,9 +308,12 @@ async function extractPdf(buf, name) {
     // A RAISED OR LOWERED FIGURE («Ca²⁺», «CO₂») is part of its line: read as a line of its own it broke the sentence on the slide in three («Ca» / «2+» / «active
     // transport…», shown «+2» in an Arabic page). A short run of digits / signs, smaller than the line, beside its end, up or down by less than the line height,
     // is written as superscript / subscript characters into that line.
-    const attach = (l, it, x, y, w, hgt) => { const s = it.str.trim(); if (!l || !/^[0-9+\-−]{1,4}$/.test(s) || !(hgt > 0 && l.h > 0 && hgt < 0.85 * l.h) || x < l.x0 - 1 || x > l.x1 + 1.5 * l.h) return false;
+    // An ORDINAL's raised ending («5th», «3rd», «1st») is written into its line as plain letters: read as lines of their own, «on the 1st, 7th, 14th and 28th day»
+    // came out «on the 1 day» / «st» / «, 7» / «th» … (the text fix after it, joinOrdinals, mends most of it - not «the 3rd–5th wells», read «the 3rd» / «–5th wells»).
+    const attach = (l, it, x, y, w, hgt) => { const s = it.str.trim(); const ord = /^(st|nd|rd|th)$/i.test(s) && /\d$/.test(l ? l.text.trimEnd() : '');
+      if (!l || !(ord || /^[0-9+\-−]{1,4}$/.test(s)) || !(hgt > 0 && l.h > 0 && hgt < 0.85 * l.h) || x < l.x0 - 1 || x > l.x1 + 1.5 * l.h) return false;
       const dy = y - l.y; const up = dy > 0.15 * l.h && dy < 0.8 * l.h, down = dy < -0.08 * l.h && dy > -0.55 * l.h; if (!up && !down) return false;
-      l.text += [...s].map((ch) => (up ? SUPS : SUBS)[ch] || ch).join(''); l.x1 = Math.max(l.x1, x + w); return true; };
+      if (ord) { if (!up) return false; l.text = l.text.trimEnd() + s; } else l.text += [...s].map((ch) => (up ? SUPS : SUBS)[ch] || ch).join(''); l.x1 = Math.max(l.x1, x + w); return true; };
     let raised = false;      // the item before was a raised / lowered figure: the empty «end of line» the reader puts after it does not end the sentence
     for (const it of tc.items) { const t = it.transform || [1, 0, 0, 1, 0, 0], x = t[4], y = t[5], w = it.width || 0, hgt = Math.hypot(t[2], t[3]) || it.height || 0;
       if (raised && !it.str.trim()) { if (it.str && cur) cur.text += ' '; continue; }
@@ -350,6 +353,16 @@ async function extractPdf(buf, name) {
 async function asJpeg(blob) { try { const bmp = await createImageBitmap(blob); if (Math.min(bmp.width, bmp.height) < 120) return null; const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k); const cx = c.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, c.width, c.height); cx.drawImage(bmp, 0, 0, c.width, c.height);
   return await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85)); } catch { return null; } }
+/* A NUMBERED LIST OF A DECK (PowerPoint's «Numbering»: <a:buAutoNum type="alphaUcPeriod"/>) draws its numbers - they are not in the slide's text. Read without them,
+ * a lecturer's question lost its «A.» … «D.» (no option the quiz could find), the steps of a procedure their order, and «a)» / «b)» their parts. Written as the slide
+ * shows them: 1. / (a) / iv) / A. / أ- … */
+const ROMAN = [[1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'], [100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'], [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i']];
+const AR_ALPHA = 'أبتثجحخدذرزسشصضطظعغفقكلمنهوي', AR_ABJAD = 'أبجدهوزحطيكلمنسعفصقرشتثخذضظغ';
+function autoNum(type, n) { const ty = String(type || ''), alpha = (k) => { let x = ''; for (let m = k; m > 0; m = Math.floor((m - 1) / 26)) x = String.fromCharCode(97 + ((m - 1) % 26)) + x; return x; };
+  const roman = (k) => { let x = ''; for (const [v, r] of ROMAN) while (k >= v) { x += r; k -= v; } return x; };
+  if (/^arabic(Alpha|Abjad)Dash/.test(ty)) { const a = /Alpha/.test(ty) ? AR_ALPHA : AR_ABJAD; return (a[(n - 1) % a.length] || '') + '-'; }
+  let v = /^alpha/.test(ty) ? alpha(n) : /^roman/.test(ty) ? roman(n) : String(n); if (/^(?:alpha|roman)Uc/.test(ty)) v = v.toUpperCase();
+  return /ParenBoth$/.test(ty) ? '(' + v + ')' : /ParenR$/.test(ty) ? v + ')' : /Plain$/.test(ty) ? v : /Minus$/.test(ty) ? v + '-' : v + '.'; }
 async function extractPptx(buf) {
   if (!window.JSZip) await loadScript(new URL('jszip.min.js', document.baseURI).href);
   const zip = await window.JSZip.loadAsync(buf); let names = Object.keys(zip.files).filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n)).sort((a, b) => +a.match(/\d+/)[0] - +b.match(/\d+/)[0]);
@@ -365,9 +378,14 @@ async function extractPptx(buf) {
   for (let i = 0; i < names.length; i++) {
     const xml = new DOMParser().parseFromString(await zip.files[names[i]].async('string'), 'application/xml'); const paras = [];
     // a paragraph's outline level (a:pPr lvl) is the lecture's own hierarchy - a heading and the points under it: a sub-level paragraph is written with its level's bullet sign
+    let body = null, nums = new Map();      // (the numbering of each text box: level -> [scheme, number])
     xml.querySelectorAll('p, a\\:p').forEach((p) => { const t = [...p.getElementsByTagName('a:t')].map((x) => x.textContent).join('').trim(); if (!t) return;
       const pr = [...p.childNodes].find((c) => c.nodeName === 'a:pPr'); const lvl = Math.min(4, +((pr && pr.getAttribute('lvl')) || 0));
-      paras.push(lvl ? ['•', '◦', '▪', '‣'][lvl - 1] + ' ' + t : t); });      // one bullet sign per level (the page text is trimmed line by line, so indentation would be lost)
+      if (p.parentNode !== body) { body = p.parentNode; nums = new Map(); }
+      const an = pr && [...pr.childNodes].find((c) => c.nodeName === 'a:buAutoNum'); let no = '';
+      if (an) { const ty = an.getAttribute('type') || 'arabicPeriod', was = nums.get(lvl); const n = was && was[0] === ty ? was[1] + 1 : Math.max(1, +(an.getAttribute('startAt') || 1)); nums.set(lvl, [ty, n]); no = autoNum(ty, n); }
+      for (const k of [...nums.keys()]) if (k > lvl || (!an && k === lvl)) nums.delete(k);      // (a paragraph without its number ends the list of its level; a parent's ends its children's)
+      paras.push((lvl ? ['•', '◦', '▪', '‣'][lvl - 1] + ' ' : '') + (no ? no + ' ' : '') + t); });      // one bullet sign per level (the page text is trimmed line by line, so indentation would be lost)
     // a SmartArt diagram and a chart LOOK like pictures but carry real text in their own parts of the file: read without any recognition
     try { const relsName = names[i].replace(/slides\/(slide\d+\.xml)$/, 'slides/_rels/$1.rels'); const rels = zip.files[relsName] ? await zip.files[relsName].async('string') : '';
       const target = (id) => { const m = rels.match(new RegExp(`<Relationship\\b[^>]*\\bId="${id}"[^>]*>`)); const t = m && (m[0].match(/\bTarget="([^"]+)"/) || [])[1]; return t ? 'ppt/' + t.replace(/^(\.\.\/)+/, '').replace(/^\/?ppt\//, '') : null; };
@@ -1218,9 +1236,12 @@ async function jobGenerate(id) {
     // rest is written, and by the finished quiz. A question the quiz already has (a completion, or a live one a student may be solving) stays exactly as it was.
     const buildQs = (acc, rnd) => { const priorByStem=new Map((q.questions||[]).map(x=>[x.stem,x]));
     const pos=E.repairV1.positions(acc.map(c=>{const old=priorByStem.get(c.stem);if(old)return old.options.findIndex(x=>x.id===old.correct_option_id);const a=E.repairV1.numericOrder(c.options);return a?a.indexOf(c.correct_index):null;}),rnd);
+    const pageText = Object.fromEntries(src.pages.map((p) => [p.ref, p.text]));
     const labelOf = (r) => { const p = src.pages.find((x) => x.ref === r); return p ? { doc_id: p.doc_id, doc_title: p.doc_title, page: p.page_no, page_no: p.page_no, ref: r } : { ref: r }; };
     const had = new Map((q.questions || []).map((x) => [x.stem, x]));      // COMPLETING a quiz (its first run was cut short): the questions it already has stay exactly as they were - ids, options, attempts
-    return acc.map((c, i) => { const was = had.get(c.stem); if (was) return { ...was, position: i + 1 }; const [opts, key] = assignOptions(c, pos[i], rnd); const ev = c.evidence.map((e) => ({ ...e, ...labelOf(e.page) })); const minor = (c.issues || []).filter((x) => x.severity === 'minor');
+    // (the key's own line of a cited page first, when the quotes are only beside it - E.anchorKey - and the owner's reading approves that line)
+    const anchored = (c) => { const a = E.anchorKey ? E.anchorKey(c, pageText) : null; return a && !(read.check && read.check({ stem: c.stem, evidence: [a] })) ? [a, ...c.evidence].slice(0, 4) : c.evidence; };
+    return acc.map((c, i) => { const was = had.get(c.stem); if (was) return { ...was, position: i + 1 }; const [opts, key] = assignOptions(c, pos[i], rnd); const ev = anchored(c).map((e) => ({ ...e, ...labelOf(e.page) })); const minor = (c.issues || []).filter((x) => x.severity === 'minor');
       return { id: rid(), position: i + 1, form: c.form || null, qtype: c.qtype, type_label: E.QT[c.qtype][0], task: c.task, objective: c.objective, difficulty: c.difficulty, stem: c.stem, options: opts, correct_option_id: key, explanation: c.explanation, ...(c.key_point ? { key_point: c.key_point } : {}), purpose: c.purpose, ...(c.from_lecture ? { from_lecture: true } : {}),
         source_pages: [...new Set(ev.map((e) => e.page_no).filter(Boolean))].sort((a, b) => a - b), evidence: ev, version: 1, review_status: minor.length ? 'flagged' : 'machine_verified', validation: { issues: c.issues || [], verified: { static: true, blind_solver: !rules && !c.from_lecture, ...(c.from_lecture ? { lecture_key: true } : {}) }, objective_id: c.objective_id, ...(c.ai_form ? { ai_form: c.ai_form } : {}) }, prompt_version: rules || c.local ? 'rules-1.0' : 'web-p1.0' }; }); };
     let resume = []; if (!rules) { try { const c0 = await getDoc(K.ckpt(id)); if (c0 && c0.sig === sig && Array.isArray(c0.accepted)) resume = c0.accepted; } catch (_) { /* none kept */ } ck = checkpointer(id, sig); }
@@ -1392,7 +1413,7 @@ async function grow(a) { if (!a.live || a.status === 'submitted') return a; cons
     if (add.length || done) { cur.updated = nowS(); await putDoc(K.att(cur.id), cur); } return cur; }); }
 async function attState(a) {
   const q = await getDoc(K.quiz(a.quiz_id)); const by = Object.fromEntries(q.questions.map((x) => [x.id, x])); const sub = a.status === 'submitted', practice = a.mode === 'practice';
-  const items = a.order.filter((qid) => by[qid]).map((qid, i) => { const x = by[qid], ans = a.answers[qid] || {}; const it = qStateItem(x, ans, sub || (practice && ans.revealed), i, practice && !sub); it.options = a.optOrder[qid].map((id) => x.options.find((o) => o.id === id)); return it; });
+  const items = a.order.filter((qid) => by[qid]).map((qid, i) => { const x = by[qid], ans = a.answers[qid] || {}; const it = qStateItem(x, ans, sub || (practice && ans.revealed), i, practice && !sub); const laid = ((a.optOrder || {})[qid] || []).map((id) => x.options.find((o) => o.id === id)).filter(Boolean); it.options = laid.concat(x.options.filter((o) => !laid.includes(o))); return it; });      // (an option the attempt's layout does not know - a question changed since - is shown after the others, never lost)
   const score = items.filter((i) => i.is_correct).length;
   return { id: a.id, quiz_id: q.id, quiz_title: q.title, mode: a.mode, sim: !!a.sim, status: a.status, current_index: a.idx, elapsed_seconds: a.elapsed || 0, time: { limit: a.timer, remaining: a.timer ? Math.max(0, a.timer - Math.floor(nowS() - a.started)) : null },
     ...(a.live && !sub ? { live: { writing: q.status === 'generating' && JOBS.has(q.id), expected: (q.plan && q.plan.requested) || items.length } } : {}),

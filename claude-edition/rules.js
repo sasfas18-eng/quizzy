@@ -695,7 +695,7 @@ const foreignItems = (m, l, pages) => { const listTok = new Set(E.toks([l.lead, 
   return out; };
 // «which row correctly matches…» (the shape of the teachers' quizzes): three things of the lecture, each with its short meaning (a definition's head, or the one point a
 // sibling list - «ID3» / «C4.5» / «CART» - has and the others do not); wrong rows are the same pairs mixed up
-const shortMeaning = (d) => { const t = strip(d.tail).replace(/[.;:]+$/, '').trim(); return wc(t) >= 2 && wc(t) <= 8 && lettersShare(t) >= 0.7 && !/^[a-z]/.test(t) === !/^[a-z]/.test(t) && !/^(in|by|for|on|at|with|from|to|of|using|and|or|but|the|this|that)\b/i.test(t) && !/[,]/.test(d.term) && !/^[a-z]\s/i.test(d.term) && !/^(remark|note|notes|example|hint|tip|caution|warning)s?$/i.test(d.term) ? t : null; };      // the WHOLE meaning, short (a cut-off clause is not a meaning)
+const shortMeaning = (d) => { const t = strip(d.tail).replace(/[.;:]+$/, '').trim(); return wc(t) >= 2 && wc(t) <= 8 && lettersShare(t) >= 0.7 && !/^(in|by|for|on|at|with|from|to|of|using|and|or|but|the|this|that)\b/i.test(t) && !/[,]/.test(d.term) && !/^[a-z]\s/i.test(d.term) && !/^(remark|note|notes|example|hint|tip|caution|warning)s?$/i.test(d.term) ? t : null; };      // the WHOLE meaning, short (a cut-off clause is not a meaning)
 const listNameKind = (l) => { const n = l.lead.split(/\s[-–—]+\s|[:(]/)[0].trim(); return wc(n) <= 2 && (/\d/.test(n) || /^[A-Z]{2,}\b/.test(n)) && l.items.filter((it) => wc(it) >= 2).length >= 3; };      // a named method («ID3», «C4.5», «CART») with real points under it
 function matchPairs(m) {
   if (m.__pairs) return m.__pairs; const out = [];
