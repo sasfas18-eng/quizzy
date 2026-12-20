@@ -1,7 +1,9 @@
 // node claude-edition/test/run_explain_share.js <dist> — «شارك الشرح»: the lecture's explanation shared with someone who has no account and no Claude.
-//  1) on the explanation page «شارك الشرح» makes ONE html file: every slide (its picture made smaller), its explanation, its questions
-//  2) the file runs offline: the slide pinned on top, the idea and the points (a point lights its line on the picture), the terms, «تذكّر», the slide's questions
-//     answered on the spot; next / previous / the slide list; where the reader was is kept
+//  1) on the explanation page «شارك الشرح» makes ONE html file: every slide (its picture made smaller, where its lines are on it), its explanation - not its
+//     questions (the owner: the shared explanation is the site's explanation put in the slide)
+//  2) the file runs offline: EACH SLIDE IS ONE PAGE, the slide itself, with the site's explanation written inside it under the line it explains - every point
+//     of it there, and all of it inside the slide's page, never a second page (every slide checked); the idea, «تذكّر», the terms in it too; a point pressed
+//     lights its line on the picture; next / previous / the slide list; where the reader was is kept; «كبّر الشريحة»
 //  3) the owner's short link: the publish page takes the same file, puts it ENCRYPTED on the site in several files (each under 1 MB), the link opens it
 //     anywhere; taken down from the list, every file of it goes and the link says so
 //  4) a phone: nothing scrolls sideways
@@ -30,31 +32,45 @@ const noSideways = (p) => p.evaluate(() => document.documentElement.scrollWidth 
   const data = JSON.parse(file.text.match(/window\.QSIM_FILE = (\{[^\n]*\});\n/)[1]);
   assert(/window\.QSIM_FILE = (\{[\s\S]*\});\nQSIM\.boot\(\);/.test(file.text), '1) the file is read by every publish page, also one opened before this version (the exam\'s data right before QSIM.boot)');
   assert.strictEqual(data.kind, 'explain'); assert.strictEqual(data.slides.length, N, '1) every slide'); assert(data.slides.every((s) => s.x && s.x.idea), '1) each with its explanation');
+  assert(data.slides.every((s) => !('questions' in s.x) && typeof s.fig === 'boolean'), '1) the slides\' questions are not shared; whether a slide\'s picture is a figure is');
   const pics = data.slides.filter((s) => /^data:image\/jpeg;base64,/.test(s.img)).length; assert(pics >= 1, '1) the slides\' pictures: ' + pics);
   console.log(`1) «شارك الشرح»: one file «${file.filename}» (${Math.round(file.text.length / 1024)} KB): ${N} slides, ${pics} pictures, every slide explained; the owner is shown the short link`);
   // 2) the file, offline
   const fpath = path.join(os.tmpdir(), 'qz-xshare-test.html'); fs.writeFileSync(fpath, file.text);
   const fctx = await b.newContext({ offline: true, viewport: { width: 1024, height: 768 } }); const f = await fctx.newPage(); f.on('pageerror', (e) => errs.push('file: ' + e.message));
-  await f.goto('file://' + fpath); await f.waitForSelector('.xpl .xidea'); assert.strictEqual(await f.getAttribute('html', 'dir'), 'rtl', '2) right to left');
+  await f.goto('file://' + fpath); await f.waitForSelector('#qs-xslide .qxs-ar'); assert.strictEqual(await f.getAttribute('html', 'dir'), 'rtl', '2) right to left');
   assert(/شرح المحاضرة/.test(await f.title()), '2) the page is titled: ' + await f.title());
   // the SITE'S design: its stylesheet (paper colour, the brand's green) and its fonts, all inside the file
-  const look = await f.evaluate(async () => { await document.fonts.ready; const b = getComputedStyle(document.body); return { bg: b.backgroundColor, font: b.fontFamily, plex: document.fonts.check('16px "IBM Plex Sans Arabic"', 'شرح'), kufi: document.fonts.check('700 16px "Reem Kufi"', 'شرح'), tag: getComputedStyle(document.querySelector('.xtag')).color, qsim: !!document.querySelector('.qsim') }; });
+  const look = await f.evaluate(async () => { await document.fonts.ready; const b = getComputedStyle(document.body); return { bg: b.backgroundColor, font: b.fontFamily, plex: document.fonts.check('16px "IBM Plex Sans Arabic"', 'شرح'), kufi: document.fonts.check('700 16px "Reem Kufi"', 'شرح'), tag: getComputedStyle(document.querySelector('.qxs-fx .k')).color, qsim: !!document.querySelector('.qsim') }; });
   assert(look.bg === 'rgb(251, 246, 234)' && /IBM Plex Sans Arabic/.test(look.font) && look.plex && look.kufi && look.tag === 'rgb(15, 93, 80)' && !look.qsim, '2) the site\'s own design and fonts, not the simulator\'s: ' + JSON.stringify(look));
-  assert.strictEqual(await f.locator('.xgrid .xslide.card').count(), 1, '2) the slide beside its explanation, as on the site');
-  const first = data.slides.findIndex((s) => s.img); for (let i = 0; i < first; i++) await f.click('#qs-xnext');
-  await f.waitForFunction(() => { const im = document.querySelector('.ximg img'); return im && im.complete && im.naturalWidth > 0; });
-  const pts = await f.locator('.xpoints li').count(); assert(pts >= 1, '2) the points'); assert(await f.locator('.xidea').count() === 1, '2) the idea');
-  const withBox = data.slides[first].boxes.length; await f.hover('.xpoints li >> nth=0');
-  const lit = await f.locator('.xhl, .xslide .lit').count(); assert(lit >= 1 || !withBox, '2) a point lights its line');
+  assert.strictEqual(await f.locator('.qxs').count(), 1, '2) one page: the slide'); assert.strictEqual(await f.locator('.xexp, .xcheck, .xq, .xpoints').count(), 0, '2) no explanation beside it, no questions');
   assert.strictEqual(await f.locator('.xdot').count(), N, '2) one dot per slide in the strip');
-  const sq = data.slides.findIndex((s) => s.x.questions.length); if (sq >= 0) { await f.click(`.xdot >> nth=${sq}`); await f.click('.xq >> nth=0 >> .xopt >> nth=0'); await f.waitForSelector('.xwhy'); assert(await f.locator('.xopt.right').count() >= 1, '2) the right answer shown'); }
+  // EVERY slide: its page has the slide's own shape; every point of its explanation, the idea, «تذكّر» and the terms are in it; all of it inside the page
+  let onPic = 0, pinned = 0;
+  for (let i = 0; i < N; i++) { await f.click(`.xdot >> nth=${i}`); const sl = data.slides[i];
+    if (sl.img && sl.boxes.length) await f.waitForSelector('#qs-xslide.pic');
+    await f.waitForFunction((p) => { const fr = document.getElementById('qs-xslide'); return fr && fr.querySelector('.qxs-sig').textContent.includes('الشريحة ' + p); }, sl.p);
+    const got = await f.evaluate(() => { const fr = document.getElementById('qs-xslide'), body = fr.querySelector('.qxs-body'), inn = fr.querySelector('.qxs-in'), R = fr.getBoundingClientRect(); const a = parseFloat(getComputedStyle(fr).getPropertyValue('--a'));
+      const out = [...fr.querySelectorAll('.qxs-ar, .qxs-fx p')].filter((e) => { const r = e.getBoundingClientRect(); return r.top < R.top - 1 || r.bottom > R.bottom + 1; }).length;
+      return { pic: fr.classList.contains('pic'), fits: inn.offsetHeight <= body.clientHeight, out, shape: Math.abs(R.width / R.height - a) < 0.02, text: fr.textContent.replace(/[^\p{L}\p{N}]+/gu, ''), pins: fr.querySelectorAll('.qxs-pin').length }; });
+    const flat = (t) => String(t).replace(/[^\p{L}\p{N}]+/gu, '');      // (the letters only: a quotation's bullet is left out on the page)
+    assert(got.fits && !got.out && got.shape, `2) slide ${sl.p}: all of it inside its one page, in the slide's shape ` + JSON.stringify({ fits: got.fits, out: got.out, shape: got.shape }));
+    assert(sl.x.points.every((p) => got.text.includes(flat(p.ar).slice(0, 40))) && got.text.includes(flat(sl.x.idea).slice(0, 30)), `2) slide ${sl.p}: every point of its explanation and its idea, in the slide`);
+    assert((sl.x.remember || []).every((r) => got.text.includes(flat(r).slice(0, 30))) && (sl.x.terms || []).every((t) => got.text.includes(flat(t.en))), `2) slide ${sl.p}: «تذكّر» and its terms`);
+    if (got.pic) onPic++; pinned += got.pins; }
+  const first = data.slides.findIndex((s) => s.img && s.boxes.length); assert(first >= 0 && onPic >= 1, '2) a slide with the places of its lines: the explanation on the slide\'s own picture');
+  await f.click(`.xdot >> nth=${first}`); await f.waitForSelector('#qs-xslide.pic .qxs-ar[data-u]'); await f.click('#qs-xslide .qxs-ar[data-u] >> nth=0');
+  assert(await f.locator('#qs-xslide.focus .qxs-mark').count() >= 1, '2) a point pressed: its line lit on the picture'); await f.click('#qs-xslide .qxs-ar[data-u] >> nth=0'); assert.strictEqual(await f.locator('.qxs-mark').count(), 0, '2) pressed again: as it was');
+  const pts = await f.locator('#qs-xslide .qxs-ar[data-u]').count();
+  await f.click('#qs-xzoom'); assert(await f.evaluate(() => { const r = document.getElementById('qs-xslide').getBoundingClientRect(); return document.querySelector('.qxs-stage.big') && r.width <= innerWidth + 1 && r.height <= innerHeight + 1 && r.width > innerWidth * 0.8; }), '2) «كبّر الشريحة»: the whole screen');
+  await f.keyboard.press('Escape'); assert.strictEqual(await f.locator('.qxs-stage.big').count(), 0, '2) and back');
   await f.click('.xdot >> nth=0'); await f.click('#x-understood'); assert.strictEqual(await f.textContent('.xdot.cur'), String(data.slides[1].p), '2) «فهمتها، التالي» goes on');
-  await f.reload(); await f.waitForSelector('.xpl .xidea'); assert.strictEqual(await f.textContent('.xdot.cur'), String(data.slides[1].p), '2) where the reader was is kept'); assert.strictEqual(await f.locator('.xdot.ok').count(), 1, '2) and what they understood');
+  await f.reload(); await f.waitForSelector('#qs-xslide .qxs-ar'); assert.strictEqual(await f.textContent('.xdot.cur'), String(data.slides[1].p), '2) where the reader was is kept'); assert.strictEqual(await f.locator('.xdot.ok').count(), 1, '2) and what they understood');
   await f.click('#qs-xprev'); assert(await f.isDisabled('#qs-xprev'), '2) no slide before the first');
   await f.click('#qs-xtheme'); assert.strictEqual(await f.getAttribute('html', 'data-theme'), 'dark', '2) light or dark, as the site'); if (SHOT) await f.screenshot({ path: SHOT + '-explain-dark.png' }); await f.click('#qs-xtheme');
   assert.strictEqual(await f.locator('#qs-xvoice').count(), 0, '2) no read-aloud button (not asked for)');
   if (SHOT) await f.screenshot({ path: SHOT + '-explain-file.png' });
-  console.log(`2) the file runs offline: the site's own explanation page (its design and fonts), the slide with its picture, ${pts} points (a point lights its line${withBox ? ' on the picture' : ''}), questions answered on the spot, the slide list, kept after a reload`);
+  console.log(`2) the file runs offline in the site's design and fonts: each of the ${N} slides one page with its explanation inside it (${onPic} on the slide's own picture, ${pts} points on the first; ${pinned} numbered), all of it inside the page; a point lights its line; no questions; the slide list, «كبّر», kept after a reload`);
   await fctx.close();
   // 3) the short link: the publish page takes the file (a fake GitHub), several files, the link opens it, taken down
   const gh = { puts: [] }; const edir = path.join(runDir, 'sim', 'e'); const git = require('./gh_git.js')(edir, { race: true });
@@ -76,14 +92,15 @@ const noSideways = (p) => p.evaluate(() => document.documentElement.scrollWidth 
   const mainSize = fs.statSync(path.join(edir, gh.puts[gh.puts.length - 1])).size, picSize = gh.puts.filter((x) => /\.i\d+\.json$/.test(x)).reduce((a, x) => a + fs.statSync(path.join(edir, x)).size, 0);
   const stored = fs.readdirSync(edir).map((x) => fs.readFileSync(path.join(edir, x), 'utf8')).join(''); assert(!/"idea"|"questions"|"slides"|Cardiac|data:image/.test(stored), '3) on GitHub it is noise (encrypted)');      // (the data's own keys, in quotes: a 4-letter word turns up in 1 MB of random base64 by chance - «idea» did, once)
   const sctx = await b.newContext({ viewport: { width: 390, height: 844 } }); const s = await sctx.newPage(); s.on('pageerror', (e) => errs.push('short: ' + e.message));
-  await s.route(/\/e\/[a-z0-9]+\.json/, async (r) => { await new Promise((res) => setTimeout(res, 900)); await r.continue(); });      // (a slow phone: the loading screen is seen)
+  await s.route(/\/e\/[a-z0-9]+\.json/, async (r) => { await new Promise((res) => setTimeout(res, 900)); await r.continue().catch(() => { /* let go already: the unroute below, once the loading screen was seen */ }); });      // (a slow phone: the loading screen is seen)
   await s.goto(short); await s.waitForSelector('#qz-load svg .ck'); const ld = await s.evaluate(() => { const b = document.getElementById('qz-load'), r = b.getBoundingClientRect(); return { name: b.querySelector('.wm').textContent, st: b.querySelector('.st').textContent, full: r.width === innerWidth && r.height === innerHeight }; });
   assert(ld.name === 'كويزي' && /يفتح/.test(ld.st) && ld.full, '3) a link opening: كويزي\'s loading screen over the page ' + JSON.stringify(ld)); await s.unroute(/\/e\/[a-z0-9]+\.json/);
-  await s.waitForSelector('.xpl .xidea', { timeout: 20000 }); assert.strictEqual(await s.locator('#qz-load').count(), 0, '3) gone once the explanation is there'); assert.strictEqual(await s.locator('.xdot').count(), N, '3) the link opens the whole explanation');
-  await s.waitForSelector('.ximg img', { timeout: 20000 });      // (the words first, from the link's own file; the slide's picture read beside it)
+  await s.waitForSelector('#qs-xslide .qxs-ar', { timeout: 20000 }); assert.strictEqual(await s.locator('#qz-load').count(), 0, '3) gone once the explanation is there'); assert.strictEqual(await s.locator('.xdot').count(), N, '3) the link opens the whole explanation');
+  await s.waitForSelector('#qs-xslide.pic', { timeout: 20000 });      // (the words first, from the link's own file - the slide written out; its picture read beside it, then the slide itself)
   assert(await s.evaluate(async () => { await document.fonts.ready; return getComputedStyle(document.body).backgroundColor === 'rgb(251, 246, 234)' && document.fonts.check('16px "IBM Plex Sans Arabic"', 'شرح'); }), '3) in the site\'s design (its stylesheet read by the link\'s page)');
   // 4) a phone
   assert(await noSideways(s), '4) nothing sideways on a phone'); if (SHOT) await s.screenshot({ path: SHOT + '-explain-phone.png' });
+  await s.click('#qs-xzoom'); assert(await s.evaluate(() => { const r = document.getElementById('qs-xslide').getBoundingClientRect(); return r.height > r.width && r.width <= innerWidth + 1 && r.height <= innerHeight + 1; }), '4) a phone held upright: the big slide on its side'); await s.click('#qs-xclose');
   const lid = gh.puts[gh.puts.length - 1].replace('.json', ''); fs.writeFileSync(path.join(edir, lid + '.i99.json'), '{}'); fs.writeFileSync(path.join(edir, 'zz9other.json'), '{}');      // (a file a cut-off try left; another link's)
   await o.reload(); await o.waitForSelector('[id^=pub-del-]'); await o.click('[id^=pub-del-]'); await o.waitForFunction(() => !document.querySelector('[id^=pub-del-]'));
   assert.deepStrictEqual(fs.readdirSync(edir), ['zz9other.json'], '3) every file of it taken down - the one left behind too - and nothing else');

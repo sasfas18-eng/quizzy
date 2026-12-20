@@ -177,12 +177,13 @@ export async function explainPage(id) {
   }
 
   // «شارك الشرح»: the whole lecture's explanation (every slide at this level, its picture made smaller, where its lines are) put into ONE page anyone opens -
-  // no account, no Claude: a file to send, and for the owner a short link (the publish page takes the file and puts it, encrypted, on the site)
+  // no account, no Claude: a file to send, and for the owner a short link (the publish page takes the file and puts it, encrypted, on the site). There each
+  // slide is one page with this explanation written inside it, under its lines (sim_core: runExplain); the slide's questions are not shared (the owner)
   async function share() {
     const lv = level, msg = h('p', { class: 'muted', id: 'xs-msg' }, 'يجهّز شرح كل الشرائح…'), bar = h('div', { style: 'width:0%' }), out = h('div', { id: 'xs-out' }); let closed = false;
-    modal((close) => h('div', {}, h('h2', {}, '🔗 شارك الشرح'), h('p', { class: 'muted' }, 'صفحة مستقلة فيها الشرائح وشرحها وأسئلتها، يفتحها زميلك بدون حساب ولا اشتراك.'), msg, h('div', { class: 'progress' }, bar), out,
+    modal((close) => h('div', {}, h('h2', {}, '🔗 شارك الشرح'), h('p', { class: 'muted' }, 'صفحة مستقلة: كل شريحة وشرحها مكتوب داخلها تحت أسطرها، يفتحها زميلك بدون حساب ولا اشتراك.'), msg, h('div', { class: 'progress' }, bar), out,
       h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:.8rem' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => { closed = true; close(); } }, 'إغلاق'))));
-    const n = slides.length, xs = new Array(n).fill(null), imgs = new Array(n).fill(''), bxs = new Array(n).fill(null); let done = 0;
+    const n = slides.length, xs = new Array(n).fill(null), imgs = new Array(n).fill(''), bxs = new Array(n).fill(null), figs = new Array(n).fill(false); let done = 0;
     const step = () => { done++; bar.style.width = Math.round((100 * done) / (2 * n)) + '%'; };
     const shrink = async (blob) => { const u = URL.createObjectURL(blob); try { const im = new Image(); im.src = u; await im.decode(); const k = Math.min(1, 1280 / (im.naturalWidth || 1280));
       const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k)); const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
@@ -193,12 +194,11 @@ export async function explainPage(id) {
     msg.textContent = 'يجهّز صور الشرائح…';
     await lanes(async (i) => { const p = slides[i].page_no;
       try { const r = await api('GET', `/api/explain/${id}/image/${p}`, undefined, { raw: true }); if (r.ok) imgs[i] = await shrink(await r.blob()); } catch (_) { /* that slide shown as text */ }
-      try { const b = await api('GET', `/api/explain/${id}/boxes/${p}`); bxs[i] = (b && b.boxes) || []; } catch (_) { bxs[i] = []; } step(); });
+      try { const b = await api('GET', `/api/explain/${id}/boxes/${p}`); bxs[i] = (b && b.boxes) || []; figs[i] = !!(b && b.pic); } catch (_) { bxs[i] = []; } step(); });
     if (closed) return;
-    const pick = (x) => (x ? { idea: x.idea || '', points: (x.points || []).map((p) => ({ ar: p.ar || '', quote: p.quote || '', pic: !!p.pic })), terms: (x.terms || []).map((t) => ({ en: t.en || '', ar: t.ar || '' })), remember: x.remember || [],
-      questions: (x.questions || (x.check ? [x.check] : [])).map((q) => ({ stem: q.stem, options: q.options, correct_index: q.correct_index, why: q.why || '', quote: q.quote || '' })) } : null);
+    const pick = (x) => (x ? { idea: x.idea || '', points: (x.points || []).map((p) => ({ ar: p.ar || '', quote: p.quote || '', pic: !!p.pic })), terms: (x.terms || []).map((t) => ({ en: t.en || '', ar: t.ar || '' })), remember: x.remember || [] } : null);
     const shared = { v: 1, kind: 'explain', id: 'x' + Date.now().toString(36), title: data.title, level: lv, made: new Date().toISOString().slice(0, 10),
-      slides: slides.map((s, i) => ({ p: s.page_no, img: imgs[i], lines: linesOf(s), boxes: bxs[i] || [], x: pick(xs[i]) })) };
+      slides: slides.map((s, i) => ({ p: s.page_no, img: imgs[i], fig: figs[i], lines: linesOf(s), boxes: bxs[i] || [], x: pick(xs[i]) })) };
     const missing = shared.slides.filter((s) => !s.x).length;
     // the page is the site's own explanation page: the site's stylesheet and fonts go into it
     let siteCss = ''; try { const link = document.querySelector('link[rel=stylesheet][href*="app.css"]'); const cssUrl = link ? link.href : new URL('css/app.css', location.href).href;

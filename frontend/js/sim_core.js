@@ -266,12 +266,75 @@ function runFile(root, data) {
   if (st && st.ended) result(); else details();
 }
 
-// ================= A LECTURE EXPLAINED, SHARED («شارك الشرح»): the owner's explanation of a lecture, opened by anyone - no account, no Claude. It is the SITE'S
-// OWN explanation page (#/explain): the same markup, the site's own stylesheet and fonts (window.QSIM_SITE_CSS, put into the page), light or dark as the site -
-// the slide beside its explanation (one above the other on a narrow screen), the idea, the points (each lights its line on the slide), the terms, «تذكّر للاختبار»,
-// the slide's questions answered on the spot, «فهمتها، التالي», the slides' strip and Previous / Next. Only asking Claude about a slide is not here.
-// data: { v, kind:'explain', id, title, level, slides:[{ p, img (a JPEG data: URL or ''), lines:[text], boxes:[[line, x0, y0, x1, y1]],
-//         x: { idea, points:[{ ar, quote, pic }], terms:[{ en, ar }], remember:[text], questions:[{ stem, options:[text], correct_index, why, quote }] } | null }] }
+// ================= A LECTURE EXPLAINED, SHARED («شارك الشرح»): the owner's explanation of a lecture, opened by anyone - no account, no Claude. EACH SLIDE IS ONE
+// PAGE, THE SLIDE ITSELF, and the site's own explanation is written INSIDE it, under the line it explains (the owner's idea, from a slide they had annotated by
+// hand: each line, and under it its explanation in Arabic). However long the explanation, the slide never becomes two pages: what makes room is first the
+// slide's own empty space (the gaps between its lines, its empty foot), then the slide and the writing made smaller together - only as much as it needs.
+//  - a slide with its picture and where its lines are on it (a PDF): the picture itself, cut only across rows where it is empty (a line, a picture, a table
+//    is never cut), each explanation in the first gap under its line. One that cannot sit right under its line (a line beside a picture, two lines with no
+//    gap between them) carries a number, and the same number is beside its line on the slide
+//  - any other slide (a PowerPoint slide, a PDF read before the places of its lines were kept): its text written out as a slide, each line with its
+//    explanation beside it (both short) or under it, its picture beside them when it has one
+// In كويزي's hand: the explanation in its green ink over its yellow highlighter, drawn line after line as the slide opens; «تذكّر للاختبار» and the slide's
+// terms in a band at its foot, with «شرح كويزي». A line or an explanation pressed: it and its line stand out (on the picture: lit), the rest steps back.
+// The slide's questions are not here (the owner: the shared explanation is the site's explanation put in the slide). Around it: the slides' strip, Previous /
+// Next (and the arrow keys), «فهمتها، التالي», where the reader was kept; «كبّر الشريحة»: the whole screen (a phone held upright: the slide on its side).
+// data: { v, kind:'explain', id, title, level, slides:[{ p, img (a JPEG data: URL or ''), fig (its picture is a figure or a table, not only its text),
+//         lines:[text], boxes:[[line, x0, y0, x1, y1]], x: { idea, points:[{ ar, quote, pic }], terms:[{ en, ar }], remember:[text] } | null }] }
+//         (an older file's x.questions are left out)
+const XS_CSS = `
+.qxs-stage{margin:.3rem 0 .7rem}
+.qxs{--a:1.7778;--t:1;--tb:1;--kp:1;--f:1;--ink:#0F5D50;container-type:inline-size;position:relative;width:min(100%,calc((100vh - 1.5rem) * var(--a)));width:min(100%,calc((100dvh - 1.5rem) * var(--a)));margin-inline:auto;aspect-ratio:var(--a);background:var(--sbg,#fff);color:#3A4250;border-radius:6px;overflow:hidden;display:flex;flex-direction:column;direction:ltr;text-align:left;line-height:1.5;box-shadow:0 1px 0 rgba(18,48,43,.06),0 22px 40px -26px rgba(18,48,43,.55),0 0 0 1px rgba(18,48,43,.12)}
+.qxs-body{flex:1;min-height:0;overflow:hidden;position:relative}
+.qxs-in{display:flex;flex-direction:column}
+.qxs-seg{--q:var(--t);position:relative;flex:none;width:calc(var(--kp) * 100cqw);margin-inline:auto;height:calc((var(--g) + (var(--h) - var(--g)) * var(--q)) * var(--kp) * 100cqw / var(--a));background-image:var(--img);background-repeat:no-repeat;background-size:calc(var(--kp) * 100cqw) auto;background-position:0 calc(var(--y0) * var(--kp) * -100cqw / var(--a))}
+.qxs-seg.ft{--q:var(--tb)}
+.qxs-ins{flex:none;direction:rtl;text-align:right;padding:.1em 4.2cqw .3em;font-size:calc(var(--f) * 1.75cqw)}
+.qxs-ar{margin:0 0 .18em;color:var(--ink);font-family:"IBM Plex Sans Arabic",system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;font-weight:500;line-height:1.62;cursor:pointer;transition:opacity .25s;outline-offset:.15em}
+.qxs-ar bdi{font-weight:600}
+.qxs-hl{background:linear-gradient(transparent 60%,#FFD84A 60%,#FFD84A 93%,transparent 93%) no-repeat right center/0% 100%;-webkit-box-decoration-break:clone;box-decoration-break:clone;padding:0 .12em;animation:qxs-swipe .8s cubic-bezier(.3,.7,.2,1) forwards;animation-delay:calc(.2s + var(--i,0) * .15s)}
+@keyframes qxs-swipe{to{background-size:100% 100%}}
+.qxs.dk{--ink:#F6F2E4}
+.qxs.dk .qxs-hl{background-image:linear-gradient(#FFD84A,#FFD84A);color:#12302B;border-radius:.2em}
+.qxs-lbl{font-weight:700;margin-inline-end:.3em}
+.qxs-pic{font-size:.78em;opacity:.8;margin-inline-start:.4em;white-space:nowrap}
+.qxs-n{display:inline-grid;place-items:center;min-width:1.5em;height:1.5em;padding:0 .3em;border-radius:999px;background:#0F5D50;color:#FFD84A;font:700 .74em/1 "IBM Plex Sans Arabic",system-ui,sans-serif;margin-inline-end:.4em;vertical-align:.14em}
+.qxs-pin{position:absolute;z-index:2;margin:0;transform:translateY(-50%);font-size:calc(var(--kp) * 1.3cqw);box-shadow:0 0 0 .16em #fff}
+.qxs-mark{position:absolute;z-index:1;background:rgba(255,216,74,.5);border-radius:.25cqw;pointer-events:none}
+.qxs.focus [data-u]:not(.on){opacity:.28}
+.qxs-t{padding:3cqw 4.4cqw 1cqw}
+.qxs-body.fig .qxs-t{margin-left:37%;padding-left:1.6cqw}
+.qxs-fig{position:absolute;left:2.2cqw;top:2.2cqw;bottom:2.2cqw;width:calc(37% - 3cqw);margin:0;display:grid;place-items:center}
+.qxs-fig img{max-width:100%;max-height:100%;object-fit:contain;border-radius:.3cqw}
+.qxs-li{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;column-gap:2.2em;row-gap:.05em;font-size:calc(var(--f) * 2.05cqw);margin-top:.55em;transition:opacity .25s;cursor:pointer}
+.qxs-li.qxs-h{margin-top:0;margin-bottom:.35em}
+.qxs-li.l2{padding-left:2em}.qxs-li.l2 .qxs-en{font-size:.92em}
+.qxs-tt{font:700 1.55em/1.2 Cambria,Georgia,"Times New Roman",serif;color:#262A33;margin:0;unicode-bidi:plaintext}
+.qxs-en{margin:0;line-height:1.42;color:#3A4250;unicode-bidi:plaintext}
+.qxs-en.b{position:relative;padding-left:1.25em}
+.qxs-en.b::before{content:"";position:absolute;left:.1em;top:.5em;width:.46em;height:.46em;border-radius:50%;background:#2F4A86}
+.qxs-li.l2 .qxs-en.b::before{width:.55em;height:.14em;border-radius:0;top:.68em}
+.qxs-ars{margin-left:auto;direction:rtl;text-align:right;font-size:.92em}
+.qxs-blank{color:#8A8F99;font-size:calc(var(--f) * 2cqw)}
+.qxs-foot{flex:none;direction:rtl;text-align:right;background:#FBF6EA;border-top:.12cqw solid #E4D9BE;color:#12302B;padding:.5cqw 3cqw .45cqw;font-family:"IBM Plex Sans Arabic",system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif}
+.qxs-fx{font-size:calc(var(--f) * 1.35cqw);line-height:1.55}
+.qxs-fx p{margin:0 0 .12em}
+.qxs-fx .k{color:#0F5D50;margin-inline-end:.35em}
+.qxs-term{margin-inline-end:.9em}.qxs-term bdi{font-weight:600}
+.qxs-sig{display:flex;align-items:center;justify-content:space-between;gap:1em;font-size:1.05cqw;color:#7A808A;line-height:1.3}
+.qxs-sig .s{display:inline-flex;align-items:center;gap:.45em}
+.qxs-sig svg{width:1.7em;height:1.7em;display:block}
+.qxs-sig .sg{font-family:"Aref Ruqaa","Reem Kufi",serif;font-weight:700;color:#C2432A;font-size:1.2em}
+.qxs-none{color:#7A808A}
+.qxs-acts{gap:.5rem;flex-wrap:wrap;justify-content:space-between;align-items:center;margin:0 0 .5rem}
+.qxs-end{display:flex;flex-wrap:wrap;gap:.4rem .7rem;align-items:center}
+.qxs-close{display:none}
+.qxs-stage.big{position:fixed;inset:0;z-index:70;margin:0;background:rgba(10,22,19,.94);overflow:hidden}
+.qxs-stage.big .qxs{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(96vw,calc(90vh * var(--a)));width:min(96vw,calc(90dvh * var(--a)));border-radius:4px}
+@media (orientation:portrait){.qxs-stage.big .qxs{transform:translate(-50%,-50%) rotate(90deg);width:min(92vh,calc(94vw * var(--a)));width:min(92dvh,calc(94vw * var(--a)))}}
+.qxs-stage.big .qxs-close{display:block;position:absolute;z-index:3;top:calc(10px + env(safe-area-inset-top,0px));left:calc(10px + env(safe-area-inset-left,0px))}
+@media (prefers-reduced-motion:reduce){.qxs-hl{animation:none;background-size:100% 100%}.qxs-ar,.qxs-li{transition:none}}
+`;
 const XLATIN = /([A-Za-z][A-Za-z0-9 ()'’.,:;+\/%=-]*[A-Za-z0-9)%])/g;
 const xunpaired = (t) => { let o = 0, c = 0; for (const ch of t) { if (ch === '(') o++; else if (ch === ')') c++; } return c > o; };
 const xruns = (t) => String(t || '').split(XLATIN).flatMap((part, i) => { if (!(i % 2)) return [part]; let tail = '';
@@ -283,29 +346,54 @@ const xmix = (t) => String(t || '').split(/(«[^»]*»)/).map((part) => { const 
   const inner = q[1].replace(/^\s*[•▪◦●‣\-–*]\s*/, '').trim(); return /[A-Za-z]/.test(inner) ? ['«', el('bdi', { dir: xdir(inner) }, inner), '»'] : part; });
 const xflat = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const isExplain = (d) => !!d && d.kind === 'explain' && Array.isArray(d.slides) && d.slides.length > 0;
+const XLEAD = /^\s*[•▪◦●‣\-–*]\s*/;
+// the lines of the slide a point explains (its quote; «a | b»: several): the line it quotes exactly, else every line its quote runs over (a sentence the
+// slide wrapped on two lines), else the first line that holds it
+function xlinesOf(quote, texts) { const out = new Set();
+  for (const q of String(quote || '').split(' | ').map(xflat).filter(Boolean)) {
+    let i = texts.findIndex((t) => t === q); if (i >= 0) { out.add(i); continue; }
+    const over = texts.map((t, j) => (t && t.length > 6 && q.includes(t) ? j : -1)).filter((j) => j >= 0); if (over.length) { over.forEach((j) => out.add(j)); continue; }
+    if (q.length > 2) { i = texts.findIndex((t) => t && t.includes(q)); if (i >= 0) out.add(i); } }
+  return [...out]; }
+const x01 = (v) => Math.max(0, Math.min(1, +v || 0));
+const xlum = (c) => (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255;
+// THE SLIDE'S PICTURE READ ONCE: its shape, its own background colour, and the rows where it is EMPTY - the only places it may be cut (the rows of its lines
+// never are, however light their letters). A picture the browser does not let be read: a slide of text only is cut between its lines; one with a figure is
+// not cut at all (its explanation under it)
+async function xscan(s) {
+  const out = { a: 16 / 9, runs: [], bg: [255, 255, 255], ok: false };
+  const im = new Image(); try { im.src = s.img; await im.decode(); if (im.naturalWidth && im.naturalHeight) out.a = im.naturalWidth / im.naturalHeight; out.ok = true; } catch (_) { return out; }
+  const W = 400, H = Math.max(60, Math.round(W / out.a)); let blank = null, d = null;
+  try { const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0, W, H);
+    d = g.getImageData(0, 0, W, H).data; blank = new Uint8Array(H); const xa = Math.floor(W * 0.03), xb = Math.ceil(W * 0.97);
+    for (let y = 0; y < H; y++) { let r0 = 255, r1 = 0, g0 = 255, g1 = 0, b0 = 255, b1 = 0;
+      for (let x = xa; x < xb; x++) { const k = (y * W + x) * 4, r = d[k], gg = d[k + 1], b = d[k + 2]; if (r < r0) r0 = r; if (r > r1) r1 = r; if (gg < g0) g0 = gg; if (gg > g1) g1 = gg; if (b < b0) b0 = b; if (b > b1) b1 = b; }
+      blank[y] = r1 - r0 < 26 && g1 - g0 < 26 && b1 - b0 < 26 ? 1 : 0; } }
+  catch (_) { blank = s.fig === false ? new Uint8Array(H).fill(1) : null; }      // (not readable: only the places of its lines are known)
+  if (!blank) return out;
+  for (const b of s.boxes || []) for (let y = Math.max(0, Math.floor(x01(b[2]) * H)); y < Math.min(H, Math.ceil(x01(b[4]) * H)); y++) blank[y] = 0;
+  let wide = null; for (let y = 0; y < H;) { if (!blank[y]) { y++; continue; } let e = y; while (e < H && blank[e]) e++; if (e - y >= 2) { out.runs.push([y / H, e / H]); if (!wide || e - y > wide[1] - wide[0]) wide = [y, e]; } y = e; }
+  if (d) { const y = wide ? (wide[0] + wide[1]) >> 1 : 2, k = (y * W + (wide ? W >> 1 : 2)) * 4; out.bg = [d[k], d[k + 1], d[k + 2]]; }
+  return out; }
+
 async function runExplain(data) {
   if (typeof window !== 'undefined') window.QSIM_DATA = data;
   if (!window.QSIM_SITE_CSS) { try { const r = await fetch('site.css', { cache: 'no-cache' }); if (r.ok) window.QSIM_SITE_CSS = await r.text(); } catch (_) { /* a file with the design inside, or none */ } }
   const doc = document.documentElement; doc.lang = 'ar'; doc.dir = 'rtl';
   try { const t = localStorage.getItem('quizzy_theme'); if (t === 'dark' || t === 'light') doc.dataset.theme = t; } catch (_) { /* the device's own */ }
   if (!document.getElementById('qx-site-css')) document.head.append(el('style', { id: 'qx-site-css' }, (window.QSIM_SITE_CSS || '') + '\nhtml{background:var(--paper)}'));
-  const S = data.slides, N = S.length, KEY = 'qsim:xpl:' + data.id; const answered = new Map();
+  if (!document.getElementById('qx-xs-css')) document.head.append(el('style', { id: 'qx-xs-css' }, XS_CSS));
+  const S = data.slides, N = S.length, KEY = 'qsim:xpl:' + data.id;
   const load = () => { try { return JSON.parse(localStorage.getItem(KEY) || 'null') || {}; } catch (_) { return {}; } }; const st = load();
   let idx = Math.min(N - 1, Math.max(0, +st.i || 0)); const understood = new Set(Array.isArray(st.u) ? st.u : []);
   const keep = () => { try { localStorage.setItem(KEY, JSON.stringify({ i: idx, u: [...understood] })); } catch (_) { /* this visit only */ } };
   const curTheme = () => doc.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   const head = el('div', { class: 'xhead' }), strip = el('div', { class: 'xstrip', role: 'tablist', 'aria-label': 'الشرائح' });
-  const slideBox = el('div', { class: 'xslide card', 'aria-live': 'polite' }), expBox = el('div', { class: 'xexp card', id: 'qs-xexp' }), nav = el('div', { class: 'xnav row between' });
-  const root = el('div', { class: 'xpl' }, head, strip, el('div', { class: 'xgrid' }, slideBox, expBox), nav);
+  const stage = el('div', { class: 'qxs-stage', 'aria-live': 'polite' }), acts = el('div', { class: 'row qxs-acts' }), nav = el('div', { class: 'xnav row between' });
+  const root = el('div', { class: 'xpl' }, head, strip, stage, acts, nav);
   document.body.replaceChildren(el('main', { id: 'main', tabindex: '-1' }, root));
-  let layer = null, boxes = [];
-  const hits = (l, q) => !!l && (l.includes(q) || (q.includes(l) && l.length > 6));
-  // a point lights the line of the slide it explains: on the slide's picture where that line is, else in the slide's text
-  const light = (quote, on) => { const qs = String(quote || '').split(' | ').map(xflat).filter(Boolean);
-    qs.forEach((q) => { const mine = layer ? boxes.filter((b) => hits(xflat(b[0]), q)) : [];
-      if (!on) { if (layer) layer.querySelectorAll('.xhl').forEach((e) => { if (e.dataset.q === q) e.remove(); }); slideBox.querySelectorAll('[data-line]').forEach((e) => { if (hits(e.dataset.line, q)) e.classList.remove('lit'); }); return; }
-      if (mine.length) mine.forEach(([, x0, y0, x1, y1]) => { const r = el('span', { class: 'xhl', style: `left:${x0 * 100 - 0.6}%;top:${y0 * 100 - 0.5}%;width:${(x1 - x0) * 100 + 1.2}%;height:${(y1 - y0) * 100 + 1}%` }); r.dataset.q = q; layer.append(r); });
-      else slideBox.querySelectorAll('[data-line]').forEach((e) => { if (hits(e.dataset.line, q)) e.classList.add('lit'); }); }); };
+  const scans = new Map(); const scanOf = (s) => { if (!scans.has(s.img)) scans.set(s.img, xscan(s)); return scans.get(s.img); };
+  let frame = null; const sizeWatch = typeof ResizeObserver === 'function' ? new ResizeObserver(() => fit(frame)) : null;
   function drawHead() {
     const done = S.filter((s) => understood.has(s.p)).length;
     head.replaceChildren(el('div', { class: 'row between' }, el('div', {}, el('h1', { style: 'margin:.2rem 0 0' }, 'شرح المحاضرة'), el('div', { class: 'muted bidi', dir: 'auto' }, data.title)),
@@ -315,51 +403,120 @@ async function runExplain(data) {
     strip.replaceChildren(...S.map((s, i) => el('button', { type: 'button', role: 'tab', class: 'xdot' + (i === idx ? ' cur' : '') + (understood.has(s.p) ? ' ok' : '') + (s.x ? ' rd' : ''), 'aria-selected': String(i === idx), 'aria-label': `الشريحة ${s.p}`, onclick: () => go(i) }, String(s.p))));
     const cur = strip.children[idx]; if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest', inline: 'center' });
   }
-  function drawSlide() {
-    const s = S[idx]; const lines = (s.lines || []).filter(Boolean); layer = null; boxes = s.boxes || [];
-    let pic = null; if (s.img) { layer = el('div', { class: 'xhl-layer', 'aria-hidden': 'true' }); const im = el('img', { alt: `الشريحة ${s.p}`, src: s.img }); pic = el('figure', { class: 'ximg' }, el('div', { class: 'xpicwrap' }, im, layer)); im.onerror = () => pic.remove(); }
-    else if (s.imgf && data._img) { pic = el('figure', { class: 'ximg', id: 'qs-ximg-wait' }, el('p', { class: 'small muted' }, '⏳ صورة الشريحة…')); const me = s;
-      data._img(s.imgf).then(() => { if (S[idx] === me) drawSlide(); }, () => { if (pic) pic.remove(); }); }
-    slideBox.replaceChildren(el('div', { class: 'xslabel small muted' }, `الشريحة ${s.p}`), pic || '',
-      ...(lines.length ? [el('h3', { class: 'xtitle', dir: xdir(lines[0]), 'data-line': xflat(lines[0]) }, lines[0]),
-        el('div', { class: 'xlines' }, lines.slice(1).map((l) => el('p', { dir: xdir(l), 'data-line': xflat(l), class: /^[•▪◦●‣\-–*]|^\d{1,2}[.)]/.test(l) ? 'xbul' : '' }, l)))]
-        : [el('p', { class: 'muted' }, 'لا نص في هذه الشريحة.')]));
+  // one explanation, in كويزي's ink and highlighter (n: its number when it is not right under its line)
+  const arP = (text, i, o = {}) => el('p', { class: 'qxs-ar', dir: 'rtl', lang: 'ar', style: `--i:${i}`, tabindex: '0', ...(o.unit ? { 'data-u': '' } : {}) },
+    o.n ? el('b', { class: 'qxs-n' }, String(o.n)) : '', o.label ? el('span', { class: 'qxs-lbl' }, o.label) : '', el('span', { class: 'qxs-hl' }, xmix(text)), o.pic ? el('span', { class: 'qxs-pic' }, '🖼 من صورة الشريحة') : '');
+  const logo = () => { const sp = el('span', { 'aria-hidden': 'true' }); sp.innerHTML = LOGO_SVG; return sp; };
+  // the band at the slide's foot: what to remember for the exam, the slide's terms, and كويزي's signature
+  function foot(s) { const x = s.x, fx = [];
+    if (!x) fx.push(el('p', { class: 'qxs-none' }, 'هذه الشريحة بلا شرح.'));
+    else { if ((x.remember || []).length) fx.push(el('p', {}, el('b', { class: 'k' }, '⭐ تذكّر للاختبار:'), x.remember.map((r, j) => [j ? ' · ' : '', xmix(r)])));
+      if ((x.terms || []).length) fx.push(el('p', {}, el('b', { class: 'k' }, 'مصطلحات:'), x.terms.map((t) => el('span', { class: 'qxs-term' }, el('bdi', { dir: 'ltr', translate: 'no' }, t.en), ' ', xmix(t.ar))))); }
+    return el('div', { class: 'qxs-foot', dir: 'rtl' }, fx.length ? el('div', { class: 'qxs-fx' }, fx) : '', el('div', { class: 'qxs-sig' }, el('span', { class: 's' }, logo(), el('span', { class: 'sg' }, 'شرح كويزي')), el('span', {}, `الشريحة ${s.p}`))); }
+  // a line or an explanation pressed: it stands out (its line lit on the picture), the rest steps back; pressed again, all comes back
+  function focusable(fr, mark) {
+    fr.addEventListener('click', (e) => { const u = e.target.closest('[data-u]'); if (!u || !fr.contains(u)) return; const on = !u.classList.contains('on');
+      fr.querySelectorAll('[data-u].on').forEach((x) => x.classList.remove('on')); if (on) u.classList.add('on'); fr.classList.toggle('focus', on); if (mark) mark(on ? u : null); });
+    fr.addEventListener('keydown', (e) => { if (e.key !== 'Enter' && e.key !== ' ') return; const u = e.target.closest && e.target.closest('[data-u]'); if (u) { e.preventDefault(); u.click(); } }); }
+  const points = (s) => ((s.x && s.x.points) || []).filter((p) => p && p.ar);
+  // THE SLIDE ITSELF (its picture, the places of its lines): cut where it is empty, each explanation in the first gap under its line
+  function slidePic(s, sc) {
+    const B = (s.boxes || []).map((b) => ({ raw: String(b[0] || ''), t: xflat(b[0]), x0: x01(b[1]), y0: x01(b[2]), x1: x01(b[3]), y1: x01(b[4]) })); const texts = B.map((b) => b.t);
+    const idea = (s.x && s.x.idea) || '';
+    const placed = points(s).map((p, n) => { const M = xlinesOf(p.quote, texts); return { p, n, M, a: M.length ? M.reduce((m, j) => (B[j].y1 > B[m].y1 ? j : m), M[0]) : -1 }; });
+    if (placed.length && !placed.some((it) => it.a >= 0)) return null;      // (none of its points found on the picture: the slide written out)
+    const runs = sc.runs.map(([y0, y1]) => ({ y0, y1, items: [] })), end = { items: [], end: true };
+    // a gap inside one point of the slide (a sentence wrapped on the next line) is not a place for its explanation: the gap after the whole point is
+    const nextIn = (r, b) => { const nb = B.find((o) => o.y0 >= r.y1 - 0.004 && o.y0 <= r.y1 + 0.012 && o.x0 < b.x1 && o.x1 > b.x0);
+      return nb && r.y1 - r.y0 < 0.45 * Math.min(b.y1 - b.y0, nb.y1 - nb.y0) && !/^\s*([•▪◦●‣\-–*]|\d{1,2}[.)])/.test(nb.raw) ? nb : null; };
+    const siteOf = (b) => { let cur = b; const para = new Set([b]);      // (para: the lines of that one point)
+      for (const r of runs) { if (r.y1 <= cur.y1 + 0.001 || r.y0 < (cur.y0 + cur.y1) / 2 - 0.002) continue; const nb = nextIn(r, cur); if (!nb) return { site: r, para }; cur = nb; para.add(nb); }
+      return { site: end, para }; };
+    // the slide's last line (its page number, a small footer at its very foot are not): what is on no line goes after it, the empty space under it is given up first
+    const hs = B.map((b) => b.y1 - b.y0).sort((u, v) => u - v), mid = hs[hs.length >> 1] || 0;
+    const body = B.filter((b) => !/^\s*\d{1,3}\s*$/.test(b.raw) && !(b.y0 > 0.88 && b.y1 - b.y0 < 0.8 * mid));
+    const low = (body.length ? body : B).reduce((m, b) => (!m || b.y1 > m.y1 ? b : m), null), tail = low ? siteOf(low).site : end;
+    placed.forEach((it) => { const w = it.a >= 0 ? siteOf(B[it.a]) : { site: tail, para: new Set() }; it.site = w.site; it.para = w.para; it.head = [...w.para].reduce((m, o) => (!m || o.y0 < m.y0 ? o : m), null); it.site.items.push(it); });
+    const top = B.length ? B.reduce((m, b, j) => (b.y0 < B[m].y0 ? j : m), 0) : -1; const ideaSite = idea ? (top >= 0 ? siteOf(B[top]).site : end) : null;      // (the idea: under the slide's first line, its title)
+    // a number when the explanation is not right under its point of the slide: another line in between, or two points sharing one gap
+    const between = (it) => { const b = B[it.a], lim = it.site.end ? 2 : it.site.y0; return B.some((o, j) => !it.M.includes(j) && !it.para.has(o) && (o.y0 + o.y1) / 2 > b.y1 && (o.y0 + o.y1) / 2 < lim); };
+    let num = 0; const pos = (it) => (it.a >= 0 ? B[it.a].y0 * 10 + B[it.a].x0 : 99) * 1000 + it.n;
+    placed.filter((it) => it.a >= 0).sort((u, v) => pos(u) - pos(v)).forEach((it) => { if (new Set(it.site.items.filter((o) => o.a >= 0).map((o) => o.head)).size > 1 || between(it)) it.tag = ++num; });
+    // the picture in pieces: what is written on it whole; its empty rows given up as needed - first its empty foot (below its last line), then the gaps between
+    // its lines (never below a small gap, so its lines never touch)
+    const segs = [], foot0 = low ? low.y1 : 0; let y = 0;
+    runs.forEach((r) => { if (r.y0 > y) segs.push({ y0: y, y1: r.y0 }); const last = r.y1 >= 0.999, first = r.y0 <= 0.001, ft = r.y0 >= foot0 - 0.001;
+      if (r.items.length || r === ideaSite) { const u = Math.min(0.004, (r.y1 - r.y0) * 0.3); segs.push({ y0: r.y0, y1: r.y0 + u, g: u }, { site: r }, { y0: r.y0 + u, y1: r.y1, g: last ? 0.012 : 0.006, ft }); }
+      else segs.push({ y0: r.y0, y1: r.y1, g: first || last ? 0.02 : 0.012, ft });
+      y = r.y1; });
+    if (y < 1) segs.push({ y0: y, y1: 1 }); segs.push({ site: end });
+    const fr = el('div', { class: 'qxs pic', id: 'qs-xslide', role: 'group', 'aria-label': `الشريحة ${s.p} وشرحها` });
+    fr.style.setProperty('--a', sc.a.toFixed(4)); fr.style.setProperty('--img', `url("${s.img}")`); fr.style.setProperty('--sbg', `rgb(${sc.bg.join(',')})`); if (xlum(sc.bg) < 0.45) fr.classList.add('dk');
+    const inner = el('div', { class: 'qxs-in' }), content = [], itemOf = new Map(); let i = 0;
+    for (const sg of segs) {
+      if (sg.site) { const kids = []; if (sg.site === ideaSite) kids.push(arP(idea, ++i, { label: 'الفكرة:' }));
+        sg.site.items.slice().sort((u, v) => pos(u) - pos(v)).forEach((it) => { const e = arP(it.p.ar, ++i, { n: it.tag, pic: it.p.pic, unit: true }); itemOf.set(e, it); kids.push(e); });
+        if (kids.length) inner.append(el('div', { class: 'qxs-ins' }, kids)); continue; }
+      const h = sg.y1 - sg.y0; if (h <= 0) continue; const g = sg.g == null ? h : Math.min(sg.g, h);
+      const e = el('div', { class: 'qxs-seg' + (sg.ft ? ' ft' : ''), style: `--y0:${sg.y0.toFixed(5)};--h:${h.toFixed(5)};--g:${g.toFixed(5)}` }); if (sg.g == null) content.push({ e, y0: sg.y0, y1: sg.y1 }); inner.append(e); }
+    const segAt = (yc) => content.find((c) => yc >= c.y0 && yc <= c.y1);
+    placed.forEach((it) => { if (!it.tag) return; const b = B[it.a], c = segAt((b.y0 + b.y1) / 2); if (!c) return;
+      const left = b.x1 < 0.93 ? `calc(${(b.x1 * 100).toFixed(2)}% + .35em)` : `max(0%, calc(${(b.x0 * 100).toFixed(2)}% - 1.9em))`;
+      c.e.append(el('b', { class: 'qxs-n qxs-pin', 'aria-hidden': 'true', style: `left:${left};top:${((((b.y0 + b.y1) / 2 - c.y0) / (c.y1 - c.y0)) * 100).toFixed(2)}%` }, String(it.tag))); });
+    const mark = (u) => { fr.querySelectorAll('.qxs-mark').forEach((m) => m.remove()); const it = u && itemOf.get(u); if (!it) return;
+      it.M.forEach((j) => { const b = B[j], c = segAt((b.y0 + b.y1) / 2); if (!c) return; const H = c.y1 - c.y0;
+        c.e.append(el('span', { class: 'qxs-mark', style: `left:${(b.x0 * 100 - 0.6).toFixed(2)}%;width:${((b.x1 - b.x0) * 100 + 1.2).toFixed(2)}%;top:calc(${(((b.y0 - c.y0) / H) * 100).toFixed(2)}% - .2cqw);height:calc(${(((b.y1 - b.y0) / H) * 100).toFixed(2)}% + .4cqw)` })); }); };
+    fr.append(el('div', { class: 'qxs-body' }, inner), foot(s)); focusable(fr, mark); return fr; }
+  // THE SLIDE WRITTEN OUT (no picture with the places of its lines): its title, its lines, each with its explanation beside or under it; its picture beside
+  function slideText(s, sc) {
+    const lines = (s.lines || []).filter(Boolean), texts = lines.map(xflat), idea = (s.x && s.x.idea) || '';
+    const at = lines.map(() => []), end = []; points(s).forEach((p) => { const M = xlinesOf(p.quote, texts); (M.length ? at[Math.max(...M)] : end).push(p); });
+    let i = 0; const ars = (list, withIdea) => { const kids = []; if (withIdea && idea) kids.push(arP(idea, ++i, { label: 'الفكرة:' })); list.forEach((p) => kids.push(arP(p.ar, ++i, { pic: p.pic }))); return kids.length ? el('div', { class: 'qxs-ars', dir: 'rtl' }, kids) : ''; };
+    const showFig = !!(sc && sc.ok && s.img && s.fig !== false);
+    const inner = el('div', { class: 'qxs-in qxs-t' },
+      lines.length ? el('div', { class: 'qxs-li qxs-h', 'data-u': '' }, el('h3', { class: 'qxs-tt', dir: xdir(lines[0]) }, lines[0]), ars(at[0], true)) : (idea ? el('div', { class: 'qxs-li qxs-h', 'data-u': '' }, ars([], true)) : ''),
+      lines.slice(1).map((l, k) => { const b = XLEAD.test(l); return el('div', { class: 'qxs-li' + (/^\s*[-–◦▪]/.test(l) ? ' l2' : ''), 'data-u': '' }, el('p', { class: 'qxs-en' + (b ? ' b' : ''), dir: xdir(l) }, b ? l.replace(XLEAD, '') : l), ars(at[k + 1])); }),
+      end.length ? el('div', { class: 'qxs-li', 'data-u': '' }, ars(end)) : '',
+      !lines.length && !showFig ? el('p', { class: 'qxs-blank' }, 'لا نص في هذه الشريحة.') : '');
+    const fr = el('div', { class: 'qxs txt', id: 'qs-xslide', role: 'group', 'aria-label': `الشريحة ${s.p} وشرحها` });
+    fr.append(el('div', { class: 'qxs-body' + (showFig ? ' fig' : '') }, showFig ? el('figure', { class: 'qxs-fig' }, el('img', { src: s.img, alt: `صورة الشريحة ${s.p}` })) : '', inner), foot(s));
+    focusable(fr, null); return fr; }
+  // THE ONE PAGE: the largest size at which all of it is inside the slide - first the slide's empty foot given up, then the gaps between its lines, then the
+  // slide and the writing smaller together (the writing less), only as much as it needs. Every size is a part of the slide's width: the same on any screen,
+  // and when it is made big
+  function fit(fr) { if (!fr || !fr.isConnected) return; const body = fr.querySelector('.qxs-body'), inn = fr.querySelector('.qxs-in'); if (!body || !inn) return;
+    const ok = (tb, t, kp, f) => { const v = { '--tb': tb, '--t': t, '--kp': kp, '--f': f }; for (const k in v) fr.style.setProperty(k, String(v[k])); return inn.offsetHeight <= body.clientHeight; };
+    const most = (at) => { let lo = 0, hi = 1; for (let k = 0; k < 14; k++) { const m = (lo + hi) / 2; if (at(m)) lo = m; else hi = m; } at(lo); };      // (the largest v in [0, 1] that fits)
+    if (ok(1, 1, 1, 1)) return;
+    if (!fr.classList.contains('pic')) { most((v) => ok(1, 1, 1, 0.04 + 0.96 * v)); return; }
+    if (ok(0, 1, 1, 1)) { most((v) => ok(v, 1, 1, 1)); return; }
+    if (ok(0, 0, 1, 1)) { most((v) => ok(0, v, 1, 1)); return; }
+    if (ok(0, 0, 0.65, 0.8)) { most((v) => ok(0, 0, 0.65 + 0.35 * v, 0.8 + 0.2 * v)); return; }
+    most((v) => { const k = 0.03 + 0.97 * v; return ok(0, 0, 0.65 * k, 0.8 * k); }); }
+  async function drawSlide() {
+    const s = S[idx]; let sc = null;
+    if (s.img) { sc = await scanOf(s); if (S[idx] !== s) return; }
+    else if (s.imgf && data._img) data._img(s.imgf).then(() => { if (S[idx] === s && s.img) drawSlide(); }, () => { /* that slide written out */ });
+    const fr = (sc && sc.ok && (s.boxes || []).length && slidePic(s, sc)) || slideText(s, sc);
+    if (frame && sizeWatch) sizeWatch.unobserve(frame);
+    frame = fr; stage.replaceChildren(el('button', { type: 'button', class: 'btn small qxs-close', id: 'qs-xclose', onclick: () => big(false) }, '✕ إغلاق'), fr);
+    fit(fr); if (sizeWatch) sizeWatch.observe(fr);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (frame === fr) fit(fr); });
   }
-  function questionsBox(qs, page) {
-    const box = el('div', { class: 'xcheck' }); const ans = answered.get(page) || {}; answered.set(page, ans);
-    const draw = () => { const done = qs.filter((_, j) => ans[j] != null).length, right = qs.filter((k, j) => ans[j] === k.correct_index).length;
-      box.replaceChildren(el('div', { class: 'row between' }, el('div', { class: 'xtag' }, `📝 أسئلة الشريحة (${qs.length})`), done === qs.length ? el('span', { class: 'xscore ' + (right === qs.length ? 'ok' : '') }, `أصبت ${right} من ${qs.length}`) : ''),
-        ...qs.map((k, j) => { const a = ans[j]; return el('div', { class: 'xq' }, el('div', { class: 'xstem', dir: xdir(k.stem) }, el('span', { class: 'xqn' }, (j + 1) + '. '), k.stem),
-          el('div', { class: 'xopts' }, (k.options || []).map((o, n) => el('button', { type: 'button', dir: xdir(o), disabled: a != null, class: 'xopt' + (a != null ? (n === k.correct_index ? ' right' : n === a ? ' wrong' : '') : ''), onclick: () => { ans[j] = n; draw(); } }, o))),
-          a != null ? el('div', { class: 'xwhy ' + (a === k.correct_index ? 'ok' : 'bad') }, el('strong', {}, a === k.correct_index ? '✓ صح' : '✗ ليس هذا'), k.why ? [' ', xmix(k.why)] : '', k.quote ? el('blockquote', { dir: xdir(k.quote) }, '«', k.quote, '»') : '') : ''); })); };
-    draw(); return box;
-  }
-  function drawExplain() {
-    const s = S[idx], x = s.x;
-    if (!x) { expBox.replaceChildren(el('div', { class: 'alert info' }, 'هذه الشريحة بلا شرح.')); return; }
-    const point = (p, n) => el('li', { tabindex: 0, onmouseenter: () => light(p.quote, true), onmouseleave: () => light(p.quote, false), onfocus: () => light(p.quote, true), onblur: () => light(p.quote, false) },
-      el('span', { class: 'xn' }, String(n + 1)), el('span', { class: 'xar' }, xmix(p.ar), p.pic ? el('span', { class: 'xpic' }, '🖼 من صورة الشريحة') : ''));
-    const qs = x.questions || [];
-    expBox.replaceChildren(
-      el('div', { class: 'xidea' }, el('span', { class: 'xtag' }, 'الفكرة'), el('p', {}, xmix(x.idea))),
-      (x.points || []).length ? el('ol', { class: 'xpoints' }, x.points.map(point)) : '',
-      (x.terms || []).length ? el('div', { class: 'xterms' }, el('div', { class: 'xtag' }, 'مصطلحات الشريحة'), el('div', { class: 'row', style: 'flex-wrap:wrap;gap:.4rem' }, x.terms.map((t) => el('span', { class: 'xterm' }, el('b', { dir: 'ltr', translate: 'no' }, t.en), el('span', {}, xmix(t.ar)))))) : '',
-      (x.remember || []).length ? el('div', { class: 'xremember' }, el('div', { class: 'xtag' }, '⭐ تذكّر للاختبار'), x.remember.map((r) => el('p', {}, xmix(r)))) : '',
-      qs.length ? questionsBox(qs, s.p) : '',
-      el('div', { class: 'row xactions' }, el('button', { class: 'btn primary', id: 'x-understood', type: 'button', onclick: () => { understood.add(s.p); keep(); if (idx < N - 1) go(idx + 1); else { drawHead(); drawEnd(); } } }, idx < N - 1 ? 'فهمتها، التالي ←' : 'فهمتها ✓')));
-  }
+  const big = (on) => { stage.classList.toggle('big', on); document.body.style.overflow = on ? 'hidden' : ''; const b = document.getElementById(on ? 'qs-xclose' : 'qs-xzoom'); if (b) b.focus(); };
+  function drawActs() {
+    acts.replaceChildren(el('button', { type: 'button', class: 'btn small', id: 'qs-xzoom', onclick: () => big(true) }, '⤢ كبّر الشريحة'),
+      el('button', { class: 'btn primary', id: 'x-understood', type: 'button', onclick: () => { understood.add(S[idx].p); keep(); if (idx < N - 1) go(idx + 1); else { drawHead(); drawEnd(); } } }, idx < N - 1 ? 'فهمتها، التالي ←' : 'فهمتها ✓')); }
   function drawEnd() {
-    expBox.replaceChildren(el('div', { class: 'xend' }, el('div', { style: 'font-size:2.2rem' }, '🎉'), el('h2', {}, 'أنهيت شرح المحاضرة'),
-      el('p', { class: 'muted' }, `فهمت ${S.filter((s) => understood.has(s.p)).length} من ${N} شريحة.`),
-      el('div', { class: 'row', style: 'justify-content:center' }, el('button', { class: 'btn ghost', type: 'button', onclick: () => go(0) }, 'من البداية'))));
-  }
+    acts.replaceChildren(el('div', { class: 'qxs-end', id: 'qs-xend' }, el('strong', {}, '🎉 أنهيت شرح المحاضرة'), el('span', { class: 'muted' }, `فهمت ${S.filter((s) => understood.has(s.p)).length} من ${N} شريحة.`),
+      el('button', { class: 'btn ghost small', type: 'button', onclick: () => go(0) }, 'من البداية'))); }
   function drawNav() {
     nav.replaceChildren(el('button', { class: 'btn', type: 'button', id: 'qs-xprev', disabled: idx === 0, onclick: () => go(idx - 1) }, '→ السابقة'), el('span', { class: 'small muted' }, `${idx + 1} / ${N}`),
       el('button', { class: 'btn', type: 'button', id: 'qs-xnext', disabled: idx === N - 1, onclick: () => go(idx + 1) }, 'التالية ←'));
   }
-  function draw() { drawHead(); drawSlide(); drawNav(); drawExplain(); }
-  function go(i) { if (i < 0 || i >= N) return; if (i === idx) { draw(); return; } idx = i; keep(); draw(); slideBox.scrollTop = 0; expBox.scrollTop = 0; window.scrollTo({ top: 0, behavior: 'smooth' }); }
-  document.addEventListener('keydown', (e) => { if (e.target && e.target.matches && e.target.matches('input,textarea,select')) return; if (e.key === 'ArrowLeft') go(idx + 1); else if (e.key === 'ArrowRight') go(idx - 1); });
+  function draw() { drawHead(); drawSlide(); drawActs(); drawNav(); }
+  function go(i) { if (i < 0 || i >= N) return; if (i === idx) { draw(); return; } idx = i; keep(); draw(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && stage.classList.contains('big')) { big(false); return; } if (e.target && e.target.matches && e.target.matches('input,textarea,select')) return; if (e.key === 'ArrowLeft') go(idx + 1); else if (e.key === 'ArrowRight') go(idx - 1); });
   document.title = `${data.title} — شرح المحاضرة`; draw();
   if (data._img) (async () => { for (const f of [...new Set(S.slice(idx).concat(S.slice(0, idx)).map((sl) => sl.imgf).filter(Boolean))]) { try { await data._img(f); } catch (_) { /* that file's slides as text */ } } })();      // the other pictures behind the first, from the slide shown on
 }
