@@ -5,7 +5,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const { pageHtml, inlineSiteCss } = await import(pathToFileURL(join(root, 'frontend/js/sim_core.js')).href);
-// a shared explanation (شارك الشرح) is shown in the site's own design: its stylesheet and fonts go into the page
+// an explanation shared by a link (before «شارك الشرح» was taken out of the site: those links still open) is shown in the site's own design: its stylesheet and fonts go into the page
 const siteCss = await inlineSiteCss(readFileSync(join(root, 'frontend/css/app.css'), 'utf8'), (n) => readFileSync(join(root, 'frontend/fonts', n)));
 const out = process.argv[2]; if (!out) { console.error('usage: node scripts/build_sim_runner.mjs <out-dir>'); process.exit(2); }
 mkdirSync(out, { recursive: true }); writeFileSync(join(out, 'index.html'), pageHtml('Exam Simulator', null));

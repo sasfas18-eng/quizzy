@@ -2,11 +2,9 @@
 // (each lights up the line of the slide it explains), the slide's terms, what to remember for the exam, and one quick question to check oneself. Three levels
 // (simple / deep / for the exam), any phrase of the slide selected and explained, a question about the slide answered from it, «فهمتها» to mark a slide and go
 // on. Where the student is, and what they marked, is kept; the next slide is prepared while they read this one; every explanation is kept once made.
-import { h, api, fill, toast, num, dirOf, typeset, errorBox, emptyState, modal, state } from './core.js';
+import { h, api, fill, toast, num, dirOf, typeset, errorBox, emptyState, modal } from './core.js';
 import { onLeave } from './main.js';
-import { pageHtml, inlineSiteCss, explainPdf } from './sim_core.js';
-
-const SIM_URL = () => (typeof window !== 'undefined' && window.QZ_SIM_URL) || 'https://sasfas18-eng.github.io/quizzy/share/sim/';
+import { explainPdf } from './sim_core.js';
 
 const LEVELS = [['simple', 'ببساطة'], ['deep', 'بعمق'], ['exam', 'للاختبار']];
 // Arabic written around English terms: each English run kept whole, left to right, inside the Arabic sentence (its punctuation no longer scattered)
@@ -53,8 +51,7 @@ export async function explainPage(id) {
     const done = slides.filter((s) => understood.has(s.page_no)).length;
     fill(head, h('div', { class: 'row between' },
       h('div', {}, h('a', { class: 'small muted', href: `#/files/${id}` }, '→ صفحة الملف'), h('h1', { style: 'margin:.2rem 0 0' }, 'شرح المحاضرة'), h('div', { class: 'muted bidi' }, data.title),
-        data.ai ? h('div', { class: 'row', style: 'margin-top:.45rem;gap:.4rem' }, h('button', { type: 'button', class: 'btn small', id: 'x-share', onclick: () => share() }, '🔗 شارك الشرح'),
-          h('button', { type: 'button', class: 'btn small', id: 'x-pdf', onclick: () => pdfNow() }, '📄 الشرح PDF')) : null),
+        data.ai ? h('div', { class: 'row', style: 'margin-top:.45rem;gap:.4rem' }, h('button', { type: 'button', class: 'btn small', id: 'x-pdf', onclick: () => pdfNow() }, '📄 الشرح PDF')) : null),
       h('div', { class: 'xlevels', role: 'radiogroup', 'aria-label': 'مستوى الشرح' }, LEVELS.map(([k, label]) => h('button', { type: 'button', role: 'radio', class: 'chip-btn', 'aria-checked': String(level === k), 'aria-pressed': String(level === k),
         onclick: () => { if (level === k) return; level = k; ready = new Set(); save(); draw(); prepare(); } }, label)))),
     h('div', { class: 'xprogress' }, h('div', { class: 'row between small muted' }, h('span', {}, `الشريحة ${num(idx + 1)} من ${num(slides.length)} · فهمت ${num(done)}`),
@@ -177,7 +174,7 @@ export async function explainPage(id) {
       h('form', { class: 'row', onsubmit: (e) => { e.preventDefault(); const q = input.value.trim(); if (!q) return; input.value = ''; ask(q); } }, input, h('button', { class: 'btn small primary', type: 'submit' }, 'اسأل')));
   }
 
-  // the whole lecture's explanation, ready to leave the site: every slide at this level (explained now where it was not yet), its picture made smaller and
+  // the whole lecture's explanation, for its PDF: every slide at this level (explained now where it was not yet), its picture (at most 1280 px wide) and
   // where its lines are. prog(part done, 0..1, and what is being done). null when closed before it was ready
   async function gather(lv, prog, isClosed) {
     const n = slides.length, xs = new Array(n).fill(null), imgs = new Array(n).fill(''), bxs = new Array(n).fill(null), figs = new Array(n).fill(false); let done = 0;
@@ -203,8 +200,8 @@ export async function explainPage(id) {
     if (downloads) { try { await downloads.save({ filename, data: blob }); return true; } catch (_) { return false; } }
     const url = URL.createObjectURL(blob), a = h('a', { href: url, download: filename }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 120000); return true;
   }
-  // THE EXPLANATION AS A PDF, at once: each slide one page with this explanation written inside it, under its lines (as «شارك الشرح» shows it; sim_core:
-  // explainPdf, made on the device) - saved straight away, no other page
+  // THE EXPLANATION AS A PDF («📄 الشرح PDF»), at once: each slide one page, the slide as it is with this explanation written inside it, under its lines
+  // (sim_core: explainPdf, made on the device) - saved straight away, no other page. (It took the place of «شارك الشرح», the owner: the PDF is what is shared)
   async function pdf(shared, saved, onp) {
     const bytes = await explainPdf(shared, onp), filename = fileName('pdf');
     if (await toDevice(new Blob([bytes], { type: 'application/pdf' }), filename)) fill(saved, h('div', { class: 'alert ok', id: 'xs-pdf-done' }, `تم حفظ «${filename}» (${(bytes.length / 1048576).toFixed(1)} ميقا).`));
@@ -223,30 +220,6 @@ export async function explainPage(id) {
       catch (e) { msg.textContent = 'تعذّر صنع الـPDF على هذا الجهاز.'; } };
     if (!closed) await run();
   }
-  // «شارك الشرح»: the whole lecture's explanation put into ONE page anyone opens - no account, no Claude: a file to send, and for the owner a short link (the
-  // publish page takes the file and puts it, encrypted, on the site); there each slide is one page with this explanation written inside it, under its lines
-  // (sim_core: runExplain); the slide's questions are not shared (the owner). And the same as a PDF, at once
-  async function share() {
-    const lv = level, msg = h('p', { class: 'muted', id: 'xs-msg' }, 'يجهّز شرح كل الشرائح…'), bar = h('div', { style: 'width:0%' }), out = h('div', { id: 'xs-out' }); let closed = false;
-    modal((close) => h('div', {}, h('h2', {}, '🔗 شارك الشرح'), h('p', { class: 'muted' }, 'صفحة مستقلة: كل شريحة وشرحها مكتوب داخلها تحت أسطرها، يفتحها زميلك بدون حساب ولا اشتراك.'), msg, h('div', { class: 'progress' }, bar), out,
-      h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:.8rem' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => { closed = true; close(); } }, 'إغلاق'))));
-    const shared = await gather(lv, (f, what) => { bar.style.width = Math.round(100 * f) + '%'; msg.textContent = what; }, () => closed); if (!shared) return;
-    const n = shared.slides.length, missing = shared.slides.filter((s) => !s.x).length;
-    // the page is the site's own explanation page: the site's stylesheet and fonts go into it
-    let siteCss = ''; try { const link = document.querySelector('link[rel=stylesheet][href*="app.css"]'); const cssUrl = link ? link.href : new URL('css/app.css', location.href).href;
-      siteCss = await inlineSiteCss(await (await fetch(cssUrl)).text(), async (nm) => { const r = await fetch(new URL('../fonts/' + nm, cssUrl)); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; }); } catch (_) { siteCss = ''; }
-    const html = pageHtml(data.title, shared, 'boot', siteCss), filename = fileName('html'), blob = new Blob([html], { type: 'text/html' });
-    bar.style.width = '100%'; msg.textContent = `جاهز: ${num(n)} شريحة${missing ? ` (${num(missing)} بدون شرح — ما تيسّر شرحها)` : ''} · ${(blob.size / 1048576).toFixed(1)} ميقا`;
-    const owner = !!(state.caps && state.caps.sim);
-    const how = owner ? h('ol', { class: 'small', style: 'margin:.5rem 0 0;padding-inline-start:1.2rem' }, h('li', {}, 'نزّل الملف (الزر فوق).'), h('li', {}, 'افتح ', h('a', { href: SIM_URL() + 'publish.html', target: '_blank', rel: 'noopener', id: 'xs-publish' }, 'صفحة النشر'), ' واختر الملف نفسه.'), h('li', {}, 'تعطيك رابط قصير ترسله لزميلك، يفتح على أي جهاز.'))
-      : h('p', { class: 'small muted' }, 'أرسل الملف لزميلك: يفتحه في المتصفح (على الآيفون والآيباد: افتحه في سفاري، لا في المعاينة).');
-    const save = async () => { if (await toDevice(blob, filename)) fill(saved, h('div', { class: 'alert ok', id: 'xs-done' }, `تم حفظ «${filename}».`)); };
-    const saved = h('div'), pdfBtn = h('button', { class: 'btn', type: 'button', id: 'xs-pdf', onclick: async () => { if (pdfBtn.disabled) return; pdfBtn.disabled = true; const was = pdfBtn.textContent;
-      try { await pdf(shared, saved, (k, of) => { pdfBtn.textContent = `يرسم الشرائح… ${Math.round((100 * k) / of)}%`; }); } catch (_) { fill(saved, h('div', { class: 'alert', id: 'xs-pdf-fail' }, 'تعذّر صنع الـPDF على هذا الجهاز.')); }
-      pdfBtn.textContent = was; pdfBtn.disabled = false; } }, '📄 نزّل PDF');
-    fill(out, h('div', { class: 'row', style: 'margin-top:.6rem' }, h('button', { class: 'btn primary', type: 'button', id: 'xs-file', onclick: save }, '⬇ نزّل ملف الشرح'), pdfBtn), saved, h('div', { class: 'card', style: 'margin-top:.6rem' }, h('strong', {}, owner ? 'رابط قصير لزميلك:' : 'لزميلك:'), how));
-  }
-
   function drawEnd() {
     fill(expBox, h('div', { class: 'xend' }, h('div', { style: 'font-size:2.2rem' }, '🎉'), h('h2', {}, 'أنهيت شرح المحاضرة'),
       h('p', { class: 'muted' }, `فهمت ${num(slides.filter((s) => understood.has(s.page_no)).length)} من ${num(slides.length)} شريحة. الآن ثبّت ما فهمته: الاختبار بعد الشرح هو ما يرسّخه.`),
