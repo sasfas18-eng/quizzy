@@ -4,7 +4,8 @@
 //  2) the file runs offline: EACH SLIDE IS ONE PAGE, the slide itself, with the site's explanation written inside it under the line it explains - every point
 //     of it there, and all of it inside the slide's page, never a second page (every slide checked); the idea, «تذكّر», the terms in it too; a point pressed
 //     lights its line on the picture; next / previous / the slide list; where the reader was is kept; «كبّر الشريحة»
-//  2b) «احفظ الشرح كله PDF»: the print window (Chromium prints it to a real PDF here) - one page per slide, each all of it inside its page, as on the screen
+//  1b) the PDF straight from the site: «📄 نزّل PDF» in «شارك الشرح», and «📄 الشرح PDF» beside it - made on the device, saved at once, one page per slide
+//  2b) «احفظ الشرح كله PDF» in the shared page: downloaded at once; a device that cannot make it gets its print window (one page per slide there too)
 //  3) the owner's short link: the publish page takes the same file, puts it ENCRYPTED on the site in several files (each under 1 MB), the link opens it
 //     anywhere; taken down from the list, every file of it goes and the link says so
 //  4) a phone: nothing scrolls sideways (also with the PDF laid out); the PDF from a short link has the pictures from their own files
@@ -12,7 +13,17 @@ const { chromium } = require('playwright'); const http = require('http'), fs = r
 const dist = process.argv[2]; const PDF = path.join(dist, 'corpus', 'cardiac.pdf'); const SHOT = process.env.QZ_SHOT;
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2', '.pdf': 'application/pdf' };
 const serve = (dir, all) => http.createServer((q, r) => { let f = path.join(dir, decodeURIComponent(q.url.split('?')[0])); if (f.endsWith('/')) f += 'index.html'; fs.readFile(f, (e, d) => { if (e) { r.writeHead(404); r.end(); } else { r.writeHead(200, { 'Content-Type': all || mime[path.extname(f)] || 'application/octet-stream' }); r.end(d); } }); });
-const capture = () => { const orig = window.claude.use; window.claude.use = async (n) => { const r = await orig(n); if (n === 'downloads' && r) return { save: async (x) => { window.__file = { filename: x.filename, text: await x.data.text() }; return r.save(x); } }; return r; }; };
+const capture = () => { const orig = window.claude.use; window.claude.use = async (n) => { const r = await orig(n); if (n === 'downloads' && r) return { save: async (x) => {
+  if (/\.pdf$/.test(x.filename)) { const u8 = new Uint8Array(await x.data.arrayBuffer()); let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); window.__pdfs = (window.__pdfs || []).concat({ filename: x.filename, type: x.data.type, b64: btoa(s) }); }
+  else window.__file = { filename: x.filename, text: await x.data.text() }; return r.save(x); } }; return r; }; };
+// a PDF read: its pages (each one picture over the whole page, of the slide's shape), the pictures themselves
+const readPdf = (buf) => { const s = buf.toString('latin1'), boxes = [...s.matchAll(/\/Type \/Page \/Parent 2 0 R \/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/g)].map((m) => [+m[1], +m[2]]);
+  const jpegs = [...s.matchAll(/\/Filter \/DCTDecode \/Length (\d+) >>\nstream\n/g)].map((m) => buf.subarray(m.index + m[0].length, m.index + m[0].length + +m[1]));
+  return { head: s.slice(0, 5), pages: (s.match(/\/Type\s*\/Page(?!s)/g) || []).length, boxes, jpegs, ok: jpegs.every((j) => j[0] === 0xff && j[1] === 0xd8 && j[j.length - 2] === 0xff && j[j.length - 1] === 0xd9) }; };
+// how much of a page's picture is كويزي's highlighter and its ink (the explanation drawn on it, not an empty page)
+const inkOf = (pg, jpeg) => pg.evaluate(async (b64) => { const im = new Image(); im.src = 'data:image/jpeg;base64,' + b64; await im.decode(); const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; const g = c.getContext('2d'); g.drawImage(im, 0, 0);
+  const d = g.getImageData(0, 0, c.width, c.height).data; let hl = 0, ink = 0; const near = (k, r, gg, bb) => Math.abs(d[k] - r) < 28 && Math.abs(d[k + 1] - gg) < 28 && Math.abs(d[k + 2] - bb) < 28;
+  for (let k = 0; k < d.length; k += 16) { if (near(k, 255, 216, 74)) hl++; else if (near(k, 15, 93, 80)) ink++; } return { w: c.width, h: c.height, hl: hl / (d.length / 16), ink: ink / (d.length / 16) }; }, Buffer.from(jpeg).toString('base64'));
 const noSideways = (p) => p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
 
 (async () => {
@@ -35,7 +46,19 @@ const noSideways = (p) => p.evaluate(() => document.documentElement.scrollWidth 
   assert.strictEqual(data.kind, 'explain'); assert.strictEqual(data.slides.length, N, '1) every slide'); assert(data.slides.every((s) => s.x && s.x.idea), '1) each with its explanation');
   assert(data.slides.every((s) => !('questions' in s.x) && typeof s.fig === 'boolean'), '1) the slides\' questions are not shared; whether a slide\'s picture is a figure is');
   const pics = data.slides.filter((s) => /^data:image\/jpeg;base64,/.test(s.img)).length; assert(pics >= 1, '1) the slides\' pictures: ' + pics);
+  // 1b) the PDF straight from the site: in «شارك الشرح», and «📄 الشرح PDF» beside it (no other page, no print window)
+  await p.click('#xs-pdf'); await p.waitForSelector('#xs-pdf-done', { timeout: 120000 }); let got = await p.evaluate(() => window.__pdfs[0]);
+  const pdf1 = readPdf(Buffer.from(got.b64, 'base64')); assert(/ - شرح\.pdf$/.test(got.filename) && got.type === 'application/pdf' && pdf1.head === '%PDF-' && pdf1.ok, '1b) a PDF file: ' + got.filename);
+  assert(pdf1.pages === N && pdf1.jpegs.length === N && pdf1.boxes.length === N, `1b) one page per slide: ${pdf1.pages} of ${N}`);
+  data.slides.forEach((sl, i) => { const [w, h] = pdf1.boxes[i]; assert((Math.abs(w - 841.89) < 0.1 && h <= w + 1) || (Math.abs(w - 595.28) < 0.1 && h > w), `1b) page ${i + 1}: 297 mm wide (210 for an upright slide), of the slide's shape: ${w}x${h}`); });
+  const ink1 = await inkOf(p, pdf1.jpegs[0]); assert(Math.max(ink1.w, ink1.h) === 2000 && ink1.hl > 0.004 && ink1.ink > 0.001, '1b) the explanation drawn on the page, in كويزي\'s highlighter and ink: ' + JSON.stringify(ink1));
+  await p.locator('#modal-root button', { hasText: 'إغلاق' }).click(); await p.waitForSelector('#xs-out', { state: 'detached' });
+  await p.click('#x-pdf'); await p.waitForSelector('#xp-out #xs-pdf-done', { timeout: 120000 }); got = await p.evaluate(() => window.__pdfs[1]); const pdf2 = readPdf(Buffer.from(got.b64, 'base64'));
+  assert(pdf2.pages === N && pdf2.ok && /جاهز/.test(await p.textContent('#xp-msg')), '1b) «📄 الشرح PDF»: the PDF at once, every slide: ' + pdf2.pages);
+  assert.strictEqual(await p.locator('.qxs-print').count(), 0, '1b) nothing left behind in the site'); assert(await p.evaluate(() => !document.documentElement.classList.contains('qxs-paper-on')), '1b) the site\'s own printing untouched');
+  const said1b = `1b) the PDF from the site at once («شارك الشرح» and «📄 الشرح PDF» beside it): ${pdf1.pages} pages, one per slide of its own shape, ${Math.round(Buffer.from(got.b64, 'base64').length / 1024)} KB; the explanation drawn in كويزي's highlighter and ink (${(ink1.hl * 100).toFixed(1)}% / ${(ink1.ink * 100).toFixed(1)}% of page 1)`;
   console.log(`1) «شارك الشرح»: one file «${file.filename}» (${Math.round(file.text.length / 1024)} KB): ${N} slides, ${pics} pictures, every slide explained; the owner is shown the short link`);
+  console.log(said1b);
   // 2) the file, offline
   const fpath = path.join(os.tmpdir(), 'qz-xshare-test.html'); fs.writeFileSync(fpath, file.text);
   const fctx = await b.newContext({ offline: true, viewport: { width: 1024, height: 768 } }); const f = await fctx.newPage(); f.on('pageerror', (e) => errs.push('file: ' + e.message));
@@ -71,18 +94,23 @@ const noSideways = (p) => p.evaluate(() => document.documentElement.scrollWidth 
   await f.click('#qs-xtheme'); assert.strictEqual(await f.getAttribute('html', 'data-theme'), 'dark', '2) light or dark, as the site'); if (SHOT) await f.screenshot({ path: SHOT + '-explain-dark.png' }); await f.click('#qs-xtheme');
   assert.strictEqual(await f.locator('#qs-xvoice').count(), 0, '2) no read-aloud button (not asked for)');
   if (SHOT) await f.screenshot({ path: SHOT + '-explain-file.png' });
-  // «احفظ الشرح كله PDF»: the browser's print window (here: printed to a PDF by Chromium itself) - every slide one page, as it is on the screen
-  await f.evaluate(() => { window.print = () => { window.__printed = (window.__printed || 0) + 1; }; }); await f.click('#qs-xpdf'); await f.waitForFunction(() => window.__printed === 1, null, { timeout: 60000 });
-  assert(await f.isVisible('#qs-xpdf-tip') && /PDF/.test(await f.textContent('#qs-xpdf-tip')), '2b) it says what to choose in the print window');
-  assert.strictEqual(await f.locator('.qxs-print .qxs').count(), N, '2b) every slide laid out for the paper'); assert.strictEqual(await f.locator('[id="qs-xslide"]').count(), 1, '2b) the page\'s own slide is still the only one with its id');
-  const pdfBuf = await f.pdf({ preferCSSPageSize: true }), pdfPages = (pdfBuf.toString('latin1').match(/\/Type\s*\/Page(?!s)/g) || []).length; assert.strictEqual(pdfPages, N, '2b) the PDF: one page per slide, never more');
+  // «احفظ الشرح كله PDF»: the PDF made on the device and downloaded at once (no print window)
+  await f.evaluate(() => { window.print = () => { window.__printed = (window.__printed || 0) + 1; }; });
+  const [dl] = await Promise.all([f.waitForEvent('download', { timeout: 120000 }), f.click('#qs-xpdf')]); const pdfBuf = fs.readFileSync(await dl.path()), pdf3 = readPdf(pdfBuf), pdfPages = pdf3.pages;
+  await f.waitForFunction(() => !document.getElementById('qs-xpdf').disabled); assert(/تم/.test(await f.textContent('#qs-xpdf-tip')) && await f.evaluate(() => !window.__printed), '2b) downloaded, no print window: ' + await f.textContent('#qs-xpdf-tip'));
+  assert(pdf3.ok && pdfPages === N && pdf3.jpegs.length === N, `2b) the PDF: one page per slide, never more (${pdfPages} of ${N})`); assert.strictEqual(await f.locator('.qxs-print').count(), 0, '2b) nothing left behind');
+  const ink3 = await inkOf(f, pdf3.jpegs[0]); assert(ink3.hl > 0.004 && ink3.ink > 0.001, '2b) the explanation drawn on the page: ' + JSON.stringify(ink3));
+  // a device that cannot make it (its canvas gives no picture): its print window instead, every slide one page as on the screen
+  await f.evaluate(() => { HTMLCanvasElement.prototype.toBlob = function (cb) { cb(null); }; }); await f.click('#qs-xpdf'); await f.waitForFunction(() => window.__printed === 1, null, { timeout: 60000 });
+  assert(/Save as PDF/.test(await f.textContent('#qs-xpdf-tip')), '2b) it says what to choose in the print window'); assert.strictEqual(await f.locator('.qxs-print .qxs').count(), N, '2b) every slide laid out for the paper');
+  assert.strictEqual(await f.locator('[id="qs-xslide"]').count(), 1, '2b) the page\'s own slide is still the only one with its id');
+  const printBuf = await f.pdf({ preferCSSPageSize: true }); assert.strictEqual((printBuf.toString('latin1').match(/\/Type\s*\/Page(?!s)/g) || []).length, N, '2b) printed: one page per slide, never more');
   await f.emulateMedia({ media: 'print' });
   const paper = await f.evaluate(() => ({ main: getComputedStyle(document.querySelector('main')).display, fr: [...document.querySelectorAll('.qxs-print .qxs')].map((fr) => { const body = fr.querySelector('.qxs-body'), inn = fr.querySelector('.qxs-in'); return { fits: inn.offsetHeight <= body.clientHeight, pic: fr.classList.contains('pic'), sig: fr.querySelector('.qxs-sig').textContent, text: fr.textContent.replace(/[^\p{L}\p{N}]+/gu, '') }; }) }));
   await f.emulateMedia({ media: 'screen' });
   assert(paper.main === 'none' && paper.fr.every((x) => x.fits), '2b) on paper only the slides, each all inside its page: ' + JSON.stringify(paper.fr.map((x) => x.fits)));
-  data.slides.forEach((sl, i) => { const x = paper.fr[i], flat = (s) => String(s).replace(/[^\p{L}\p{N}]+/gu, ''); assert(x.sig.includes('الشريحة ' + sl.p) && sl.x.points.every((pt) => x.text.includes(flat(pt.ar).slice(0, 40))) && x.text.includes(flat(sl.x.idea).slice(0, 30)), `2b) page ${i + 1} of the PDF: slide ${sl.p} with all of its explanation`); });
-  await f.click('#qs-xpdf'); await f.waitForFunction(() => window.__printed === 2); assert.strictEqual(await f.locator('.qxs-print').count(), 1, '2b) pressed again: printed at once, laid out once');
-  const said2b = `2b) «احفظ الشرح كله PDF»: the PDF has ${pdfPages} pages - each slide one page with all of its explanation (${paper.fr.filter((x) => x.pic).length} on the slide's own picture), as on the screen; it says to choose «Save as PDF»`;
+  data.slides.forEach((sl, i) => { const x = paper.fr[i], flat = (s) => String(s).replace(/[^\p{L}\p{N}]+/gu, ''); assert(x.sig.includes('الشريحة ' + sl.p) && sl.x.points.every((pt) => x.text.includes(flat(pt.ar).slice(0, 40))) && x.text.includes(flat(sl.x.idea).slice(0, 30)), `2b) page ${i + 1} of the paper: slide ${sl.p} with all of its explanation`); });
+  const said2b = `2b) «احفظ الشرح كله PDF»: downloaded at once, ${pdfPages} pages (${Math.round(pdfBuf.length / 1024)} KB), the explanation drawn on each; a device that cannot make it: its print window, each slide one page with all of it (${paper.fr.filter((x) => x.pic).length} on the slide's own picture)`;
   console.log(`2) the file runs offline in the site's design and fonts: each of the ${N} slides one page with its explanation inside it (${onPic} on the slide's own picture, ${pts} points on the first; ${pinned} numbered), all of it inside the page; a point lights its line; no questions; the slide list, «كبّر», kept after a reload`);
   console.log(said2b);
   await fctx.close();
@@ -115,8 +143,8 @@ const noSideways = (p) => p.evaluate(() => document.documentElement.scrollWidth 
   // 4) a phone
   assert(await noSideways(s), '4) nothing sideways on a phone'); if (SHOT) await s.screenshot({ path: SHOT + '-explain-phone.png' });
   await s.click('#qs-xzoom'); assert(await s.evaluate(() => { const r = document.getElementById('qs-xslide').getBoundingClientRect(); return r.height > r.width && r.width <= innerWidth + 1 && r.height <= innerHeight + 1; }), '4) a phone held upright: the big slide on its side'); await s.click('#qs-xclose');
-  await s.evaluate(() => { window.print = () => { window.__printed = 1; }; }); await s.click('#qs-xpdf'); await s.waitForFunction(() => window.__printed === 1, null, { timeout: 60000 });
-  assert(await s.locator('.qxs-print .qxs.pic').count() >= 1 && await noSideways(s), '4) the PDF from a short link: the slides\' pictures from their own files; still nothing sideways');
+  const [sdl] = await Promise.all([s.waitForEvent('download', { timeout: 120000 }), s.click('#qs-xpdf')]); const spdf = readPdf(fs.readFileSync(await sdl.path()));
+  assert(spdf.ok && spdf.pages === N && await s.evaluate(() => window.QSIM_DATA.slides.every((x) => x.img || !x.imgf)) && await noSideways(s), '4) the PDF from a short link, on a phone: every page, the slides\' pictures read from their own files first; still nothing sideways');
   const lid = gh.puts[gh.puts.length - 1].replace('.json', ''); fs.writeFileSync(path.join(edir, lid + '.i99.json'), '{}'); fs.writeFileSync(path.join(edir, 'zz9other.json'), '{}');      // (a file a cut-off try left; another link's)
   await o.reload(); await o.waitForSelector('[id^=pub-del-]'); await o.click('[id^=pub-del-]'); await o.waitForFunction(() => !document.querySelector('[id^=pub-del-]'));
   assert.deepStrictEqual(fs.readdirSync(edir), ['zz9other.json'], '3) every file of it taken down - the one left behind too - and nothing else');

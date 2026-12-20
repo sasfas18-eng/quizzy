@@ -4,7 +4,7 @@
 // on. Where the student is, and what they marked, is kept; the next slide is prepared while they read this one; every explanation is kept once made.
 import { h, api, fill, toast, num, dirOf, typeset, errorBox, emptyState, modal, state } from './core.js';
 import { onLeave } from './main.js';
-import { pageHtml, inlineSiteCss } from './sim_core.js';
+import { pageHtml, inlineSiteCss, explainPdf } from './sim_core.js';
 
 const SIM_URL = () => (typeof window !== 'undefined' && window.QZ_SIM_URL) || 'https://sasfas18-eng.github.io/quizzy/share/sim/';
 
@@ -53,7 +53,8 @@ export async function explainPage(id) {
     const done = slides.filter((s) => understood.has(s.page_no)).length;
     fill(head, h('div', { class: 'row between' },
       h('div', {}, h('a', { class: 'small muted', href: `#/files/${id}` }, '→ صفحة الملف'), h('h1', { style: 'margin:.2rem 0 0' }, 'شرح المحاضرة'), h('div', { class: 'muted bidi' }, data.title),
-        data.ai ? h('button', { type: 'button', class: 'btn small', id: 'x-share', style: 'margin-top:.45rem', onclick: () => share() }, '🔗 شارك الشرح') : null),
+        data.ai ? h('div', { class: 'row', style: 'margin-top:.45rem;gap:.4rem' }, h('button', { type: 'button', class: 'btn small', id: 'x-share', onclick: () => share() }, '🔗 شارك الشرح'),
+          h('button', { type: 'button', class: 'btn small', id: 'x-pdf', onclick: () => pdfNow() }, '📄 الشرح PDF')) : null),
       h('div', { class: 'xlevels', role: 'radiogroup', 'aria-label': 'مستوى الشرح' }, LEVELS.map(([k, label]) => h('button', { type: 'button', role: 'radio', class: 'chip-btn', 'aria-checked': String(level === k), 'aria-pressed': String(level === k),
         onclick: () => { if (level === k) return; level = k; ready = new Set(); save(); draw(); prepare(); } }, label)))),
     h('div', { class: 'xprogress' }, h('div', { class: 'row between small muted' }, h('span', {}, `الشريحة ${num(idx + 1)} من ${num(slides.length)} · فهمت ${num(done)}`),
@@ -176,43 +177,74 @@ export async function explainPage(id) {
       h('form', { class: 'row', onsubmit: (e) => { e.preventDefault(); const q = input.value.trim(); if (!q) return; input.value = ''; ask(q); } }, input, h('button', { class: 'btn small primary', type: 'submit' }, 'اسأل')));
   }
 
-  // «شارك الشرح»: the whole lecture's explanation (every slide at this level, its picture made smaller, where its lines are) put into ONE page anyone opens -
-  // no account, no Claude: a file to send, and for the owner a short link (the publish page takes the file and puts it, encrypted, on the site). There each
-  // slide is one page with this explanation written inside it, under its lines (sim_core: runExplain); the slide's questions are not shared (the owner)
+  // the whole lecture's explanation, ready to leave the site: every slide at this level (explained now where it was not yet), its picture made smaller and
+  // where its lines are. prog(part done, 0..1, and what is being done). null when closed before it was ready
+  async function gather(lv, prog, isClosed) {
+    const n = slides.length, xs = new Array(n).fill(null), imgs = new Array(n).fill(''), bxs = new Array(n).fill(null), figs = new Array(n).fill(false); let done = 0;
+    const step = (what) => { done++; prog(done / (2 * n), what); };
+    const shrink = async (blob) => { const u = URL.createObjectURL(blob); try { const im = new Image(); im.src = u; await im.decode(); const k = Math.min(1, 1280 / (im.naturalWidth || 1280));
+      const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k)); const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', 0.72); } catch (_) { return ''; } finally { URL.revokeObjectURL(u); } };
+    const lanes = async (task) => { let next = 0; await Promise.all([0, 1, 2].map(async () => { while (next < n && !isClosed()) { const i = next++; await task(i); } })); };
+    await lanes(async (i) => { for (let a = 0; a < 2 && !xs[i]; a++) { try { xs[i] = await want(i, lv); } catch (_) { made.delete(keyOf(i, lv)); } } step(`يجهّز الشرح… ${num(Math.min(n, done + 1))} من ${num(n)}`); });
+    if (isClosed()) return null;
+    await lanes(async (i) => { const p = slides[i].page_no;
+      try { const r = await api('GET', `/api/explain/${id}/image/${p}`, undefined, { raw: true }); if (r.ok) imgs[i] = await shrink(await r.blob()); } catch (_) { /* that slide shown as text */ }
+      try { const b = await api('GET', `/api/explain/${id}/boxes/${p}`); bxs[i] = (b && b.boxes) || []; figs[i] = !!(b && b.pic); } catch (_) { bxs[i] = []; } step('يجهّز صور الشرائح…'); });
+    if (isClosed()) return null;
+    const pick = (x) => (x ? { idea: x.idea || '', points: (x.points || []).map((q) => ({ ar: q.ar || '', quote: q.quote || '', pic: !!q.pic })), terms: (x.terms || []).map((q) => ({ en: q.en || '', ar: q.ar || '' })), remember: x.remember || [] } : null);
+    return { v: 1, kind: 'explain', id: 'x' + Date.now().toString(36), title: data.title, level: lv, made: new Date().toISOString().slice(0, 10),
+      slides: slides.map((s, i) => ({ p: s.page_no, img: imgs[i], fig: figs[i], lines: linesOf(s), boxes: bxs[i] || [], x: pick(xs[i]) })) };
+  }
+  const fileName = (ext) => `${String(data.title).replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Lecture'} - شرح.${ext}`;
+  // a file to the device: through claude.ai's own save (it asks the viewer) where there is one, else the browser's download. true: saved
+  async function toDevice(blob, filename) {
+    let downloads = null; try { downloads = window.claude && window.claude.use ? await window.claude.use('downloads') : null; } catch (_) { downloads = null; }
+    if (downloads) { try { await downloads.save({ filename, data: blob }); return true; } catch (_) { return false; } }
+    const url = URL.createObjectURL(blob), a = h('a', { href: url, download: filename }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 120000); return true;
+  }
+  // THE EXPLANATION AS A PDF, at once: each slide one page with this explanation written inside it, under its lines (as «شارك الشرح» shows it; sim_core:
+  // explainPdf, made on the device) - saved straight away, no other page
+  async function pdf(shared, saved, onp) {
+    const bytes = await explainPdf(shared, onp), filename = fileName('pdf');
+    if (await toDevice(new Blob([bytes], { type: 'application/pdf' }), filename)) fill(saved, h('div', { class: 'alert ok', id: 'xs-pdf-done' }, `تم حفظ «${filename}» (${(bytes.length / 1048576).toFixed(1)} ميقا).`));
+    return bytes;
+  }
+  async function pdfNow() {
+    const lv = level, msg = h('p', { class: 'muted', id: 'xp-msg' }, 'يجهّز شرح كل الشرائح…'), bar = h('div', { style: 'width:0%' }), saved = h('div', { id: 'xp-out' }); let closed = false;
+    modal((close) => h('div', {}, h('h2', {}, '📄 الشرح PDF'), h('p', { class: 'muted' }, 'كل شريحة صفحة، وشرحها مكتوب داخلها تحت أسطرها.'), msg, h('div', { class: 'progress' }, bar), saved,
+      h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:.8rem' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => { closed = true; close(); } }, 'إغلاق'))));
+    const shared = await gather(lv, (f, what) => { bar.style.width = Math.round(70 * f) + '%'; msg.textContent = what; }, () => closed); if (!shared) return;
+    const missing = shared.slides.filter((s) => !s.x).length;
+    const run = async () => { msg.textContent = 'يرسم الشرائح…';
+      try { await pdf(shared, saved, (k, of) => { bar.style.width = Math.round(70 + (30 * k) / of) + '%'; msg.textContent = `يرسم الشرائح… ${Math.round((100 * k) / of)}%`; });
+        bar.style.width = '100%'; msg.textContent = `جاهز: ${num(shared.slides.length)} شريحة${missing ? ` (${num(missing)} بدون شرح — ما تيسّر شرحها)` : ''}`;
+        if (!saved.firstChild) fill(saved, h('button', { class: 'btn primary', type: 'button', id: 'xp-again', onclick: run }, '⬇ نزّل الـPDF')); }
+      catch (e) { msg.textContent = 'تعذّر صنع الـPDF على هذا الجهاز.'; } };
+    if (!closed) await run();
+  }
+  // «شارك الشرح»: the whole lecture's explanation put into ONE page anyone opens - no account, no Claude: a file to send, and for the owner a short link (the
+  // publish page takes the file and puts it, encrypted, on the site); there each slide is one page with this explanation written inside it, under its lines
+  // (sim_core: runExplain); the slide's questions are not shared (the owner). And the same as a PDF, at once
   async function share() {
     const lv = level, msg = h('p', { class: 'muted', id: 'xs-msg' }, 'يجهّز شرح كل الشرائح…'), bar = h('div', { style: 'width:0%' }), out = h('div', { id: 'xs-out' }); let closed = false;
     modal((close) => h('div', {}, h('h2', {}, '🔗 شارك الشرح'), h('p', { class: 'muted' }, 'صفحة مستقلة: كل شريحة وشرحها مكتوب داخلها تحت أسطرها، يفتحها زميلك بدون حساب ولا اشتراك.'), msg, h('div', { class: 'progress' }, bar), out,
       h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:.8rem' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => { closed = true; close(); } }, 'إغلاق'))));
-    const n = slides.length, xs = new Array(n).fill(null), imgs = new Array(n).fill(''), bxs = new Array(n).fill(null), figs = new Array(n).fill(false); let done = 0;
-    const step = () => { done++; bar.style.width = Math.round((100 * done) / (2 * n)) + '%'; };
-    const shrink = async (blob) => { const u = URL.createObjectURL(blob); try { const im = new Image(); im.src = u; await im.decode(); const k = Math.min(1, 1280 / (im.naturalWidth || 1280));
-      const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k)); const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
-      return c.toDataURL('image/jpeg', 0.72); } catch (_) { return ''; } finally { URL.revokeObjectURL(u); } };
-    const lanes = async (task) => { let next = 0; await Promise.all([0, 1, 2].map(async () => { while (next < n && !closed) { const i = next++; await task(i); } })); };
-    await lanes(async (i) => { for (let a = 0; a < 2 && !xs[i]; a++) { try { xs[i] = await want(i, lv); } catch (_) { made.delete(keyOf(i, lv)); } } msg.textContent = `يجهّز الشرح… ${num(Math.min(n, done + 1))} من ${num(n)}`; step(); });
-    if (closed) return;
-    msg.textContent = 'يجهّز صور الشرائح…';
-    await lanes(async (i) => { const p = slides[i].page_no;
-      try { const r = await api('GET', `/api/explain/${id}/image/${p}`, undefined, { raw: true }); if (r.ok) imgs[i] = await shrink(await r.blob()); } catch (_) { /* that slide shown as text */ }
-      try { const b = await api('GET', `/api/explain/${id}/boxes/${p}`); bxs[i] = (b && b.boxes) || []; figs[i] = !!(b && b.pic); } catch (_) { bxs[i] = []; } step(); });
-    if (closed) return;
-    const pick = (x) => (x ? { idea: x.idea || '', points: (x.points || []).map((p) => ({ ar: p.ar || '', quote: p.quote || '', pic: !!p.pic })), terms: (x.terms || []).map((t) => ({ en: t.en || '', ar: t.ar || '' })), remember: x.remember || [] } : null);
-    const shared = { v: 1, kind: 'explain', id: 'x' + Date.now().toString(36), title: data.title, level: lv, made: new Date().toISOString().slice(0, 10),
-      slides: slides.map((s, i) => ({ p: s.page_no, img: imgs[i], fig: figs[i], lines: linesOf(s), boxes: bxs[i] || [], x: pick(xs[i]) })) };
-    const missing = shared.slides.filter((s) => !s.x).length;
+    const shared = await gather(lv, (f, what) => { bar.style.width = Math.round(100 * f) + '%'; msg.textContent = what; }, () => closed); if (!shared) return;
+    const n = shared.slides.length, missing = shared.slides.filter((s) => !s.x).length;
     // the page is the site's own explanation page: the site's stylesheet and fonts go into it
     let siteCss = ''; try { const link = document.querySelector('link[rel=stylesheet][href*="app.css"]'); const cssUrl = link ? link.href : new URL('css/app.css', location.href).href;
-      siteCss = await inlineSiteCss(await (await fetch(cssUrl)).text(), async (n) => { const r = await fetch(new URL('../fonts/' + n, cssUrl)); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; }); } catch (_) { siteCss = ''; }
-    const html = pageHtml(data.title, shared, 'boot', siteCss); const filename = `${String(data.title).replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Lecture'} - شرح.html`; const blob = new Blob([html], { type: 'text/html' });
+      siteCss = await inlineSiteCss(await (await fetch(cssUrl)).text(), async (nm) => { const r = await fetch(new URL('../fonts/' + nm, cssUrl)); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; }); } catch (_) { siteCss = ''; }
+    const html = pageHtml(data.title, shared, 'boot', siteCss), filename = fileName('html'), blob = new Blob([html], { type: 'text/html' });
     bar.style.width = '100%'; msg.textContent = `جاهز: ${num(n)} شريحة${missing ? ` (${num(missing)} بدون شرح — ما تيسّر شرحها)` : ''} · ${(blob.size / 1048576).toFixed(1)} ميقا`;
-    let downloads = null; try { downloads = window.claude && window.claude.use ? await window.claude.use('downloads') : null; } catch (_) { downloads = null; }
     const owner = !!(state.caps && state.caps.sim);
     const how = owner ? h('ol', { class: 'small', style: 'margin:.5rem 0 0;padding-inline-start:1.2rem' }, h('li', {}, 'نزّل الملف (الزر فوق).'), h('li', {}, 'افتح ', h('a', { href: SIM_URL() + 'publish.html', target: '_blank', rel: 'noopener', id: 'xs-publish' }, 'صفحة النشر'), ' واختر الملف نفسه.'), h('li', {}, 'تعطيك رابط قصير ترسله لزميلك، يفتح على أي جهاز.'))
       : h('p', { class: 'small muted' }, 'أرسل الملف لزميلك: يفتحه في المتصفح (على الآيفون والآيباد: افتحه في سفاري، لا في المعاينة).');
-    const save = async () => { if (downloads) { try { await downloads.save({ filename, data: blob }); fill(saved, h('div', { class: 'alert ok', id: 'xs-done' }, `تم حفظ «${filename}».`)); } catch (_) { /* declined */ } return; }
-      const url = URL.createObjectURL(blob); const a = h('a', { href: url, download: filename }); document.body.append(a); a.click(); a.remove(); fill(saved, h('div', { class: 'alert ok', id: 'xs-done' }, `جاهز: «${filename}».`)); };
-    const saved = h('div');
-    fill(out, h('div', { class: 'row', style: 'margin-top:.6rem' }, h('button', { class: 'btn primary', type: 'button', id: 'xs-file', onclick: save }, '⬇ نزّل ملف الشرح')), saved, h('div', { class: 'card', style: 'margin-top:.6rem' }, h('strong', {}, owner ? 'رابط قصير لزميلك:' : 'لزميلك:'), how));
+    const save = async () => { if (await toDevice(blob, filename)) fill(saved, h('div', { class: 'alert ok', id: 'xs-done' }, `تم حفظ «${filename}».`)); };
+    const saved = h('div'), pdfBtn = h('button', { class: 'btn', type: 'button', id: 'xs-pdf', onclick: async () => { if (pdfBtn.disabled) return; pdfBtn.disabled = true; const was = pdfBtn.textContent;
+      try { await pdf(shared, saved, (k, of) => { pdfBtn.textContent = `يرسم الشرائح… ${Math.round((100 * k) / of)}%`; }); } catch (_) { fill(saved, h('div', { class: 'alert', id: 'xs-pdf-fail' }, 'تعذّر صنع الـPDF على هذا الجهاز.')); }
+      pdfBtn.textContent = was; pdfBtn.disabled = false; } }, '📄 نزّل PDF');
+    fill(out, h('div', { class: 'row', style: 'margin-top:.6rem' }, h('button', { class: 'btn primary', type: 'button', id: 'xs-file', onclick: save }, '⬇ نزّل ملف الشرح'), pdfBtn), saved, h('div', { class: 'card', style: 'margin-top:.6rem' }, h('strong', {}, owner ? 'رابط قصير لزميلك:' : 'لزميلك:'), how));
   }
 
   function drawEnd() {
