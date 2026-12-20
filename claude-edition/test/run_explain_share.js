@@ -4,9 +4,10 @@
 //  2) the file runs offline: EACH SLIDE IS ONE PAGE, the slide itself, with the site's explanation written inside it under the line it explains - every point
 //     of it there, and all of it inside the slide's page, never a second page (every slide checked); the idea, «تذكّر», the terms in it too; a point pressed
 //     lights its line on the picture; next / previous / the slide list; where the reader was is kept; «كبّر الشريحة»
+//  2b) «احفظ الشرح كله PDF»: the print window (Chromium prints it to a real PDF here) - one page per slide, each all of it inside its page, as on the screen
 //  3) the owner's short link: the publish page takes the same file, puts it ENCRYPTED on the site in several files (each under 1 MB), the link opens it
 //     anywhere; taken down from the list, every file of it goes and the link says so
-//  4) a phone: nothing scrolls sideways
+//  4) a phone: nothing scrolls sideways (also with the PDF laid out); the PDF from a short link has the pictures from their own files
 const { chromium } = require('playwright'); const http = require('http'), fs = require('fs'), os = require('os'), path = require('path'); const assert = require('assert');
 const dist = process.argv[2]; const PDF = path.join(dist, 'corpus', 'cardiac.pdf'); const SHOT = process.env.QZ_SHOT;
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2', '.pdf': 'application/pdf' };
@@ -70,7 +71,20 @@ const noSideways = (p) => p.evaluate(() => document.documentElement.scrollWidth 
   await f.click('#qs-xtheme'); assert.strictEqual(await f.getAttribute('html', 'data-theme'), 'dark', '2) light or dark, as the site'); if (SHOT) await f.screenshot({ path: SHOT + '-explain-dark.png' }); await f.click('#qs-xtheme');
   assert.strictEqual(await f.locator('#qs-xvoice').count(), 0, '2) no read-aloud button (not asked for)');
   if (SHOT) await f.screenshot({ path: SHOT + '-explain-file.png' });
+  // «احفظ الشرح كله PDF»: the browser's print window (here: printed to a PDF by Chromium itself) - every slide one page, as it is on the screen
+  await f.evaluate(() => { window.print = () => { window.__printed = (window.__printed || 0) + 1; }; }); await f.click('#qs-xpdf'); await f.waitForFunction(() => window.__printed === 1, null, { timeout: 60000 });
+  assert(await f.isVisible('#qs-xpdf-tip') && /PDF/.test(await f.textContent('#qs-xpdf-tip')), '2b) it says what to choose in the print window');
+  assert.strictEqual(await f.locator('.qxs-print .qxs').count(), N, '2b) every slide laid out for the paper'); assert.strictEqual(await f.locator('[id="qs-xslide"]').count(), 1, '2b) the page\'s own slide is still the only one with its id');
+  const pdfBuf = await f.pdf({ preferCSSPageSize: true }), pdfPages = (pdfBuf.toString('latin1').match(/\/Type\s*\/Page(?!s)/g) || []).length; assert.strictEqual(pdfPages, N, '2b) the PDF: one page per slide, never more');
+  await f.emulateMedia({ media: 'print' });
+  const paper = await f.evaluate(() => ({ main: getComputedStyle(document.querySelector('main')).display, fr: [...document.querySelectorAll('.qxs-print .qxs')].map((fr) => { const body = fr.querySelector('.qxs-body'), inn = fr.querySelector('.qxs-in'); return { fits: inn.offsetHeight <= body.clientHeight, pic: fr.classList.contains('pic'), sig: fr.querySelector('.qxs-sig').textContent, text: fr.textContent.replace(/[^\p{L}\p{N}]+/gu, '') }; }) }));
+  await f.emulateMedia({ media: 'screen' });
+  assert(paper.main === 'none' && paper.fr.every((x) => x.fits), '2b) on paper only the slides, each all inside its page: ' + JSON.stringify(paper.fr.map((x) => x.fits)));
+  data.slides.forEach((sl, i) => { const x = paper.fr[i], flat = (s) => String(s).replace(/[^\p{L}\p{N}]+/gu, ''); assert(x.sig.includes('الشريحة ' + sl.p) && sl.x.points.every((pt) => x.text.includes(flat(pt.ar).slice(0, 40))) && x.text.includes(flat(sl.x.idea).slice(0, 30)), `2b) page ${i + 1} of the PDF: slide ${sl.p} with all of its explanation`); });
+  await f.click('#qs-xpdf'); await f.waitForFunction(() => window.__printed === 2); assert.strictEqual(await f.locator('.qxs-print').count(), 1, '2b) pressed again: printed at once, laid out once');
+  const said2b = `2b) «احفظ الشرح كله PDF»: the PDF has ${pdfPages} pages - each slide one page with all of its explanation (${paper.fr.filter((x) => x.pic).length} on the slide's own picture), as on the screen; it says to choose «Save as PDF»`;
   console.log(`2) the file runs offline in the site's design and fonts: each of the ${N} slides one page with its explanation inside it (${onPic} on the slide's own picture, ${pts} points on the first; ${pinned} numbered), all of it inside the page; a point lights its line; no questions; the slide list, «كبّر», kept after a reload`);
+  console.log(said2b);
   await fctx.close();
   // 3) the short link: the publish page takes the file (a fake GitHub), several files, the link opens it, taken down
   const gh = { puts: [] }; const edir = path.join(runDir, 'sim', 'e'); const git = require('./gh_git.js')(edir, { race: true });
@@ -101,6 +115,8 @@ const noSideways = (p) => p.evaluate(() => document.documentElement.scrollWidth 
   // 4) a phone
   assert(await noSideways(s), '4) nothing sideways on a phone'); if (SHOT) await s.screenshot({ path: SHOT + '-explain-phone.png' });
   await s.click('#qs-xzoom'); assert(await s.evaluate(() => { const r = document.getElementById('qs-xslide').getBoundingClientRect(); return r.height > r.width && r.width <= innerWidth + 1 && r.height <= innerHeight + 1; }), '4) a phone held upright: the big slide on its side'); await s.click('#qs-xclose');
+  await s.evaluate(() => { window.print = () => { window.__printed = 1; }; }); await s.click('#qs-xpdf'); await s.waitForFunction(() => window.__printed === 1, null, { timeout: 60000 });
+  assert(await s.locator('.qxs-print .qxs.pic').count() >= 1 && await noSideways(s), '4) the PDF from a short link: the slides\' pictures from their own files; still nothing sideways');
   const lid = gh.puts[gh.puts.length - 1].replace('.json', ''); fs.writeFileSync(path.join(edir, lid + '.i99.json'), '{}'); fs.writeFileSync(path.join(edir, 'zz9other.json'), '{}');      // (a file a cut-off try left; another link's)
   await o.reload(); await o.waitForSelector('[id^=pub-del-]'); await o.click('[id^=pub-del-]'); await o.waitForFunction(() => !document.querySelector('[id^=pub-del-]'));
   assert.deepStrictEqual(fs.readdirSync(edir), ['zz9other.json'], '3) every file of it taken down - the one left behind too - and nothing else');
