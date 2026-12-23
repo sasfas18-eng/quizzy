@@ -291,8 +291,10 @@ function byPlace(lines) {
   const S = blocks.map((k) => ({ k, ...span(k) })).sort((a, b) => b.t - a.t); const rows = [];
   for (const s of S) { const r = rows[rows.length - 1]; if (r && s.t > r.b + 0.3 * s.h) r.items.push(s); else rows.push({ b: s.b, items: [s] }); if (rows[rows.length - 1].items.length > 1) rows[rows.length - 1].b = Math.min(rows[rows.length - 1].b, s.b); }
   const out = []; for (const r of rows) for (const s of r.items.sort((a, b) => a.x0 - b.x0)) {
+    // a word cut by a hyphen at the line end is one word («glome-» / «rular»): the hyphen goes where the block is set with such cuts (two or more); a single one is the word's own («water-» / «soluble»)
+    const CUT = /[A-Za-z]{2}-$/, cuts = s.k.filter((l) => CUT.test(l.text.trim())).length, glue = (a, t) => (!CUT.test(a) || !/^[a-z]/.test(t) ? a + ' ' : cuts > 1 && !E.KEEP_HYPHEN.test(a) ? a.slice(0, -1) : a) + t;
     let cur = null; for (const l of s.k) { const t = l.text.replace(/\s+/g, ' ').trim();
-      if (cur && /^[a-z(]/.test(t) && !/[.!?:;؟]$/.test(cur.text)) { cur.text += ' ' + t; cur.x1 = Math.max(cur.x1, l.x1); cur.x0 = Math.min(cur.x0, l.x0); cur.y = l.y; }
+      if (cur && /^[a-z(]/.test(t) && !/[.!?:;؟]$/.test(cur.text)) { cur.text = glue(cur.text, t); cur.x1 = Math.max(cur.x1, l.x1); cur.x0 = Math.min(cur.x0, l.x0); cur.y = l.y; }
       else { if (cur) out.push(cur); cur = { text: t, x0: l.x0, x1: l.x1, y: l.y, h: l.h }; } }
     if (cur) out.push({ ...cur, x0: s.x0, x1: s.x1, cell: true }); }
   return out; }
