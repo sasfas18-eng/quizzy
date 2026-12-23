@@ -24,6 +24,8 @@ const routes = [
   [/^#\/files$/, filesPage, true],
   [/^#\/files\/(\w+)$/, fileDetail, true],
   [/^#\/explain\/(\w+)$/, explainPage, true],      // the lecture explained slide by slide
+  [/^#\/lab$/, async () => (await import('./pages_lab.js')).labsPage(), true],      // the interactive summary: its code is loaded when it is opened
+  [/^#\/lab\/(\w+)$/, async (id) => (await import('./pages_lab.js')).labPage(id), true],
   [/^#\/new$/, newQuizPage, true],
   [/^#\/quizzes$/, quizzesPage, true],
   [/^#\/quiz\/(\w+)$/, quizPage, true],
@@ -133,7 +135,7 @@ function drawHeader() {
     h('div', { class: 'drawer', id: 'drawer' },
       h('button', { class: 'iconbtn drawer-close', type: 'button', 'aria-label': 'إغلاق القائمة', onclick: () => closeMenu(true) }, icon('close')),
       h('nav', { class: 'links', 'aria-label': 'التنقل' }, link('#/', 'الرئيسية', 'home'), state.caps?.edition === 'web' && chatLink(), !u && state.caps?.guest && link('#/guest', 'الدخول كضيف', 'user'),
-        u && [link('#/files', 'ملفاتي', 'files'), link('#/quizzes', 'كويزاتي', 'quiz'), link('#/cards', 'بطاقات المراجعة', 'cards'), state.caps?.operator && link('#/operator', 'وضع المشغل', 'gear'), state.caps?.dev && link('#/dev', 'مسار التطوير', 'spark'), u.role === 'admin' && link('#/admin', 'الإدارة', 'shield')]),
+        u && [link('#/files', 'ملفاتي', 'files'), link('#/quizzes', 'كويزاتي', 'quiz'), state.caps?.lab && link('#/lab', 'الملخص التفاعلي', 'lab'), link('#/cards', 'بطاقات المراجعة', 'cards'), state.caps?.operator && link('#/operator', 'وضع المشغل', 'gear'), state.caps?.dev && link('#/dev', 'مسار التطوير', 'spark'), u.role === 'admin' && link('#/admin', 'الإدارة', 'shield')]),
       h('div', { class: 'acts' }, langSwitch(), themeToggle(),
         u ? [h('a', { class: 'muted small bidi acct', href: '#/account', title: 'حسابي', 'aria-label': 'حسابي: ' + u.name, onclick: () => closeMenu() }, icon('user'), h('span', { class: 'nm' }, u.name)), u.guest && canRegister() ? h('a', { class: 'btn small primary', href: '#/register', onclick: () => closeMenu() }, 'إنشاء حساب') : null, h('button', { class: 'btn small', onclick: logout }, 'خروج')]
           : [h('a', { class: 'btn small', href: '#/login', onclick: () => closeMenu() }, 'دخول'), h('a', { class: 'btn small primary', href: '#/register', onclick: () => closeMenu() }, 'إنشاء حساب')])),

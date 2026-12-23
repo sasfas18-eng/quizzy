@@ -6,7 +6,7 @@ here = Path(__file__).resolve().parent; root = here.parent
 out = Path(sys.argv[1] if len(sys.argv) > 1 else here / "dist")
 if out.exists(): shutil.rmtree(out)
 shutil.copytree(root / "frontend", out)
-for f in ("engine.js", "host.js"): shutil.copy(here / f, out / f)      # no rules.js: in this edition every question is Claude's (the local generator is not shipped)
+for f in ("engine.js", "lab.js", "host.js"): shutil.copy(here / f, out / f)      # no rules.js: in this edition every question is Claude's (the local generator is not shipped)
 for f in ("stores.js", "owner_rules.js", "forms_profile.js", "api-core.js"): shutil.copy(root / "shared" / f, out / f)
 shutil.copytree(root / "corpus" / "files", out / "corpus")      # the development track's study files (corpus/build_files.py): read by the owner's #/dev page only
 # a claude.ai artifact serves no PowerPoint file: the deck's own bytes go in a JSON file ({"b64": ...}) that the page decodes and reads with the same PPTX reader

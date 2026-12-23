@@ -738,6 +738,58 @@ async function explainRoute(docId, act, method, b, pl) {
     catch (e) { return ER(e && e.code === 'quota' ? 429 : 502, (e && e.code) || 'explain_failed', (e && e.message) || String(e)); } }
   return ER(405, 'method', 'غير مدعوم.');
 }
+/* ---- THE INTERACTIVE SUMMARY («الملخص التفاعلي», #/lab/<file>): the lecture as a short walk of stations (lab.js: planned, written, checked and read a second time),
+ * made ONCE and kept: the plan in one document, each station in its own the moment it is sound - so leaving, a reload or a used-up quota loses nothing, and what is
+ * missing goes on from there. The stations are written side by side, the one the student opened first. Where they are, what they saw and what they answered is kept. */
+const LK = (doc) => 'lab_' + doc, LS = (doc, i) => 'labst_' + doc + '_' + i, LP = (doc) => 'labpr_' + doc;
+const LABJOBS = new Map();      // doc -> what is being made now (this page)
+const labSay = (doc, detail) => { try { window.dispatchEvent(new CustomEvent('qz-lab', { detail: { doc, ...detail } })); } catch (_) { /* old browser */ } };
+const labReady = async () => { if (!E.makeLabPlan && H.interactiveSummary) await loadScript(new URL('lab.js', document.baseURI).href); return !!E.makeLabPlan; };      // (its engine is loaded when a summary is made, not on every visit)
+const labKeys = async (docId) => { const lab = await getDoc(LK(docId)).catch(() => null); return [LK(docId), LP(docId), ...((lab && lab.stations) || []).map((_, i) => LS(docId, i))]; };
+const labErr = (e) => ({ code: (e && e.code) || 'failed', message: (e && e.message) || String(e) });
+async function labSlides(docId) { return explainSlides(docId); }
+/** the pictures Claude sees with a station: only the slides whose text came out in scattered pieces (a table, a diagram) - which cell goes with which heading is read there */
+async function labImages(docId, slides) { if (!H.figuresReady || !(await H.figuresReady().catch(() => false))) return null; const lim = H.imageLimits ? await H.imageLimits().catch(() => null) : null; const out = [];
+  for (const s of slides) { if (out.length >= Math.min(3, (lim && lim.maxCount) || 3)) break; if (!scattered(s.text)) continue; const blob = await slideImgGet(docId + ':' + s.page_no).catch(() => null); if (blob) out.push({ page: s.page_no, blob }); }
+  return out.length ? out : null; }
+function labMake(docId, want) {
+  const on = LABJOBS.get(docId); if (on) { if (Number.isInteger(want)) on.want = want; return on; }
+  const job = { want: Number.isInteger(want) ? want : 0, failed: {}, error: null, doing: new Set() }; LABJOBS.set(docId, job);
+  const low = Object.create(llm); low.json = (t, sy, pr, o) => llm.json(t, sy, pr, { ...(o || {}), low: true });      // (a quiz being made in this page goes first)
+  job.p = (async () => { await labReady(); const d = await getDoc(K.doc(docId)); const slides = await labSlides(docId), by = new Map(slides.map((s) => [s.page_no, s])); let lab = await getDoc(LK(docId)).catch(() => null);
+    if (!lab) { const plan = await E.makeLabPlan(low, slides, d.title); if (!plan) throw Object.assign(new Error('لا يوجد في هذا الملف نص كافٍ لبناء ملخص.'), { code: 'no_text' }); if (hidden(docId)) return;
+      lab = { kind: 'lab', id: LK(docId), doc: docId, ...plan, ready: [], at: nowS() }; await putDoc(LK(docId), lab); labSay(docId, { type: 'plan' }); }
+    const todo = new Set(lab.stations.map((_, i) => i).filter((i) => !(lab.ready || []).includes(i)));
+    const next = () => { if (!todo.size || job.error || hidden(docId)) return null; const l = [...todo].sort((a, b) => a - b); const i = todo.has(job.want) ? job.want : l.find((k) => k > job.want) ?? l[0]; todo.delete(i); return i; };      // the one the student is on, then those after it
+    const one = async (i) => { const st = lab.stations[i]; const c = { title: d.title, slides: st.slides.map((p) => by.get(p)).filter(Boolean), images: null }; if (!c.slides.length) return; job.doing.add(i); labSay(docId, { type: 'doing', i });
+      try { c.images = await labImages(docId, c.slides); let x; try { x = await E.makeLabStation(low, c, st); } catch (e) { if (!c.images || !['image_rejected', 'images_unavailable', 'too_large'].includes(e && e.code)) throw e; x = await E.makeLabStation(low, { ...c, images: null }, st); }
+        if (hidden(docId)) return; const data = { ...x, i }; await putDoc(LS(docId, i), { kind: 'labst', id: LS(docId, i), doc: docId, i, data, at: nowS() });
+        await serial(LK(docId), async () => { const l = await getDoc(LK(docId)); if (!l || hidden(docId)) return; l.ready = [...new Set([...(l.ready || []), i])].sort((a, b) => a - b); await putDoc(LK(docId), l); }); labSay(docId, { type: 'station', i, data }); }
+      catch (e) { const f = labErr(e); if (['quota', 'need_copy', 'not_granted', 'llm_not_configured', 'session_expired', 'sampling_disabled', 'storage_full'].includes(f.code)) { job.error = f; return; } job.failed[i] = f; labSay(docId, { type: 'failed', i, error: f }); }
+      finally { job.doing.delete(i); } };
+    await Promise.all(Array.from({ length: 4 }, async () => { for (let i = next(); i != null; i = next()) await one(i); }));
+  })().catch((e) => { job.error = labErr(e); }).finally(() => { LABJOBS.delete(docId); labSay(docId, { type: 'end', error: job.error, failed: job.failed }); });
+  return job; }
+const labProg = async (docId) => (await getDoc(LP(docId)).catch(() => null)) || { kind: 'labpr', id: LP(docId), doc: docId, current: 0, seen: [], answers: {} };
+async function labRoute(docId, act, method, b, pl, i) {
+  const d = await getDoc(K.doc(docId)); if (!d || hidden(docId)) return ER(404, 'not_found', 'الملف غير موجود.'); if (d.status !== 'ready') return ER(409, 'not_ready', 'الملف لم يكتمل بعد.');
+  const ai = !!(pl.aiAvailable && llm && H.interactiveSummary);
+  if (!act && method === 'GET') { const lab = await getDoc(LK(docId)).catch(() => null); const job = LABJOBS.get(docId); const data = {};
+    if (lab) { const got = await getMany((lab.ready || []).map((k) => LS(docId, k))); (lab.ready || []).forEach((k) => { const x = got[LS(docId, k)]; if (x) data[k] = x.data; }); }
+    return J({ id: docId, title: d.title, pages: d.page_count, lab: lab && { title: lab.title, theme: lab.theme, stations: lab.stations }, data, progress: await labProg(docId), busy: !!job, doing: job ? [...job.doing] : [], failed: job ? job.failed : {}, ai }); }
+  if (act === 'progress' && method === 'PUT') return J(await serial(LP(docId), async () => { const p = await labProg(docId); if (Number.isInteger(b.current)) { p.current = b.current; p.seen = [...new Set([...(p.seen || []), b.current])]; }
+    if (b.answer && Number.isInteger(b.answer.i) && Number.isInteger(b.answer.pick)) p.answers = { ...(p.answers || {}), [b.answer.i]: { pick: b.answer.pick, ok: b.answer.ok === true } }; if (b.clear === true) p.answers = {}; p.updated_at = nowS(); await putDoc(LP(docId), p); return p; }));
+  if (!ai) return ER(503, 'no_ai', 'الملخص التفاعلي يحتاج Claude: افتح كويزي من داخل claude.ai ووافق على استخدامه.');
+  if (act === 'make' && method === 'POST') { labMake(docId, b.want); return J({ started: true }); }
+  if (act === 'station' && method === 'POST') { const lab = await getDoc(LK(docId)).catch(() => null); if (!lab || !lab.stations[i]) return ER(404, 'not_found', 'المحطة غير موجودة.'); const job = LABJOBS.get(docId); if (job && job.doing.has(i)) return J({ started: true });      // written again (the student asked)
+    await serial(LK(docId), async () => { const l = await getDoc(LK(docId)); l.ready = (l.ready || []).filter((k) => k !== i); await putDoc(LK(docId), l); }); await serial(LP(docId), async () => { const p = await labProg(docId); if (p.answers && p.answers[i]) { delete p.answers[i]; await putDoc(LP(docId), p); } });
+    if (job) await job.p; labMake(docId, i); return J({ started: true }); }
+  return ER(405, 'method', 'غير مدعوم.');
+}
+/** the summaries' page: every lecture that can have one, and where its summary stands */
+async function labList(pl) { const [docs, labs, progs] = await Promise.all([listKind('doc'), listKind('lab'), listKind('labpr')]); const L = new Map(labs.map((x) => [x.doc, x])), P = new Map(progs.map((x) => [x.doc, x]));
+  return { ai: !!(pl.aiAvailable && llm && H.interactiveSummary), items: docs.filter((d) => d.status === 'ready' && !hidden(d.id)).sort((a, b) => b.created_at - a.created_at).map((d) => { const l = L.get(d.id), p = P.get(d.id) || {}; const a = Object.values(p.answers || {});
+    return { id: d.id, title: d.title, pages: d.page_count, busy: LABJOBS.has(d.id), lab: l ? { title: l.title, theme: l.theme, total: l.stations.length, ready: (l.ready || []).length, seen: (p.seen || []).length, right: a.filter((x) => x.ok).length, answered: a.length, at: p.updated_at || l.at } : null }; }) }; }
 const typeSupportOut = (heur, field) => Object.fromEntries(E.ORDER.map((c) => [c, { label: E.QT[c][0], level: heur[c].level, missing: heur[c].missing }]));
 
 // ---------------------------------------------------------------- quizzes
@@ -1509,7 +1561,7 @@ async function handle(method, path, qs, init) {
   if ((m = path.match(/^\/api\/documents\/(\w+)\/cards\/generate$/))) return genCards(m[1], b);
   if ((m = path.match(/^\/api\/documents\/(\w+)$/))) { const d = await getDoc(K.doc(m[1])); if (!d || (hidden(m[1]) && method !== 'DELETE')) return ER(404, 'not_found', 'الملف غير موجود.'); await unstick(d);
     if (method === 'DELETE') { await deleting([d.id], () => delDoc(K.doc(d.id))); delMany(d.pages.map((p) => K.page(d.id, p.page_no))).catch(() => { /* gcPages() removes what is left */ });
-      xcacheOf(d.id).then((l) => delMany([...l.map((x) => x.id), XP(d.id)])).catch(() => { /* its explanations: an optimisation only */ }); slideImgDrop(d.id); return J({ ok: true }); }      /* the file goes at once; its pages follow in the background */ if (method === 'PATCH') { if (b.title) d.title = String(b.title).slice(0, 120); await putDoc(K.doc(d.id), d); } return J(docSummary(d, true)); }
+      labKeys(d.id).then(delMany).catch(() => { /* its summary */ }); xcacheOf(d.id).then((l) => delMany([...l.map((x) => x.id), XP(d.id)])).catch(() => { /* its explanations: an optimisation only */ }); slideImgDrop(d.id); return J({ ok: true }); }      /* the file goes at once; its pages follow in the background */ if (method === 'PATCH') { if (b.title) d.title = String(b.title).slice(0, 120); await putDoc(K.doc(d.id), d); } return J(docSummary(d, true)); }
 
   // quizzes
   if (path === '/api/quizzes/options') return J({ counts: [10, 20, 30, 50, 100], default_count: 20, difficulty: { easy: 'سهلة', medium: 'متوسطة', hard: 'متقدمة', mixed: 'متنوعة' }, focus: { balanced: 'متوازن', understand_apply: 'فهم وتطبيق', critical: 'تفكير نقدي', recall: 'استرجاع' }, types: Object.fromEntries(E.ORDER.map((c) => [c, { ar: E.QT[c][0], en: c }])), scoring: SCORING });
@@ -1519,6 +1571,9 @@ async function handle(method, path, qs, init) {
   if ((m = path.match(/^\/api\/explain\/(\w+)\/(image|boxes)\/(\d+)$/))) return explainRoute(m[1], m[2], method, { page: +m[3] }, pl);
   if ((m = path.match(/^\/api\/explain\/(\w+)\/partial\/(\d+)$/))) return explainRoute(m[1], 'partial', method, { page: +m[2], level: qs.get('level') }, pl);
   if ((m = path.match(/^\/api\/explain\/(\w+)(?:\/(slide|ask|progress|prepare))?$/))) return explainRoute(m[1], m[2] || '', method, b, pl);
+  if (path === '/api/lab') return J(await labList(pl));
+  if ((m = path.match(/^\/api\/lab\/(\w+)\/station\/(\d+)$/))) return labRoute(m[1], 'station', method, b, pl, +m[2]);
+  if ((m = path.match(/^\/api\/lab\/(\w+)(?:\/(make|progress))?$/))) return labRoute(m[1], m[2] || '', method, b, pl);
   if (path === '/api/quizzes' && method === 'POST') {
     const st = { ...QDEF, ...(b.settings || {}) }; st.count = Math.max(5, Math.min(100, +st.count || 20)); st.generator = !pl.aiAvailable || st.generator === 'rules' ? 'rules' : 'claude'; st.coordinator = st.coordinator === true && st.generator !== 'rules'; if (!(b.sources || []).length) return ER(422, 'validation', 'اختر ملفًا.');
     let src; try { src = await loadSource(b.sources); } catch (e) { return ER(422, 'source_error', e.message); }
