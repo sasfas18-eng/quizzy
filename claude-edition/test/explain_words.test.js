@@ -11,7 +11,10 @@ const eq = assert.deepStrictEqual;
   // 1) the runs
   const en = (t) => runs(t).filter((r) => r.en).map((r) => r.t), whole = (t) => runs(t).map((r) => r.t).join('');
   const SAY = [['يدخل Na⁺ إلى الخلية ويخرج K⁺ منها.', ['Na⁺', 'K⁺']], ['الضغط 4-9 mm Hg في الساق.', ['4-9 mm Hg']], ['تركيز [H⁺] يرتفع، وتركيز [Ca²⁺]i ينخفض.', ['[H⁺]', '[Ca²⁺]i']], ['أيون الكلور Cl- والبيكربونات HCO3-.', ['Cl-', 'HCO3-']],
-    ['المراجعة (introspection) ثم الترشيح (filtration rate) يرتفع.', ['(introspection)', '(filtration rate)']], ['قناة Ca(2+) تفتح.', ['Ca(2+)']], ['النسبة 15-20% من الكل، أي ↓↓ BP.', ['15-20%', '↓↓ BP']], ['(مثل: A و B)', ['A', 'B']], ['لا إنجليزي هنا.', []], ['', []]];
+    ['المراجعة (introspection) ثم الترشيح (filtration rate) يرتفع.', ['introspection', 'filtration rate']], ['أعضاء النبات (root, stem, etc.) كلها، ومنها [A (B) C].', ['root, stem, etc.', 'A (B) C']], ['الأوراق (leaf) (blade) تختلف.', ['leaf', 'blade']],
+    // what belongs to the Arabic sentence is read with it: a bracket and what follows it, quotation marks, a bracket opened in the Arabic; an equation and «a) … b) …» stay whole
+    ['وجها الورقة (upper side): Cuticle ثم (lower side): Stoma.', ['upper side', 'Cuticle', 'lower side', 'Stoma']], ['المعادلة (A - B)/A X 100 ثم (ADP + Pi) → ATP تتم.', ['(A - B)/A X 100', '(ADP + Pi) → ATP']],
+    ['تبدأ بـ "ورقة" ("leaf" blade) وتسمى "green leaf" هنا.', ['"leaf" blade', 'green leaf']], ['النبات (اسمه Plant). Root تحته.', ['Plant', 'Root']], ['الأجزاء: a) root b) stem ثم الورقة.', ['a) root b) stem']], ['قناة Ca(2+) تفتح.', ['Ca(2+)']], ['النسبة 15-20% من الكل، أي ↓↓ BP.', ['15-20%', '↓↓ BP']], ['(مثل: A و B)', ['A', 'B']], ['لا إنجليزي هنا.', []], ['', []]];
   SAY.forEach(([t, w]) => { eq(en(t), w, '1) ' + t); assert.strictEqual(whole(t), t, '1) nothing lost: ' + t); });
   eq([W.dirOf('الدم (blood)'), W.dirOf('Blood'), W.dirOf('Blood flows to the lungs (الرئة)')], ['rtl', 'ltr', 'ltr']);
   // 2) the line a sentence explains
