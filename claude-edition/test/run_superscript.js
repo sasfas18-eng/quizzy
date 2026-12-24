@@ -1,11 +1,12 @@
-// node claude-edition/test/run_superscript.js <dist> <super.pdf> [shot.png] — a slide's raised / lowered figures and the light on the slide's picture.
+// node claude-edition/test/run_superscript.js <dist> <super.pdf> [shot.png] [boxes.pdf] [symbol.pdf] — a slide's raised / lowered figures and the light on the slide's picture.
 // The real case (an iPad, a muscle-physiology slide): «Ca²⁺ active transport pumps use ATP to move Ca²⁺ ions back into SR cisterns» was read as five lines
 // («Ca» / «2+» / «active transport…» / «2+» / «ions back…», shown «+2» in the Arabic page), and the yellow light of a point lit only the text under the picture.
 //  1) the figures are written into their line (Ca²⁺, CO₂), the sentence whole, a space after them
 //  2) a point of the explanation lights its line ON the slide's picture (a yellow box over that line), and the light goes when the point is left
 //  3) (with boxes.pdf) a slide of boxes and a table row written bottom-up is read top to bottom, a row left to right, each cell whole; Claude is shown its picture
+//  4) (with symbol.pdf) the signs of a Symbol font (π, α, ≥, ×) and Wingdings' arrows are read by the font's name; a bullet stays a bullet
 const { chromium } = require('playwright'); const http = require('http'), fs = require('fs'), path = require('path'); const assert = require('assert');
-const [dist, pdf, shot, boxes] = process.argv.slice(2); const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2' };
+const [dist, pdf, shot, boxes, signs] = process.argv.slice(2); const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2' };
 const srv = http.createServer((q, r) => { let f = path.join(dist, decodeURIComponent(q.url.split('?')[0])); if (f.endsWith('/')) f += 'index.html'; fs.readFile(f, (e, d) => { if (e) { r.writeHead(404); r.end(); } else { r.writeHead(200, { 'Content-Type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(d); } }); });
 (async () => {
   srv.listen(8801); const b = await chromium.launch(); const p = await b.newPage({ viewport: { width: 1280, height: 1000 } }); const errs = []; p.on('pageerror', (e) => errs.push(e.message));
@@ -36,5 +37,10 @@ const srv = http.createServer((q, r) => { let f = path.join(dist, decodeURICompo
     await p.click('tbody tr a.fexplain >> nth=0'); await p.waitForSelector('.xidea', { timeout: 30000 });
     await p.waitForFunction(() => (window.__explain || []).some((x) => x.page === 2 && x.images === 1) || (window.__explainBatch || []).some((b) => (b.seen || []).includes(2) && b.images >= 1), null, { timeout: 20000 });      // Claude is shown the picture
     console.log('3) a slide of boxes written bottom-up read top to bottom, the row of cells left to right, each cell whole («Fear is relieved», «Spiritual needs are met»); Claude is shown its picture'); }
+  if (signs) { await p.goto('http://localhost:8801/#/files'); const n = boxes ? 3 : 2; await p.setInputFiles('#file', signs); await p.waitForFunction((k) => document.querySelectorAll('tbody tr a.fexplain').length === k, n, { timeout: 30000 });
+    const t = await p.evaluate(async () => { const d = (await (await fetch('/api/documents')).json()).find((x) => /symbol/.test(x.filename || x.title)); const src = await window.QZ_API._source([{ document_id: d.id, pages: null }]); return src.pages.find((x) => x.page_no === 2).text; });
+    assert.deepStrictEqual(t.split('\n').map((x) => x.replace(/\s+/g, ' ').trim()), ['Flow Into the Leaf', 'Flow = k × (Pv − πv + πc)', 'β-carotene gives the leaf its orange colour in autumn', 'The pores close when the air is ≥ 35 degrees or the light is ≤ 5 units',
+      '• Roots take the water up from the soil', '• Veins carry it to every cell of the blade', '• Pores let the rest of it out as vapour', 'Less water → the guard cells close → less vapour', 'Upper side Lower side of the same blade'], '4) the signs of the symbol fonts');
+    console.log('4) «Flow = k × (Pv − πv + πc)», «β-carotene», «≥ 35», «≤ 5» and «→» read from the symbol fonts; what begins a line and can be a bullet is one'); }
   await b.close(); srv.close(); assert.deepStrictEqual(errs, []); console.log('superscript ok');
 })().catch((e) => { console.error('FAIL', e.message); process.exit(1); });

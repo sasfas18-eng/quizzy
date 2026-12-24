@@ -298,13 +298,26 @@ function byPlace(lines) {
       else { if (cur) out.push(cur); cur = { text: t, x0: l.x0, x1: l.x1, y: l.y, h: l.h }; } }
     if (cur) out.push({ ...cur, x0: s.x0, x1: s.x1, cell: true }); }
   return out; }
+/* THE SIGNS OF A SYMBOL FONT (π, α, ≥, ×) are kept in a PDF as private-use characters, U+F000 + the font's own code, and such a character is left out of the text (fixGlyphs):
+ * an equation of a real lecture lost its two π. Which sign a code is depends on the font, so the font's NAME is asked for: Symbol's letters and signs, Wingdings' arrows
+ * (PowerPoint makes one of «-->»). A sign that begins its line and may be its bullet is left to be one; a font of another name is read as before. */
+const SYMBOLS = new Map(), WINGS = new Map(); { const put = (m, from, l) => [...l].forEach((ch, i) => { if (ch !== ' ') m.set(from + i, ch); });
+  put(SYMBOLS, 0xF021, '!∀#∃%&∋()*+,−./0123456789:;<=>?≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_ αβχδεφγηιϕκλμνοπθρστυϖωξψζ{|}~'); put(SYMBOLS, 0xF0A1, 'ϒ′≤/∞ƒ♣♦♥♠↔←↑→↓°±″≥×∝∂•÷≠≡≈…');
+  put(SYMBOLS, 0xF0C5, '⊕∅∩∪⊃⊇⊄⊂⊆∈∉∠∇   ∏√·¬∧∨⇔⇐⇑⇒⇓'); put(SYMBOLS, 0xF0E5, '∑'); put(SYMBOLS, 0xF0F2, '∫'); put(WINGS, 0xF0DF, '←→↑↓    ←→↑↓    ←→↑↓↔↕'); }
+async function readSigns(pg, items, fonts) { const SIGN = /[\uF021-\uF0FF]/, BULLET = /[←→↑↓↔↕⇐⇑⇒⇓⇔•·*−♣♦♥♠]/; if (!items.some((it) => SIGN.test(it.str || ''))) return;
+  try { await pg.getOperatorList(); } catch (_) { return; }      // (a page's fonts are known once it is read for drawing)
+  const signs = async (id) => { if (!fonts.has(id)) { const f = await Promise.race([new Promise((ok) => { try { pg.commonObjs.get(id, ok); } catch (_) { ok(null); } }), new Promise((ok) => setTimeout(ok, 2000, null))]);
+    const n = String((f && f.name) || '').replace(/^[A-Z]{6}\+/, ''); fonts.set(id, /^Symbol(?:MT|PS|Std)?(?![A-Za-z])/i.test(n) ? SYMBOLS : /^Wingdings(?!\s?\d)/i.test(n) ? WINGS : null); } return fonts.get(id); };
+  let y0 = null, ended = true; for (const it of items) { const y = (it.transform || [])[5] || 0, first = ended || y0 == null || Math.abs(y - y0) > 3;
+    if (SIGN.test(it.str || '')) { const m = await signs(it.fontName); if (m) it.str = [...it.str].map((ch, k) => { const is = m.get(ch.charCodeAt(0)); return !is || (first && !k && BULLET.test(is)) ? ch : is; }).join(''); }
+    if ((it.str || '').trim()) { y0 = y; ended = false; } if (it.hasEOL) ended = true; } }
 async function extractPdf(buf, name) {
   if (!window.pdfjsLib) await loadScript(new URL('pdf.min.js', document.baseURI).href);      // the readers are loaded when a file is uploaded, not on every visit (~400 KB less to download first)
   const lib = window.pdfjsLib; lib.GlobalWorkerOptions.workerSrc = new URL('pdf.worker.min.js', document.baseURI).href;
   const pdf = await lib.getDocument({ data: new Uint8Array(buf) }).promise; if (pdf.numPages > 400) throw new Error('عدد الصفحات يتجاوز 400.');
-  const pages = [];
+  const pages = [], fonts = new Map();
   for (let i = 1; i <= pdf.numPages; i++) {
-    const pg = await pdf.getPage(i); const tc = await pg.getTextContent();
+    const pg = await pdf.getPage(i); const tc = await pg.getTextContent(); await readSigns(pg, tc.items, fonts);
     // visual lines with their geometry, then back into sentences (E.reflowLines): a sentence cut at every line end made half-sentence questions
     const lines = []; let cur = null;
     // THE PIECES OF A LINE: names printed round a picture share a height and so come as one line («Ampulla Isthmus Fundus»); each piece that stands apart from the one before it keeps its own place
@@ -688,7 +701,8 @@ async function xcacheOf(docId) { const st = await store(); let l = null; if (st.
   if (l) l.forEach((x) => { if (x && x.kind === 'page' && x.doc === docId && Number.isInteger(x.page_no) && !cache.has(K.page(docId, x.page_no))) cache.set(K.page(docId, x.page_no), x);
     else if (x && x.kind === 'xcache' && x.doc === docId && typeof x.id === 'string' && !cache.has(x.id)) cache.set(x.id, x); });      // (and its explanations: a slide opened is read from here)
   return (l || (await listKind('xcache'))).filter((x) => x && x.kind === 'xcache' && x.doc === docId && !hidden(x.id)); }
-async function explainSlides(docId) { const src = await loadSource([{ document_id: docId, pages: null }]); return src.pages.map(withFig).map((p) => ({ page_no: p.page_no, text: String(p.text || '').split('\n').filter(notAffil).join('\n') })); }
+async function explainSlides(docId) { const src = await loadSource([{ document_id: docId, pages: null }]); const own = (p) => String(p.text || '').split('\n').filter(notAffil).join('\n');
+  return src.pages.map((p) => { const f = withFig(p); return { page_no: p.page_no, text: own(f), ...(f === p ? {} : { typed: own(p) }) }; }); }      // (typed: the slide's own text, without the names read in its drawing)
 async function explainRoute(docId, act, method, b, pl) {
   const d = await getDoc(K.doc(docId)); if (!d || hidden(docId)) return ER(404, 'not_found', 'الملف غير موجود.'); if (d.status !== 'ready') return ER(409, 'not_ready', 'الملف لم يكتمل بعد.');
   const prog = async () => (await getDoc(XP(docId))) || { kind: 'xprog', id: XP(docId), doc: docId, current: 0, understood: [], level: 'simple' };
@@ -705,7 +719,7 @@ async function explainRoute(docId, act, method, b, pl) {
   // SAME key, no new document)
   const smartX = (data) => !!data && data.smart === 2;
   const readyAt = async (lv) => [...new Set((await xcOnce()).filter((x) => x.level === lv && smartX(x.data)).map((x) => x.page))];
-  if (!act) { if (typeof indexedDB !== 'undefined') askPersist(); const p0 = await prog(); return J({ id: d.id, title: d.title, kind: d.kind_, slides: slides.map((x) => (have.has(x.page_no) ? { ...x, img: true } : x)), restorable: d.kind_ !== 'ppt' && typeof indexedDB !== 'undefined' && !SIMGBUSY.has(docId), progress: p0, ready: await readyAt(p0.level || 'simple'), ai: !!(pl.aiAvailable && llm && E.makeExplain) }); }
+  if (!act) { if (typeof indexedDB !== 'undefined') askPersist(); const p0 = await prog(); return J({ id: d.id, title: d.title, kind: d.kind_, slides: slides.map(({ typed, ...x }) => (have.has(x.page_no) ? { ...x, img: true } : x)), restorable: d.kind_ !== 'ppt' && typeof indexedDB !== 'undefined' && !SIMGBUSY.has(docId), progress: p0, ready: await readyAt(p0.level || 'simple'), ai: !!(pl.aiAvailable && llm && E.makeExplain) }); }
   if (act === 'partial' && method === 'GET') return J(XPART.get(docId + '|' + (+b.page) + '|' + (XLEVELS.includes(b.level) ? b.level : 'simple')) || null);
   if (act === 'boxes' && method === 'GET') { const blob = await slideImgGet(docId + ':' + (+b.page)); return J({ boxes: ((blob && blob.boxes) || []).map((b) => b.slice(0, 5)), pic: !!(blob && blob.pic) }); }      // where each line of the slide is on its picture (pic: the picture is a figure or a table, not only the slide's text)
   if (act === 'image' && method === 'GET') { const blob = await slideImgGet(docId + ':' + (+b.page)); return blob ? new Response(blob, { headers: { 'Content-Type': blob.type || 'image/jpeg' } }) : ER(404, 'not_found', 'لا صورة لهذه الشريحة على هذا الجهاز.'); }
@@ -740,7 +754,9 @@ async function explainRoute(docId, act, method, b, pl) {
       // THE SAME SLIDE, KEPT WITH (OR WITHOUT) ITS PICTURE: an explanation is kept under a key that says whether Claude saw the slide's picture; when the browser
       // has emptied the pictures since (Safari, after a while - measured: the list said «ready», and the slide was written again) or they were brought back,
       // the explanation kept the other way is the one shown - a slide explained once at a level is never written again for it
-      const other = await getDoc(XC(docId, c.page_no, level, c.text + (c.images ? '' : '|seen'))).catch(() => null); if (other && smartX(other.data)) return J({ page: c.page_no, level, ...other.data, kept: true }); }
+      // and one written with the picture seen BEFORE THE NAMES IN THE DRAWING WERE READ (the explanation opened right after the upload): the names are in the slide's
+      // text since, and changed its key - it was written a second time
+      const typed = slides[i].typed; for (const t of [c.text + (c.images ? '' : '|seen'), ...(typed != null ? [typed + '|seen'] : [])]) { const other = await getDoc(XC(docId, c.page_no, level, t)).catch(() => null); if (other && smartX(other.data)) return J({ page: c.page_no, level, ...other.data, kept: true }); } }
     if (!b.refresh && XBUSY.has(key)) { if (H.boostLow) H.boostLow(); const y = await XBUSY.get(key).catch(() => null);      // (the student is looking at it: what waits in the background goes now)
       if (y) return J({ page: c.page_no, level, ...y }); }      // a batch was preparing it: its explanation (or, none came, it is asked alone below)
     if (b.refresh || !XBUSY.has(key)) XBUSY.set(key, (async () => { let shown = '';
