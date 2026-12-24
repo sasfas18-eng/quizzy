@@ -29,5 +29,7 @@ h = h.replace('<script src="./vendor/katex/katex.min.js"></script>', '').replace
 import hashlib, datetime
 bid = hashlib.sha1(b"".join((out / f).read_bytes() for f in ("engine.js", "api-core.js", "host.js", "js/pages_quiz.js"))).hexdigest()[:8]
 h = h.replace("<head>", '<head>\n  <script>window.QZ_BUILD="' + bid + '";</script>', 1)      # which code made a quiz (the owner's report)
+ABOUT = "Quizzy (كويزي) is an Arabic study site with an English switch: a student uploads a lecture as PDF or PowerPoint and gets a quiz in which every question shows the lecture line it came from. The same lecture can become flashcards, a slide-by-slide explanation, an exam simulator and an interactive summary on its own pictures. It looks like a calm cream and green web app with a menu, and has a dark mode. Other names: quiz maker, question generator, study helper, lecture summary, كويزات."
+h = h.replace("</title>", '</title>\n  <meta name="claude:search" content="' + ABOUT + '">', 1)      # what claude.ai searches when someone looks for the page among their own
 idx.write_text(h)
 print("built", out, bid)
