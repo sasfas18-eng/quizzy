@@ -68,7 +68,7 @@
   /* sample() with onText: the same answer as sample.json, WRITTEN OUT piece by piece (as claude.ai streams it) - slowly with ?slowstream, so a page that shows an
      answer while it is written can be seen doing so */
   const sample = async (input, opts) => { if (opts && opts.onText && location.search.includes('nostream')) { window.__streamRefused = (window.__streamRefused || 0) + 1; throw { code: 'upstream_error', message: 'streaming refused here' }; }      /* ?nostream: following an answer is refused (as it was on a real account) */
-    const r = await sample.json(input, opts); const text = JSON.stringify(r); const step = location.search.includes('slowstream') ? 60 : 400;
+    const r = await sample.json(input, opts); const text = typeof r === 'string' ? r : JSON.stringify(r); const step = location.search.includes('slowstream') ? 60 : 400;
     if (opts && opts.onText) for (let i = step; i < text.length + step; i += step) { opts.onText({ text: text.slice(0, i), delta: text.slice(i - step, i) }); await new Promise((ok) => setTimeout(ok, location.search.includes('slowstream') ? 40 : 0)); }
     return { text, truncated: false }; };
   let sampleCalls = 0;

@@ -1,0 +1,42 @@
+// THE PAPER BOX around the interactive summary: sheets of cut paper, one behind the other, in the colours of the lecture's subject; the cut runs like the subject's own
+// tissue (folds, bubbles, branches…). What the student works with lies at the bottom of the box, where the paper is light. Going to another station opens the sheets and
+// goes through them. It is drawn once per view (canvas) and stands still while the student reads: motion is the way from one idea to the next, nothing else.
+const TAU = Math.PI * 2; const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+// hue, saturation, how the edge is cut
+const WORLD = { heart: [356, 46, 'fold'], lungs: [199, 40, 'bubble'], kidney: [28, 48, 'wave'], gut: [43, 42, 'villi'], nerves: [258, 34, 'branch'], microbes: [118, 27, 'bubble'], hormones: [330, 38, 'drop'], bones: [34, 26, 'bone'], skin: [20, 44, 'fold'], repro: [346, 38, 'drop'], care: [168, 42, 'fold'], general: [152, 26, 'fold'] };
+const HUES = [0, 16, -14, 26, -24, 9, 34, -8];      // each station its own shade of the lecture's colour
+const rnd = (seed) => { let s = (seed * 2654435761) >>> 0 || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; };
+const EDGE = {
+  fold: (r) => { const a = r() * TAU, b = r() * TAU, c = r() * TAU; return (t) => .055 * Math.sin(2 * t + a) + .045 * Math.sin(3 * t + b) + .022 * Math.sin(7 * t + c); },
+  wave: (r) => { const a = r() * TAU, b = r() * TAU, n = 11 + Math.floor(r() * 4); return (t) => .05 * Math.sin(2 * t + a) + .032 * Math.sin(n * t + b) * (1 + .4 * Math.sin(3 * t)); },
+  villi: (r) => { const a = r() * TAU, b = r() * TAU, n = 15 + Math.floor(r() * 5); return (t) => .05 * Math.sin(2 * t + a) - .085 * Math.pow(Math.abs(Math.sin((n * t) / 2 + b)), .7) + .03; },
+  bubble: (r) => { const a = r() * TAU, b = r() * TAU, n = 7 + Math.floor(r() * 4); return (t) => .04 * Math.sin(2 * t + a) + .1 * Math.pow(Math.abs(Math.sin((n * t) / 2 + b)), .55) - .06; },
+  branch: (r) => { const a = r() * TAU, b = r() * TAU, n = 6 + Math.floor(r() * 3); return (t) => .05 * Math.sin(2 * t + a) - .19 * Math.pow(Math.max(0, Math.cos(n * t + b)), 6) - .07 * Math.pow(Math.max(0, Math.cos((n + 3) * t + a)), 9) + .03; },
+  drop: (r) => { const a = r() * TAU, b = r() * TAU; return (t) => .07 * Math.sin(2 * t + a) + .04 * Math.sin(5 * t + b); },
+  bone: (r) => { const a = r() * TAU, b = r() * TAU, c = r() * TAU; return (t) => .06 * Math.sin(2 * t + a) + .035 * Math.sin(5 * t + b) + .03 * Math.sin(9 * t + c) * Math.sin(2 * t + b); } };
+const HOLES = { bone: 26, bubble: 12, villi: 0, branch: 7, fold: 0, wave: 5, drop: 8 };
+let grain = null;
+function paper() { if (grain) return grain; const c = document.createElement('canvas'); c.width = c.height = 160; const g = c.getContext('2d'), d = g.createImageData(160, 160), r = rnd(7); for (let i = 0; i < d.data.length; i += 4) { const v = r(); d.data[i] = d.data[i + 1] = d.data[i + 2] = v > .5 ? 255 : 0; d.data[i + 3] = Math.abs(v - .5) * 26; } g.putImageData(d, 0, 0); return (grain = c); }
+const SHEETS = 4;
+/** { el, show(view, how), destroy } - view: { theme, station, hole: { x, y, rx, ry } in px of the element, deep: colour of the bottom, inside: what lies on the bottom and at: its place { x, y, w, h } }; how: 'in' | 'out' | null (deeper, back, at once) */
+export function paperWorld() {
+  const el = document.createElement('div'); el.className = 'qworld'; el.setAttribute('aria-hidden', 'true'); let now = null, last = null, timer = 0;
+  function sheet(k, v, w, h, dpr) { const [hue0, sat, kind] = WORLD[v.theme] || WORLD.general; const hue = hue0 + HUES[(v.station + 8) % HUES.length]; const c = document.createElement('canvas'); c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); const g = c.getContext('2d'); g.scale(dpr, dpr);
+    const r = rnd(101 + k * 37 + v.station * 11 + (v.theme || '').length * 5), edge = EDGE[kind](r), grow = 1 + k * .2 + k * k * .035, turn = r() * .6; const { x, y, rx, ry } = v.hole; const L = [70, 53, 38, 25][k], S = sat + k * 2; const p = new Path2D(); p.rect(-120, -120, w + 240, h + 240);
+    const N = 220; for (let i = 0; i <= N; i++) { const t = (i / N) * TAU, q = grow * (1 + edge(t + turn)), ct = Math.cos(t), st = Math.sin(t); const f = Math.pow(Math.pow(Math.abs(ct), 2.6) + Math.pow(Math.abs(st), 2.6), -1 / 2.6); const px = x + rx * q * f * ct, py = y + ry * q * f * st; if (i) p.lineTo(px, py); else p.moveTo(px, py); } p.closePath();
+    const cuts = new Path2D(); if (k && k < SHEETS) for (let i = 0; i < HOLES[kind]; i++) { const t = r() * TAU, q = grow * (1.12 + r() * .14), a = Math.min(rx, ry) * (.022 + r() * .04); const cx = x + rx * q * Math.cos(t) * 1.06, cy = y + ry * q * Math.sin(t) * 1.06, b = a * (.6 + r() * .5); const e = new Path2D(); e.ellipse(cx, cy, a, b, r() * 3, 0, TAU); p.addPath(e); cuts.addPath(e); }
+    g.save(); g.shadowColor = `hsla(${hue},${S}%,8%,.62)`; g.shadowBlur = (16 + k * 9) * dpr; g.shadowOffsetY = (5 + k * 3) * dpr; const fillr = g.createLinearGradient(0, 0, w * .35, h); fillr.addColorStop(0, `hsl(${hue + 4},${S}%,${L + 4}%)`); fillr.addColorStop(1, `hsl(${hue - 5},${S}%,${L - 4}%)`); g.fillStyle = fillr; g.fill(p, 'evenodd'); g.restore();
+    g.save(); g.clip(p, 'evenodd'); g.fillStyle = g.createPattern(paper(), 'repeat'); g.fillRect(0, 0, w, h); g.strokeStyle = `hsla(${hue},${S + 10}%,${Math.min(92, L + 30)}%,.55)`; g.lineWidth = 3; g.stroke(p); g.restore();      // the edge of the cut catches the light
+    c.className = 'qsheet'; c.dataset.c = `hsl(${hue},${S}%,${L}%)`; c.style.transformOrigin = `${x}px ${y}px`; return c; }
+  function box(v) { const w = el.clientWidth || innerWidth, h = el.clientHeight || innerHeight; const dpr = Math.min(1.5, window.devicePixelRatio || 1); const b = document.createElement('div'); b.className = 'qbox'; const [hue0, sat] = WORLD[v.theme] || WORLD.general; b.style.background = v.deep || `hsl(${hue0 + HUES[(v.station + 8) % HUES.length]},${Math.max(26, sat - 4)}%,93%)`; if (v.inside) { Object.assign(v.inside.style, { left: v.at.x + 'px', top: v.at.y + 'px', width: v.at.w + 'px', height: v.at.h + 'px' }); b.append(v.inside); } for (let k = 0; k < SHEETS; k++) b.append(sheet(k, v, w, h, dpr)); return b; }
+  function show(v, how) { last = v; clearTimeout(timer); const next = box(v), old = now; now = next; if (!old || !how || calm()) { el.replaceChildren(next); return Promise.resolve(); }
+    [...el.children].forEach((c) => c !== old && c.remove()); const deeper = how === 'in'; if (deeper) el.prepend(next); else el.append(next); const T = 760; const ease = 'cubic-bezier(.45,.05,.25,1)'; const out = deeper ? old : next;
+    // through the opening: the near sheets pass the eye first, the next box waits behind them (going back: the same way in reverse)
+    [...out.children].forEach((c, k) => { const far = { transform: `scale(${2.6 + k * .9})`, opacity: 0 }, near = { transform: 'none', opacity: 1 }; const o = { duration: T - (SHEETS - 1 - k) * 60, easing: ease, fill: 'both' }; c.animate(deeper ? [near, { opacity: 1, offset: .55 }, far] : [far, { opacity: 1, offset: .45 }, near], o); });
+    out.animate(deeper ? [{ backgroundColor: getComputedStyle(out).backgroundColor }, { backgroundColor: 'transparent' }] : [{ backgroundColor: 'transparent' }, { backgroundColor: getComputedStyle(out).backgroundColor }], { duration: T * .7, fill: 'both' }); const under = deeper ? next : old; for (const c of under.children) if (c.dataset.c) c.style.boxShadow = `0 0 0 60vmax ${c.dataset.c}`;      // (smaller for a moment: the sheet goes on past its rim)
+    [...under.children].forEach((c, k) => c.animate(deeper ? [{ transform: `scale(${.62 + k * .05})` }, { transform: 'none' }] : [{ transform: 'none' }, { transform: `scale(${.62 + k * .05})` }], { duration: T, easing: ease, fill: 'both' }));
+    return new Promise((ok) => { timer = setTimeout(() => { old.remove(); for (const c of next.children) c.style.boxShadow = ''; next.getAnimations({ subtree: true }).forEach((a) => a.cancel()); ok(); }, T + 30); }); }
+  return { el, show, redraw: () => last && show(last, null), get last() { return last; }, destroy() { clearTimeout(timer); el.remove(); } };
+}
+/** the colours a station's box is made of (for what lies on it) */
+export const tone = (theme, station) => { const [h, s] = WORLD[theme] || WORLD.general; return { h: h + HUES[(station + 8) % HUES.length], s }; };
