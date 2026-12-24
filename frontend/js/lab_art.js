@@ -1,7 +1,8 @@
-// THE PICTURES OF THE INTERACTIVE SUMMARY. The lecture's own ones: what Claude outlined on them, drawn over them and numbered for the second look (outlined). And the
+// THE PICTURES OF THE INTERACTIVE SUMMARY. The lecture's own ones: what Claude outlined on them, drawn to its true border (fitted) and numbered for the second look (outlined). And the
 // rare drawing, for what no picture shows: Claude draws it as shapes grouped by PART (claude-edition/lab.js asks for it, looks at it and corrects it);
 // here a drawing is (1) rebuilt from a short list of harmless shapes - nothing else of what was written survives, (2) looked at: which pixels each part really shows,
 // where its middle is, (3) turned into the picture Claude checks (each part numbered). The page (pages_lab.js) builds the drawing with the same `clean`.
+import { noInk, trueEdge } from './lab_edge.js';
 const NS = 'http://www.w3.org/2000/svg';
 export const W = 800, H = 600;
 const NUM = /^-?\d*\.?\d+$/, HEX = /^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i, PATH = /^[MmLlHhVvCcSsQqTtAaZz\d\s,.eE+-]+$/, PTS = /^[\d\s,.eE+-]+$/, TF = /^(?:\s*(?:translate|rotate|scale|matrix|skewX|skewY)\([-\d\s,.eE+]*\)\s*,?)+$/;
@@ -58,6 +59,10 @@ export async function sheets(items, most = 4) { const C = 4, R = 3, w = 380, h =
 const opened = async (blob, use) => { const url = URL.createObjectURL(blob); try { return await use(await new Promise((ok, no) => { const m = new Image(); m.onload = () => ok(m); m.onerror = () => no(new Error('picture')); m.src = url; })); } finally { URL.revokeObjectURL(url); } };
 /** a slide's picture: its width and height in px; null when this browser cannot read it */
 export const size = (blob) => opened(blob, (m) => ({ w: m.naturalWidth, h: m.naturalHeight })).catch(() => null);
+/** every outline of m.parts (the first `n` of them; the others are only not to be entered) drawn to the border the picture itself shows (lab_edge.js): in their order, on the same grid; null where one stays as Claude gave it. The page breathes between two */
+export const fitted = (blob, dim, m, n = m.parts.length) => opened(blob, async (img) => { const k = Math.min(1, 1500 / dim.w), w = Math.round(dim.w * k), h = Math.round(dim.h * k), span = ((m.fig ? m.fig[2] - m.fig[0] : 1000) * w) / 1000; const cv = canvas(w, h), g = cv.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.drawImage(img, 0, 0, w, h);
+  const px = noInk(g.getImageData(0, 0, w, h).data, w, h, Math.max(3, Math.round(span * .004))), lines = m.parts.map((p) => p.edge && p.edge.map(([x, y]) => [(x * w) / 1000, (y * h) / 1000])), out = []; const on = (v, all) => Math.max(0, Math.min(1000, Math.round((v * 10000) / all) / 10));
+  for (let i = 0; i < n; i++) { await new Promise((ok) => setTimeout(ok)); const e = trueEdge(px, w, h, lines, i, span); out.push(e && e.map(([x, y]) => [on(x, w), on(y, h)])); } return out; });
 const INKS = ['#e6004c', '#0a7d2c', '#1d4fd8', '#d35400', '#8e24aa', '#00707a', '#7a4a00', '#b00000', '#5b5bd6'];
 /** what Claude looks at a second time: the picture cut to its frame, every outline on it in a colour of its own with a yellow number inside (spots: where), and the way of what moves, with its arrowheads */
 export const outlined = (blob, dim, m, spots) => opened(blob, (img) => { const [x0, y0, x1, y1] = m.fig || [0, 0, 1000, 1000]; const sx = dim.w / 1000, sy = dim.h / 1000, w = (x1 - x0) * sx, hh = (y1 - y0) * sy, k = Math.min(1500 / w, 1100 / hh, 3); const cv = canvas(Math.round(w * k), Math.round(hh * k)), g = cv.getContext('2d'); const at = ([x, y]) => [(x - x0) * sx * k, (y - y0) * sy * k];
