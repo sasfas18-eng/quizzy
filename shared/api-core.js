@@ -793,7 +793,7 @@ function labMake(docId, want, fresh) {
     // the station the student is on, then the next ones; a station's words before its drawing, and that before the words of the stations far ahead
     const turn = (t) => { const n = lab.stations.length, ahead = t.i >= job.want ? t.i - job.want : n + (job.want - t.i); return ahead + (t.art ? 1.5 : 0); };
     const next = () => { if (!todo.length || job.error || hidden(docId)) return null; todo.sort((a, b) => turn(a) - turn(b)); return todo.shift(); };
-    const ctx = (st) => ({ title: d.title, slides: st.slides.map((p) => by.get(p)).filter(Boolean), images: null });
+    const ctx = (st) => ({ title: d.title, lang: lab.lang, slides: st.slides.map((p) => by.get(p)).filter(Boolean), images: null });
     /** the lecture's own pictures for a station, what it speaks of outlined on them (kept: marked once). null: none here. told: called with them as soon as their things are found */
     const mark = async (i, st, c, told) => { const kept = await getDoc(LD(docId, i)).catch(() => null); if (kept) return kept.data; const imgs = [], lim = sees && H.imageLimits ? await H.imageLimits().catch(() => null) : null; if (sees) for (const p of st.pics) { const k = docId + ':' + p, blob = await slideImgAsk(k).catch(() => null); if (blob) imgs.push({ page: p, blob, full: await slideImgGet(k).catch(() => null), most: lim && lim.maxCount, boxes: blob.boxes, bits: blob.bits, text: (by.get(p) || {}).text || '' }); }
       let g = null; if (imgs.length) { act(i, 'mark'); g = await E.makeLabPictures(low, c, st, imgs, await labEye(), (w) => act(i, w), told); } if (hidden(docId)) return null;
@@ -812,6 +812,8 @@ function labMake(docId, want, fresh) {
     await Promise.all([judged, ...Array.from({ length: 4 }, async () => { for (let t = next(); t; t = next()) await (t.art ? paint(t.i) : write(t.i)); })]);
   })().catch((e) => { job.error = labErr(e); }).finally(() => { LABJOBS.delete(docId); labSay(docId, { type: 'end', error: job.error, failed: job.failed }); });
   return job; }
+/** the language a lecture is given in, for a summary made before it was kept with it (by the first words of its slides) */
+const labLang = (d) => (E.arRatio((d.pages || []).map((p) => p.snippet || '').join('\n')) > .5 ? 'ar' : 'en');
 const labProg = async (docId) => (await getDoc(LP(docId)).catch(() => null)) || { kind: 'labpr', id: LP(docId), doc: docId, current: 0, seen: [], answers: {} };
 async function labRoute(docId, act, method, b, pl, i) {
   const d = await getDoc(K.doc(docId)); if (!d || hidden(docId)) return ER(404, 'not_found', 'الملف غير موجود.'); if (d.status !== 'ready') return ER(409, 'not_ready', 'الملف لم يكتمل بعد.');
@@ -819,7 +821,7 @@ async function labRoute(docId, act, method, b, pl, i) {
   if (act === 'image' && method === 'GET') { const blob = await slideImgGet(docId + ':' + i); return blob ? new Response(blob, { headers: { 'Content-Type': blob.type || 'image/jpeg' } }) : ER(404, 'not_found', 'لا صورة لهذه الشريحة على هذا الجهاز.'); }
   if (!act && method === 'GET') { const lab = await getDoc(LK(docId)).catch(() => null); const pictures = (await slideImgKeys(docId)).map((k) => +String(k).split(':').pop()); const job = LABJOBS.get(docId); const data = {}, art = {};
     if (lab) { const got = await getMany([...(lab.ready || []).map((k) => LS(docId, k)), ...(lab.drawn || []).map((k) => LD(docId, k))]); (lab.ready || []).forEach((k) => { const x = got[LS(docId, k)]; if (x) data[k] = x.data; }); (lab.drawn || []).forEach((k) => { const x = got[LD(docId, k)]; art[k] = x ? x.data : null; }); }
-    return J({ id: docId, title: d.title, pages: d.page_count, lab: lab && { v: lab.v || 1, title: lab.title, theme: lab.theme, stations: lab.stations.map(({ draw, ...x }) => ({ ...x, draw: !!draw })), eval: lab.eval || null, judging: !!lab.said }, data, art, progress: await labProg(docId), busy: !!job, pictures, restorable: d.kind_ !== 'ppt' && typeof indexedDB !== 'undefined' && !SIMGBUSY.has(docId), stage: job ? job.stage : null, doing: job ? Object.fromEntries(job.doing) : {}, failed: job ? job.failed : {}, ai }); }
+    return J({ id: docId, title: d.title, pages: d.page_count, lang: (lab && lab.lang) || labLang(d), lab: lab && { v: lab.v || 1, title: lab.title, theme: lab.theme, stations: lab.stations.map(({ draw, ...x }) => ({ ...x, draw: !!draw })), eval: lab.eval || null, judging: !!lab.said }, data, art, progress: await labProg(docId), busy: !!job, pictures, restorable: d.kind_ !== 'ppt' && typeof indexedDB !== 'undefined' && !SIMGBUSY.has(docId), stage: job ? job.stage : null, doing: job ? Object.fromEntries(job.doing) : {}, failed: job ? job.failed : {}, ai }); }
   if (act === 'progress' && method === 'PUT') return J(await serial(LP(docId), async () => { const p = await labProg(docId); if (Number.isInteger(b.current)) { p.current = b.current; p.seen = [...new Set([...(p.seen || []), b.current])]; }
     if (b.answer && Number.isInteger(b.answer.i) && Number.isInteger(b.answer.pick)) p.answers = { ...(p.answers || {}), [b.answer.i]: { pick: b.answer.pick, ok: b.answer.ok === true } }; if (b.clear === true) p.answers = {}; p.updated_at = nowS(); await putDoc(LP(docId), p); return p; }));
   if (!ai) return ER(503, 'no_ai', 'الملخص التفاعلي يحتاج Claude: افتح كويزي من داخل claude.ai ووافق على استخدامه.');
