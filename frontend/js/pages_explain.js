@@ -4,18 +4,12 @@
 // on. Where the student is, and what they marked, is kept; the next slide is prepared while they read this one; every explanation is kept once made.
 import { h, api, fill, toast, num, dirOf, typeset, errorBox, emptyState, modal } from './core.js';
 import { onLeave } from './main.js';
-import { explainPdf } from './sim_core.js';
+import { runs as cut } from './runs.js';
 
 const LEVELS = [['simple', 'ببساطة'], ['deep', 'بعمق'], ['exam', 'للاختبار']];
-// Arabic written around English terms: each English run kept whole, left to right, inside the Arabic sentence (its punctuation no longer scattered)
-const LATIN = /([A-Za-z][A-Za-z0-9 ()'’.,:;+\/%=-]*[A-Za-z0-9)%])/g;
-// A bracket belongs to the run it pairs with: «التأمل (introspection)» showed «((introspection» - the closing bracket went into the English run, the opening one
-// stayed Arabic, and the two pointed the same way. An English run keeps only brackets it opens AND closes («Ca(2+)»); one it closes without opening goes back to
-// the Arabic text, where the browser mirrors it with its pair.
-const unpaired = (s) => { let o = 0, c = 0; for (const ch of s) { if (ch === '(') o++; else if (ch === ')') c++; } return c > o; };
-const runs = (t) => String(t || '').split(LATIN).flatMap((part, i) => { if (!(i % 2)) return [part]; let tail = '';
-  while (part.endsWith(')') && unpaired(part)) { part = part.slice(0, -1).trimEnd(); tail = ')' + tail; }
-  return part ? [h('bdi', { dir: 'ltr' }, part), tail] : [tail]; });
+// Arabic written around English terms: each English run kept whole, left to right, inside the Arabic sentence (its punctuation no longer scattered; its brackets
+// stay a pair: «التأمل (introspection)» showed «((introspection»)
+const runs = (t) => cut(t).map((r) => (r.en ? h('bdi', { dir: 'ltr' }, r.t) : r.t));
 export const _mixed = (t) => { const d = document.createElement('div'); d.append(...[].concat(...[mixed(t)].flat(3)).filter((x) => x !== '' && x != null)); return d; };      // (tests)
 // a quotation «…» of the slide is one unit, in its own direction (its bullet left out); the rest, run by run
 const mixed = (t) => String(t || '').split(/(«[^»]*»)/).map((part) => { const q = part.match(/^«([^»]*)»$/); if (!q) return runs(part);
@@ -174,24 +168,22 @@ export async function explainPage(id) {
       h('form', { class: 'row', onsubmit: (e) => { e.preventDefault(); const q = input.value.trim(); if (!q) return; input.value = ''; ask(q); } }, input, h('button', { class: 'btn small primary', type: 'submit' }, 'اسأل')));
   }
 
-  // the whole lecture's explanation, for its PDF: every slide at this level (explained now where it was not yet), its picture (at most 1280 px wide) and
-  // where its lines are. prog(part done, 0..1, and what is being done). null when closed before it was ready
+  // the whole lecture's explanation, for its PDF: every slide at this level (explained now where it was not yet), its picture as it is kept on this device,
+  // where its lines are, and the lecture's own cover (its first page's lines). prog(part done, 0..1, and what is being done). null when closed before it was
+  // ready. free(): the pictures let go
   async function gather(lv, prog, isClosed) {
     const n = slides.length, xs = new Array(n).fill(null), imgs = new Array(n).fill(''), bxs = new Array(n).fill(null), figs = new Array(n).fill(false); let done = 0;
     const step = (what) => { done++; prog(done / (2 * n), what); };
-    const shrink = async (blob) => { const u = URL.createObjectURL(blob); try { const im = new Image(); im.src = u; await im.decode(); const k = Math.min(1, 1280 / (im.naturalWidth || 1280));
-      const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k)); const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
-      return c.toDataURL('image/jpeg', 0.72); } catch (_) { return ''; } finally { URL.revokeObjectURL(u); } };
     const lanes = async (task) => { let next = 0; await Promise.all([0, 1, 2].map(async () => { while (next < n && !isClosed()) { const i = next++; await task(i); } })); };
     await lanes(async (i) => { for (let a = 0; a < 2 && !xs[i]; a++) { try { xs[i] = await want(i, lv); } catch (_) { made.delete(keyOf(i, lv)); } } step(`يجهّز الشرح… ${num(Math.min(n, done + 1))} من ${num(n)}`); });
     if (isClosed()) return null;
     await lanes(async (i) => { const p = slides[i].page_no;
-      try { const r = await api('GET', `/api/explain/${id}/image/${p}`, undefined, { raw: true }); if (r.ok) imgs[i] = await shrink(await r.blob()); } catch (_) { /* that slide shown as text */ }
+      try { const r = await api('GET', `/api/explain/${id}/image/${p}`, undefined, { raw: true }); if (r.ok) imgs[i] = URL.createObjectURL(await r.blob()); } catch (_) { /* that slide has its words */ }
       try { const b = await api('GET', `/api/explain/${id}/boxes/${p}`); bxs[i] = (b && b.boxes) || []; figs[i] = !!(b && b.pic); } catch (_) { bxs[i] = []; } step('يجهّز صور الشرائح…'); });
-    if (isClosed()) return null;
+    const free = () => imgs.forEach((u) => { if (u) URL.revokeObjectURL(u); }); if (isClosed()) { free(); return null; }
+    let cover = []; try { cover = ((await api('GET', `/api/explain/${id}/boxes/1`)).boxes || []).map(([t, , y0, , y1]) => [t, y1 - y0]); } catch (_) { /* the file's name is its title */ }
     const pick = (x) => (x ? { idea: x.idea || '', points: (x.points || []).map((q) => ({ ar: q.ar || '', quote: q.quote || '', pic: !!q.pic })), terms: (x.terms || []).map((q) => ({ en: q.en || '', ar: q.ar || '' })), remember: x.remember || [] } : null);
-    return { v: 1, kind: 'explain', id: 'x' + Date.now().toString(36), title: data.title, level: lv, made: new Date().toISOString().slice(0, 10),
-      slides: slides.map((s, i) => ({ p: s.page_no, img: imgs[i], fig: figs[i], lines: linesOf(s), boxes: bxs[i] || [], x: pick(xs[i]) })) };
+    return { title: data.title, cover, part: data.kind !== 'pdf', free, slides: slides.map((s, i) => ({ p: s.page_no, img: imgs[i], fig: figs[i], lines: linesOf(s), boxes: bxs[i] || [], x: pick(xs[i]) })) };
   }
   const fileName = (ext) => `${String(data.title).replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Lecture'} - شرح.${ext}`;
   // a file to the device: through claude.ai's own save (it asks the viewer) where there is one, else the browser's download. true: saved
@@ -200,25 +192,22 @@ export async function explainPage(id) {
     if (downloads) { try { await downloads.save({ filename, data: blob }); return true; } catch (_) { return false; } }
     const url = URL.createObjectURL(blob), a = h('a', { href: url, download: filename }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 120000); return true;
   }
-  // THE EXPLANATION AS A PDF («📄 الشرح PDF»), at once: each slide one page, the slide as it is with this explanation written inside it, under its lines
-  // (sim_core: explainPdf, made on the device) - saved straight away, no other page. (It took the place of «شارك الشرح», the owner: the PDF is what is shared)
-  async function pdf(shared, saved, onp) {
-    const bytes = await explainPdf(shared, onp), filename = fileName('pdf');
-    if (await toDevice(new Blob([bytes], { type: 'application/pdf' }), filename)) fill(saved, h('div', { class: 'alert ok', id: 'xs-pdf-done' }, `تم حفظ «${filename}» (${(bytes.length / 1048576).toFixed(1)} ميقا).`));
-    return bytes;
-  }
+  // THE EXPLANATION AS A PDF («📄 الشرح PDF»), at once: a file of كويزي's own design (explain_pdf.js, loaded when it is asked for, made on the device) - the
+  // lecture's title, each slide one page with this explanation, an ending - saved straight away, no other page. (It took the place of «شارك الشرح», the owner:
+  // the PDF is what is shared; then of the slide's picture with the explanation written on it: a page made for the explanation)
   async function pdfNow() {
-    const lv = level, msg = h('p', { class: 'muted', id: 'xp-msg' }, 'يجهّز شرح كل الشرائح…'), bar = h('div', { style: 'width:0%' }), saved = h('div', { id: 'xp-out' }); let closed = false;
-    modal((close) => h('div', {}, h('h2', {}, '📄 الشرح PDF'), h('p', { class: 'muted' }, 'كل شريحة صفحة، وشرحها مكتوب داخلها تحت أسطرها.'), msg, h('div', { class: 'progress' }, bar), saved,
+    const lv = level, msg = h('p', { class: 'muted', id: 'xp-msg' }, 'يجهّز شرح كل الشرائح…'), bar = h('div', { style: 'width:0%' }), saved = h('div', { id: 'xp-out' }); let closed = false, bytes = null;
+    modal((close) => h('div', {}, h('h2', {}, '📄 الشرح PDF'), h('p', { class: 'muted' }, 'كل شريحة في صفحة، وشرحها بجانبها.'), msg, h('div', { class: 'progress' }, bar), saved,
       h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:.8rem' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => { closed = true; close(); } }, 'إغلاق'))));
-    const shared = await gather(lv, (f, what) => { bar.style.width = Math.round(70 * f) + '%'; msg.textContent = what; }, () => closed); if (!shared) return;
-    const missing = shared.slides.filter((s) => !s.x).length;
-    const run = async () => { msg.textContent = 'يرسم الشرائح…';
-      try { await pdf(shared, saved, (k, of) => { bar.style.width = Math.round(70 + (30 * k) / of) + '%'; msg.textContent = `يرسم الشرائح… ${Math.round((100 * k) / of)}%`; });
-        bar.style.width = '100%'; msg.textContent = `جاهز: ${num(shared.slides.length)} شريحة${missing ? ` (${num(missing)} بدون شرح — ما تيسّر شرحها)` : ''}`;
-        if (!saved.firstChild) fill(saved, h('button', { class: 'btn primary', type: 'button', id: 'xp-again', onclick: run }, '⬇ نزّل الـPDF')); }
-      catch (e) { msg.textContent = 'تعذّر صنع الـPDF على هذا الجهاز.'; } };
-    if (!closed) await run();
+    const all = await gather(lv, (f, what) => { bar.style.width = Math.round(70 * f) + '%'; msg.textContent = what; }, () => closed); if (!all) return;
+    const missing = all.slides.filter((s) => !s.x).length, filename = fileName('pdf');
+    const save = async () => { if (await toDevice(new Blob([bytes], { type: 'application/pdf' }), filename)) fill(saved, h('div', { class: 'alert ok', id: 'xs-pdf-done' }, `تم حفظ «${filename}» (${(bytes.length / 1048576).toFixed(1)} ميقا).`));
+      else fill(saved, h('button', { class: 'btn primary', type: 'button', id: 'xp-again', onclick: save }, '⬇ نزّل الـPDF')); };
+    msg.textContent = 'يرسم الشرائح…';
+    try { const { explainBook } = await import('./explain_pdf.js');
+      bytes = await explainBook(all, (k, of) => { bar.style.width = Math.round(70 + (30 * k) / of) + '%'; msg.textContent = `يرسم الشرائح… ${Math.round((100 * k) / of)}%`; });
+      bar.style.width = '100%'; msg.textContent = `جاهز: ${num(all.slides.length)} شريحة${missing ? ` (${num(missing)} بدون شرح — ما تيسّر شرحها)` : ''}`; if (!closed) await save(); }
+    catch (e) { msg.textContent = 'تعذّر صنع الـPDF على هذا الجهاز.'; } finally { all.free(); }
   }
   function drawEnd() {
     fill(expBox, h('div', { class: 'xend' }, h('div', { style: 'font-size:2.2rem' }, '🎉'), h('h2', {}, 'أنهيت شرح المحاضرة'),
