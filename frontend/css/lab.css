@@ -179,7 +179,7 @@ html[dir=ltr] :is(.qb .ico,.qrefs .ico){transform:scaleX(-1)}
 .qcard .lcmp td{background:var(--card-2)}.qcard .lcmp .g td{background:none}
 .qlast{margin-top:1.4rem;border-top:1px solid var(--line);padding-top:1rem}.qlast li{margin:.45rem 0;line-height:1.75}.qwhy{color:var(--ink-2)}
 .qtool{overflow-x:auto}.qtool>:first-child{margin-top:0}
-.qj :focus-visible{outline:3px solid var(--mark);outline-offset:2px}.qsheetcard :focus-visible,.qcard :focus-visible{outline-color:var(--ring)}
+.qj :focus-visible{outline:3px solid var(--mark);outline-offset:2px}.qsheetcard :focus-visible,.qcard :focus-visible{outline-color:var(--ring)}.qj :is(h1,h2,.lfb,.qstory)[tabindex="-1"]:focus-visible{outline:none}/* focused by the page for a screen reader, nothing to press: no ring around a title */
 @media(min-width:1150px){.qj[data-view=board] .qpane{grid-template-columns:minmax(0,27rem) minmax(0,1fr)}.qj{--pad:1.1rem}}
 /* a phone, or a narrow half of the screen: the drawing above, the words below it */
 @media(max-width:760px),(max-aspect-ratio:9/10){.qj[data-view=board] .qpane{grid-template:minmax(0,44%) minmax(0,1fr)/minmax(0,1fr)}.qboardbox{grid-area:1/1;padding:.7rem 1.1rem 2.5rem}.qstory{grid-area:2/1;padding:.7rem max(.8rem,calc(50% - 20rem)) 30vh}.qtools{bottom:.1rem}.qmade{display:none}.lab .qtoolb{min-height:36px;padding:.1rem .8rem}.qj.bigpic[data-view=board] .qboardbox{grid-row:1/-1}.bigpic .qmade{display:block;bottom:2.6rem}}
