@@ -1,4 +1,5 @@
-// THE DRAWINGS OF THE INTERACTIVE SUMMARY. Claude draws a station's picture as shapes grouped by PART (claude-edition/lab.js asks for it, looks at it and corrects it);
+// THE PICTURES OF THE INTERACTIVE SUMMARY. The lecture's own ones: what Claude outlined on them, drawn over them and numbered for the second look (outlined). And the
+// rare drawing, for what no picture shows: Claude draws it as shapes grouped by PART (claude-edition/lab.js asks for it, looks at it and corrects it);
 // here a drawing is (1) rebuilt from a short list of harmless shapes - nothing else of what was written survives, (2) looked at: which pixels each part really shows,
 // where its middle is, (3) turned into the picture Claude checks (each part numbered). The page (pages_lab.js) builds the drawing with the same `clean`.
 const NS = 'http://www.w3.org/2000/svg';
@@ -53,3 +54,15 @@ export async function sheets(items, most = 4) { const C = 4, R = 3, w = 380, h =
     for (const [i, it] of part.entries()) { const url = URL.createObjectURL(it.blob); try { const img = await new Promise((ok, no) => { const m = new Image(); m.onload = () => ok(m); m.onerror = no; m.src = url; }); const k = Math.min((w - 10) / img.width, (h - 6) / img.height), x = (i % C) * w, y = Math.floor(i / C) * (h + 30); g.fillStyle = '#111'; g.font = '700 20px Arial'; g.fillText('SLIDE ' + it.page, x + 8, y + 22); g.drawImage(img, x + 5, y + 30, img.width * k, img.height * k); g.strokeStyle = '#999'; g.strokeRect(x + 5, y + 30, img.width * k, img.height * k); n++; } catch { /* a picture this browser cannot read */ } finally { URL.revokeObjectURL(url); } }
     if (n) out.push(await new Promise((ok) => cv.toBlob(ok, 'image/jpeg', .82))); }
   return out.filter(Boolean); }
+
+const opened = async (blob, use) => { const url = URL.createObjectURL(blob); try { return await use(await new Promise((ok, no) => { const m = new Image(); m.onload = () => ok(m); m.onerror = () => no(new Error('picture')); m.src = url; })); } finally { URL.revokeObjectURL(url); } };
+/** a slide's picture: its width and height in px; null when this browser cannot read it */
+export const size = (blob) => opened(blob, (m) => ({ w: m.naturalWidth, h: m.naturalHeight })).catch(() => null);
+const INKS = ['#e6004c', '#0a7d2c', '#1d4fd8', '#d35400', '#8e24aa', '#00707a', '#7a4a00', '#b00000', '#5b5bd6'];
+/** what Claude looks at a second time: the picture cut to its frame, every outline on it in a colour of its own with a yellow number inside (spots: where), and the way of what moves, with its arrowheads */
+export const outlined = (blob, dim, m, spots) => opened(blob, (img) => { const [x0, y0, x1, y1] = m.fig || [0, 0, 1000, 1000]; const sx = dim.w / 1000, sy = dim.h / 1000, w = (x1 - x0) * sx, hh = (y1 - y0) * sy, k = Math.min(1500 / w, 1100 / hh, 3); const cv = canvas(Math.round(w * k), Math.round(hh * k)), g = cv.getContext('2d'); const at = ([x, y]) => [(x - x0) * sx * k, (y - y0) * sy * k];
+  g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(img, x0 * sx, y0 * sy, w, hh, 0, 0, cv.width, cv.height); g.lineJoin = g.lineCap = 'round'; const line = (pts, close) => { g.beginPath(); pts.map(at).forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); if (close) g.closePath(); };
+  m.parts.forEach((p, i) => { line(p.edge, true); g.strokeStyle = 'rgba(255,255,255,.8)'; g.lineWidth = 6; g.stroke(); g.strokeStyle = INKS[i % INKS.length]; g.lineWidth = 3.2; g.stroke(); });
+  if (m.flow) { line(m.flow.path); g.strokeStyle = '#ff00c8'; g.lineWidth = 4; g.stroke(); const l = m.flow.path.map(at); g.fillStyle = '#ff00c8'; for (let i = 1; i < l.length; i++) { const [ax, ay] = l[i - 1], [x, y] = l[i], a = Math.atan2(y - ay, x - ax); if (i < l.length - 1 && i % 2) continue; g.beginPath(); g.moveTo(x + 6 * Math.cos(a), y + 6 * Math.sin(a)); for (const d of [2.6, -2.6]) g.lineTo(x + 17 * Math.cos(a + d), y + 17 * Math.sin(a + d)); g.closePath(); g.fill(); } }
+  m.parts.forEach((p, i) => { const [x, y] = at(spots[i]); g.beginPath(); g.arc(x, y, 12, 0, Math.PI * 2); g.fillStyle = '#ffe100'; g.fill(); g.strokeStyle = INKS[i % INKS.length]; g.lineWidth = 3; g.stroke(); g.fillStyle = '#111'; g.font = '700 15px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(i + 1), x, y + 1); });
+  return new Promise((ok) => cv.toBlob(ok, 'image/jpeg', .88)); });

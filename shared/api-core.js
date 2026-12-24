@@ -307,6 +307,8 @@ async function extractPdf(buf, name) {
     const pg = await pdf.getPage(i); const tc = await pg.getTextContent();
     // visual lines with their geometry, then back into sentences (E.reflowLines): a sentence cut at every line end made half-sentence questions
     const lines = []; let cur = null;
+    // THE PIECES OF A LINE: names printed round a picture share a height and so come as one line («Ampulla Isthmus Fundus»); each piece that stands apart from the one before it keeps its own place
+    const piece = (l, str, x, w, hgt) => { const b = l.bits[l.bits.length - 1]; if (!str.trim()) { if (b) b.t += ' '; return; } const gap = !b ? 0 : x >= b.x1 - 1 ? x - b.x1 : b.x0 - (x + w); if (b && gap <= 1.2 * hgt && gap > -0.6 * hgt) { b.t += str; b.x0 = Math.min(b.x0, x); b.x1 = Math.max(b.x1, x + w); } else l.bits.push({ t: str, x0: x, x1: x + w }); };
     // A RAISED OR LOWERED FIGURE («Ca²⁺», «CO₂») is part of its line: read as a line of its own it broke the sentence on the slide in three («Ca» / «2+» / «active
     // transport…», shown «+2» in an Arabic page). A short run of digits / signs, smaller than the line, beside its end, up or down by less than the line height,
     // is written as superscript / subscript characters into that line.
@@ -315,7 +317,7 @@ async function extractPdf(buf, name) {
     const attach = (l, it, x, y, w, hgt) => { const s = it.str.trim(); const ord = /^(st|nd|rd|th)$/i.test(s) && /\d$/.test(l ? l.text.trimEnd() : '');
       if (!l || !(ord || /^[0-9+\-−]{1,4}$/.test(s)) || !(hgt > 0 && l.h > 0 && hgt < 0.85 * l.h) || x < l.x0 - 1 || x > l.x1 + 1.5 * l.h) return false;
       const dy = y - l.y; const up = dy > 0.15 * l.h && dy < 0.8 * l.h, down = dy < -0.08 * l.h && dy > -0.55 * l.h; if (!up && !down) return false;
-      if (ord) { if (!up) return false; l.text = l.text.trimEnd() + s; } else l.text += [...s].map((ch) => (up ? SUPS : SUBS)[ch] || ch).join(''); l.x1 = Math.max(l.x1, x + w); return true; };
+      const add = ord ? s : [...s].map((ch) => (up ? SUPS : SUBS)[ch] || ch).join(''); if (ord) { if (!up) return false; l.text = l.text.trimEnd() + s; } else l.text += add; l.x1 = Math.max(l.x1, x + w); piece(l, add, x, w, l.h); return true; };
     let raised = false;      // the item before was a raised / lowered figure: the empty «end of line» the reader puts after it does not end the sentence
     for (const it of tc.items) { const t = it.transform || [1, 0, 0, 1, 0, 0], x = t[4], y = t[5], w = it.width || 0, hgt = Math.hypot(t[2], t[3]) || it.height || 0;
       if (raised && !it.str.trim()) { if (it.str && cur) cur.text += ' '; continue; }
@@ -323,14 +325,15 @@ async function extractPdf(buf, name) {
       raised = false;
       if (cur && Math.abs(y - cur.y) > 3) { if (attach(cur, it, x, y, w, hgt)) { raised = true; continue; } lines.push(cur); cur = null; }
       if (!cur && lines.length && attach(lines[lines.length - 1], it, x, y, w, hgt)) { cur = lines.pop(); raised = true; continue; }      // (the line before it had ended: it goes on)
-      if (!cur) cur = { text: '', x0: Infinity, x1: -Infinity, y, h: 0 };
-      cur.text += it.str; if (it.str.trim()) { cur.x0 = Math.min(cur.x0, x); cur.x1 = Math.max(cur.x1, x + w); cur.h = Math.max(cur.h, hgt); }
+      if (!cur) cur = { text: '', x0: Infinity, x1: -Infinity, y, h: 0, bits: [] };
+      cur.text += it.str; piece(cur, it.str, x, w, hgt); if (it.str.trim()) { cur.x0 = Math.min(cur.x0, x); cur.x1 = Math.max(cur.x1, x + w); cur.h = Math.max(cur.h, hgt); }
       if (it.hasEOL) { lines.push(cur); cur = null; } }
     if (cur) lines.push(cur);
     // where each line is on the page (0-1 of its width / height, top-left origin): the explanation lights it up on the slide's picture
     let boxes = []; try { const vp = pg.getViewport({ scale: 1 }); const r = (v) => Math.round(Math.max(0, Math.min(1, v)) * 1000) / 1000;
       boxes = lines.filter((l) => l.text.trim() && l.x0 !== Infinity).slice(0, 80).map((l) => { const a = vp.convertToViewportPoint(l.x0, l.y + l.h * 0.85), z = vp.convertToViewportPoint(l.x1, l.y - l.h * 0.25);
-        return [l.text.trim().slice(0, 200), r(Math.min(a[0], z[0]) / vp.width), r(Math.min(a[1], z[1]) / vp.height), r(Math.max(a[0], z[0]) / vp.width), r(Math.max(a[1], z[1]) / vp.height)]; }); } catch (_) { boxes = []; }
+        const px = (x) => r(vp.convertToViewportPoint(x, l.y)[0] / vp.width), bits = l.bits.length > 1 && !vp.rotation ? [l.bits.slice(0, 20).map((b) => [b.t.replace(/\s+/g, ' ').trim().slice(0, 120), px(b.x0), px(b.x1)])] : [];      // (its pieces, when it has more than one: [words, x0, x1])
+        return [l.text.trim().slice(0, 200), r(Math.min(a[0], z[0]) / vp.width), r(Math.min(a[1], z[1]) / vp.height), r(Math.max(a[0], z[0]) / vp.width), r(Math.max(a[1], z[1]) / vp.height), ...bits]; }); } catch (_) { boxes = []; }
     const reordered = byPlace(lines);
     const text = E.reflowLines((reordered || lines).filter((l) => l.text.trim()).map((l) => (l.x0 === Infinity ? { ...l, x0: 0, x1: 0 } : l)));
     let images = 0, frac = 0; try { const ops = await pg.getOperatorList(); const O = lib.OPS, PAINT = new Set([O.paintImageXObject, O.paintInlineImageXObject, O.paintJpegXObject].filter((x) => x != null));
@@ -346,14 +349,17 @@ async function extractPdf(buf, name) {
   }
   await ocrScanned(pdf, pages, name);
   // the figure reader sees the whole slide, as the student does (its labels where they point)
-  Object.defineProperty(pages, 'figureImages', { value: async (no) => { const page = await pdf.getPage(no); const vp1 = page.getViewport({ scale: 1 }); const vp = page.getViewport({ scale: Math.max(1, Math.min(2.5, 1400 / vp1.width)) });
+  Object.defineProperty(pages, 'figureImages', { value: async (no, sharp) => { const page = await pdf.getPage(no); const vp1 = page.getViewport({ scale: 1 }); const vp = page.getViewport({ scale: sharp ? Math.max(1, Math.min(3.5, SHARP / vp1.width)) : Math.max(1, Math.min(2.5, ASKED / vp1.width)) });
     const c = document.createElement('canvas'); c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height); const cx = c.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, c.width, c.height);
     await page.render({ canvasContext: cx, viewport: vp }).promise; const b = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85)); return b ? [b] : []; } });
   return pages;
 }
-/** a picture of a deck as a JPEG Claude can read (at most 1600 px a side; a picture too small to carry labels, or of a kind the browser cannot draw - EMF, WMF - is none) */
-async function asJpeg(blob) { try { const bmp = await createImageBitmap(blob); if (Math.min(bmp.width, bmp.height) < 120) return null; const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
-  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k); const cx = c.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, c.width, c.height); cx.drawImage(bmp, 0, 0, c.width, c.height);
+// how wide a slide's picture is: as Claude is shown it, and as the student sees it when the slide carries a picture (an iPad has two dots to a pixel, and the summary brings a part of the
+// picture near: at Claude's width it was soft; measured, a slide takes a third more time to keep)
+const ASKED = 1400, SHARP = 2000;
+/** a picture of a deck as a JPEG (at most `most` px a side; a picture too small to carry labels, or of a kind the browser cannot draw - EMF, WMF - is none). cut: what the lecturer cropped away in PowerPoint (left, top, right, bottom, in shares): the slide does not show it, nor do we */
+async function asJpeg(blob, most = 1600, cut = [0, 0, 0, 0]) { try { const bmp = await createImageBitmap(blob); const sx = bmp.width * cut[0], sy = bmp.height * cut[1], w = bmp.width - sx - bmp.width * cut[2], h = bmp.height - sy - bmp.height * cut[3]; if (!(Math.min(w, h) >= 120)) return null; const k = Math.min(1, most / Math.max(w, h));
+  const c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k); const cx = c.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, c.width, c.height); cx.drawImage(bmp, sx, sy, w, h, 0, 0, c.width, c.height);
   return await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85)); } catch { return null; } }
 /* A NUMBERED LIST OF A DECK (PowerPoint's «Numbering»: <a:buAutoNum type="alphaUcPeriod"/>) draws its numbers - they are not in the slide's text. Read without them,
  * a lecturer's question lost its «A.» … «D.» (no option the quiz could find), the steps of a procedure their order, and «a)» / «b)» their parts. Written as the slide
@@ -405,11 +411,12 @@ async function extractPptx(buf) {
     try { const relsName = names[i].replace(/slides\/(slide\d+\.xml)$/, 'slides/_rels/$1.rels'); const rels = zip.files[relsName] ? await zip.files[relsName].async('string') : ''; const list = [];
       for (const pic of xml.getElementsByTagName('p:pic')) { const ext = pic.getElementsByTagName('a:ext')[0], blip = pic.getElementsByTagName('a:blip')[0]; if (!ext || !blip) continue;
         const f = (+ext.getAttribute('cx') || 0) * (+ext.getAttribute('cy') || 0) / slideArea; const id = blip.getAttribute('r:embed'); const m = id && rels.match(new RegExp(`<Relationship\\b[^>]*\\bId="${id}"[^>]*>`)); const t = m && (m[0].match(/\bTarget="([^"]+)"/) || [])[1];
-        if (t) list.push({ file: 'ppt/' + t.replace(/^(\.\.\/)+/, '').replace(/^\/?ppt\//, ''), frac: Math.min(1, f) }); }
+        const sr = pic.getElementsByTagName('a:srcRect')[0], cut = ['l', 't', 'r', 'b'].map((a) => Math.max(0, Math.min(.95, (+((sr && sr.getAttribute(a)) || 0) || 0) / 100000)));
+        if (t) list.push({ file: 'ppt/' + t.replace(/^(\.\.\/)+/, '').replace(/^\/?ppt\//, ''), frac: Math.min(1, f), ...(cut.some((v) => v) ? { cut } : {}) }); }
       list.sort((a, b) => b.frac - a.frac); frac = list.length ? list[0].frac : 0; pics[i + 1] = list.filter((x) => x.frac >= 0.06).slice(0, 2); } catch (_) { /* a broken part: no picture read */ }
     pages.push({ page_no: i + 1, text: clean([...new Set(paras.length ? paras : [])].length === paras.length ? paras.join('\n') : paras.join('\n')), image_count: images, fig_frac: Math.round(frac * 1000) / 1000 });
   }
-  Object.defineProperty(pages, 'figureImages', { value: async (no) => { const out = []; for (const x of pics[no] || []) { const z = zip.files[x.file]; if (!z) continue; const j = await asJpeg(await z.async('blob')); if (j) out.push(j); } return out; } });
+  Object.defineProperty(pages, 'figureImages', { value: async (no, sharp) => { const out = []; for (const x of pics[no] || []) { const z = zip.files[x.file]; if (!z) continue; const j = await asJpeg(await z.async('blob'), sharp ? SHARP : 1600, x.cut); if (j) out.push(j); } return out; } });
   return pages;
 }
 // ---- PowerPoint 97-2003 (.ppt): an OLE compound file holding the "PowerPoint Document" stream of binary records. The slides' text is read in
@@ -599,12 +606,15 @@ async function simgDo(mode, fn, again = true) { const db = await simg();
   catch (e) { if (again && simgLost(e)) { if (SIMG) { const cur = await SIMG.catch(() => null); if (cur === db) SIMG = null; } return simgDo(mode, fn, false); } throw e; } }
 // kept as BYTES, not as a Blob: Safari (iPhone) keeps a Blob in IndexedDB and later cannot read it back - the slide no longer showed and Claude refused it
 // (image_rejected); an older entry kept as a Blob is read once and rewritten as bytes
-const slideImgPut = async (k, blob, pic, boxes) => { try { const buf = await blob.arrayBuffer(); if (buf.byteLength) await simgDo('readwrite', (st) => st.put({ type: blob.type || 'image/jpeg', buf, pic: pic !== false, ...(boxes && boxes.length ? { boxes } : {}) }, k)); } catch (_) { /* no room: the text is shown */ } };
+const slideImgPut = async (k, blob, pic, boxes) => { try { const buf = await blob.arrayBuffer(); if (buf.byteLength) await simgDo('readwrite', (st) => st.put({ type: blob.type || 'image/jpeg', buf, pic: pic !== false, ...(boxes && boxes.length ? { boxes, bits: 1 } : {}) }, k)); } catch (_) { /* no room: the text is shown */ } };      // (bits: its lines are kept with their pieces)
 async function slideImgGet(k) { const v = await simgDo('readonly', (st) => st.get(k)).catch(() => null); if (!v) return null;
   let b = null; try { const buf = v instanceof Blob ? await v.arrayBuffer() : v.buf; if (buf && buf.byteLength) b = new Blob([buf], { type: v.type || 'image/jpeg' }); } catch (_) { b = null; }
   if (!b) { simgDo('readwrite', (st) => st.delete(k)).catch(() => {}); return null; }      // its bytes are gone (only a new upload of the file brings the slide back)
-  b.pic = v instanceof Blob || v.pic !== false; b.boxes = (!(v instanceof Blob) && v.boxes) || null;      // pic: the slide carries a picture (Claude is shown it); a slide of text only is shown to the student, its text is what Claude reads
+  b.pic = v instanceof Blob || v.pic !== false; b.boxes = (!(v instanceof Blob) && v.boxes) || null; b.bits = v.bits === 1;      // pic: the slide carries a picture (Claude is shown it); a slide of text only is shown to the student, its text is what Claude reads
   if (v instanceof Blob) slideImgPut(k, b, true); return b; }
+/** a slide's picture as Claude is shown it: no wider than it was read at (the student's is sharper; what is sent stays as light as it was) */
+async function slideImgAsk(k) { const b = await slideImgGet(k); if (!b || typeof createImageBitmap === 'undefined') return b; try { const bmp = await createImageBitmap(b), w = bmp.width; if (w <= 1600) { bmp.close(); return b; } const c = document.createElement('canvas'); c.width = ASKED; c.height = Math.round(bmp.height * ASKED / w); c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height); bmp.close();
+  const s = await new Promise((r) => c.toBlob(r, 'image/jpeg', .85)); return s ? Object.assign(s, { pic: b.pic, boxes: b.boxes, bits: b.bits }) : b; } catch (_) { return b; } }
 const slideImgKeys = (doc) => simgDo('readonly', (st) => st.getAllKeys(IDBKeyRange.bound(doc + ':', doc + ':\uffff'))).catch(() => []);
 const slideImgDrop = (doc) => simgDo('readwrite', (st) => st.delete(IDBKeyRange.bound(doc + ':', doc + ':\uffff'))).catch(() => {});
 // EVERY slide is kept as it looks (a PDF page is rendered whole; a PowerPoint slide has no renderer here, so its picture is kept when it has one), in order;
@@ -625,7 +635,7 @@ const SIMGJOBS = new Map(), SIMGBUSY = new Set(), SIMGPEND = new Map();      // 
 async function keepSlideImages(id, pages, kind) { if (typeof indexedDB === 'undefined' || !pages.figureImages) return; askPersist();
   const picOf = (x) => (x.fig_frac || 0) >= FIG_MIN_FRAC || x.fig_mode === 'layout' || !!x.laid_out;      // (laid_out: boxes / a table read by place - Claude takes their arrangement from the picture)
   const keep = async (list) => { for (const p of list) { if (GONE.has(id)) return;
-    try { const [b] = await pages.figureImages(p.page_no); if (b) await slideImgPut(id + ':' + p.page_no, b, picOf(p), kind === 'pdf' ? p.boxes : null); } catch (_) { /* that slide shows its text */ }
+    try { const [b] = await pages.figureImages(p.page_no, picOf(p)); if (b) await slideImgPut(id + ':' + p.page_no, b, picOf(p), kind === 'pdf' ? p.boxes : null); } catch (_) { /* that slide shows its text */ }
     const pend = SIMGPEND.get(id); if (pend) pend.delete(p.page_no); } };
   const all = pages.filter((x) => kind === 'pdf' || picOf(x)).slice(0, SLIDE_IMG_MAX);
   SIMGBUSY.add(id); SIMGPEND.set(id, new Map(all.map((x) => [x.page_no, picOf(x)])));
@@ -697,7 +707,7 @@ async function explainRoute(docId, act, method, b, pl) {
   const readyAt = async (lv) => [...new Set((await xcOnce()).filter((x) => x.level === lv && smartX(x.data)).map((x) => x.page))];
   if (!act) { if (typeof indexedDB !== 'undefined') askPersist(); const p0 = await prog(); return J({ id: d.id, title: d.title, slides: slides.map((x) => (have.has(x.page_no) ? { ...x, img: true } : x)), restorable: d.kind_ !== 'ppt' && typeof indexedDB !== 'undefined' && !SIMGBUSY.has(docId), progress: p0, ready: await readyAt(p0.level || 'simple'), ai: !!(pl.aiAvailable && llm && E.makeExplain) }); }
   if (act === 'partial' && method === 'GET') return J(XPART.get(docId + '|' + (+b.page) + '|' + (XLEVELS.includes(b.level) ? b.level : 'simple')) || null);
-  if (act === 'boxes' && method === 'GET') { const blob = await slideImgGet(docId + ':' + (+b.page)); return J({ boxes: (blob && blob.boxes) || [], pic: !!(blob && blob.pic) }); }      // where each line of the slide is on its picture (pic: the picture is a figure or a table, not only the slide's text)
+  if (act === 'boxes' && method === 'GET') { const blob = await slideImgGet(docId + ':' + (+b.page)); return J({ boxes: ((blob && blob.boxes) || []).map((b) => b.slice(0, 5)), pic: !!(blob && blob.pic) }); }      // where each line of the slide is on its picture (pic: the picture is a figure or a table, not only the slide's text)
   if (act === 'image' && method === 'GET') { const blob = await slideImgGet(docId + ':' + (+b.page)); return blob ? new Response(blob, { headers: { 'Content-Type': blob.type || 'image/jpeg' } }) : ER(404, 'not_found', 'لا صورة لهذه الشريحة على هذا الجهاز.'); }
   const i = act === 'prepare' ? 0 : slides.findIndex((x) => x.page_no === +b.page); if (i < 0) return ER(404, 'not_found', 'الشريحة غير موجودة.');
   if (!pl.aiAvailable || !llm || !E.makeExplain) return ER(503, 'no_ai', 'الشرح يحتاج Claude: افتح كويزي من داخل claude.ai ووافق على استخدامه.');
@@ -708,7 +718,7 @@ async function explainRoute(docId, act, method, b, pl) {
     const pk = docId + '|' + level; if (!XPREP.has(pk)) { const xlow = Object.create(llm); xlow.json = (t, sy, pr, o) => llm.json(t, sy, pr, { ...(o || {}), low: true });      // (prepared in the background: after the quiz being made, if one is - see `low` in host.js)
       const seen = H.figuresReady ? await H.figuresReady().catch(() => false) : false; const done = new Set(ready); const from = Math.max(0, Math.min(slides.length - 1, +b.from || 0));
       const order = [...slides.keys()].map((k) => (from + 1 + k) % slides.length).filter((k) => k !== from && !done.has(slides[k].page_no));
-      const job = (async () => { const cs = []; for (const k of order) { const c = ctxAt(k); if (seen && have.has(c.page_no)) { const img = await slideImgGet(docId + ':' + c.page_no); if (img && (img.pic || scattered(c.text))) c.images = [img]; } const key = XC(docId, c.page_no, level, c.text + (c.images ? '|seen' : '')); if (!XBUSY.has(key)) cs.push([c, key]); }
+      const job = (async () => { const cs = []; for (const k of order) { const c = ctxAt(k); if (seen && have.has(c.page_no)) { const img = await slideImgAsk(docId + ':' + c.page_no); if (img && (img.pic || scattered(c.text))) c.images = [img]; } const key = XC(docId, c.page_no, level, c.text + (c.images ? '|seen' : '')); if (!XBUSY.has(key)) cs.push([c, key]); }
         // the two slides right after the one on screen are asked ALONE and shown as they are written (the student reaches them first: never behind a request
         // for several slides); the rest two to a request (a short answer each), at most three side by side, the slide on screen always ahead of them
         const lim = H.imageLimits ? await H.imageLimits().catch(() => null) : null; const per = Math.max(1, Math.min(2, (lim && lim.maxCount) || 2));
@@ -723,7 +733,7 @@ async function explainRoute(docId, act, method, b, pl) {
       XPREP.set(pk, job); }
     return J({ started: true, ready }); }
   const c = ctxAt(i);
-  if (act === 'slide') { const img = await slideImgGet(docId + ':' + c.page_no); if (img && (img.pic || scattered(c.text)) && H.figuresReady && (await H.figuresReady().catch(() => false))) c.images = [img]; }      // Claude sees the slide as it looks
+  if (act === 'slide') { const img = await slideImgAsk(docId + ':' + c.page_no); if (img && (img.pic || scattered(c.text)) && H.figuresReady && (await H.figuresReady().catch(() => false))) c.images = [img]; }      // Claude sees the slide as it looks
   if (act === 'ask' && method === 'POST') { try { const ar = await E.makeSlideAnswer(llm, c, b.q, b.history, b.selection); return J(ar ? { ar } : { ar: null }); } catch (e) { return ER(e && e.code === 'quota' ? 429 : 502, (e && e.code) || 'ask_failed', (e && e.message) || String(e)); } }
   if (act === 'slide' && method === 'POST') { const level = XLEVELS.includes(b.level) ? b.level : 'simple'; const key = XC(docId, c.page_no, level, c.text + (c.images ? '|seen' : ''));
     if (!b.refresh) { const hit = await getDoc(key).catch(() => null); if (hit && smartX(hit.data)) return J({ page: c.page_no, level, ...hit.data, kept: true });
@@ -742,24 +752,29 @@ async function explainRoute(docId, act, method, b, pl) {
 }
 /* ---- THE INTERACTIVE SUMMARY («الملخص التفاعلي», #/lab/<file>): the lecture as a short walk of stations (lab.js: planned, written, checked and read a second time),
  * made ONCE and kept: the plan in one document, each station and each drawing in its own the moment it is sound - so leaving, a reload or a used-up quota loses
- * nothing, and what is missing goes on from there. The agent reads the lecture and sees its slides' pictures (where this device keeps them), judges it, plans it, writes
- * the stations and draws those that must be seen, looking at each drawing before it is kept (frontend/js/lab_art.js). The stations are written side by side, the one the student opened first. Where they are, what they saw and what they answered is kept. */
+ * nothing, and what is missing goes on from there. The agent reads the lecture and sees its slides' pictures (where this device keeps them), judges it, plans it, finds
+ * and outlines what a station speaks of on the lecture's own pictures, and writes the stations. The pictures themselves stay on the device: what is kept in the account
+ * is where things are on them. The stations are written side by side, the one the student opened first. Where they are, what they saw and what they answered is kept. */
 const LK = (doc) => 'lab_' + doc, LS = (doc, i) => 'labst_' + doc + '_' + i, LP = (doc) => 'labpr_' + doc, LD = (doc, i) => 'labar_' + doc + '_' + i;
 const LABJOBS = new Map();      // doc -> what is being made now (this page)
 const labSay = (doc, detail) => { try { window.dispatchEvent(new CustomEvent('qz-lab', { detail: { doc, ...detail } })); } catch (_) { /* old browser */ } };
 const labReady = async () => { if (!E.makeLabPlan && H.interactiveSummary) await loadScript(new URL('lab.js', document.baseURI).href); return !!E.makeLabPlan; };      // (its engine is loaded when a summary is made, not on every visit)
-const labKeys = async (docId) => { const lab = await getDoc(LK(docId)).catch(() => null); return [LK(docId), LP(docId), ...((lab && lab.stations) || []).flatMap((x, i) => [LS(docId, i), ...(x.draw ? [LD(docId, i)] : [])])]; };
+const labKeys = async (docId) => { const lab = await getDoc(LK(docId)).catch(() => null); return [LK(docId), LP(docId), ...((lab && lab.stations) || []).flatMap((x, i) => [LS(docId, i), ...(x.draw || x.pics ? [LD(docId, i)] : [])])]; };
 const labErr = (e) => ({ code: (e && e.code) || 'failed', message: (e && e.message) || String(e) });
-async function labSlides(docId) { return explainSlides(docId); }
+/** the lecture as the summary reads it: { slides: those with text, only: the numbers of those that are nothing but a picture (no text to read; the agent sees them: a lecture often shows an organ on a slide of its own, after the one that speaks of it) } */
+async function labSlides(docId) { const src = await loadSource([{ document_id: docId, pages: null }]); return { slides: src.pages.map(withFig).map((p) => ({ page_no: p.page_no, text: String(p.text || '').split('\n').filter(notAffil).join('\n') })), only: src.excluded.filter((x) => !['front_matter', 'practice', 'missing'].includes(x.status)).map((x) => x.page) }; }
 /** the pictures Claude sees with a station: only the slides whose text came out in scattered pieces (a table, a diagram) - which cell goes with which heading is read there */
 async function labImages(docId, slides) { if (!H.figuresReady || !(await H.figuresReady().catch(() => false))) return null; const lim = H.imageLimits ? await H.imageLimits().catch(() => null) : null; const out = [];
-  for (const s of slides) { if (out.length >= Math.min(3, (lim && lim.maxCount) || 3)) break; if (!scattered(s.text)) continue; const blob = await slideImgGet(docId + ':' + s.page_no).catch(() => null); if (blob) out.push({ page: s.page_no, blob }); }
+  for (const s of slides) { if (out.length >= Math.min(3, (lim && lim.maxCount) || 3)) break; if (!scattered(s.text)) continue; const blob = await slideImgAsk(docId + ':' + s.page_no).catch(() => null); if (blob) out.push({ page: s.page_no, blob }); }
   return out.length ? out : null; }
-let labEyes = null; const labEye = () => (labEyes ||= import(new URL('js/lab_art.js', document.baseURI).href).catch((e) => { labEyes = null; throw e; }));      // where Claude's drawings are rebuilt and looked at
-/** what the agent sees of the lecture: its slides that carry a figure, small, twelve on a sheet, each under its number. null: this page or this device has no pictures to show */
-async function labSheets(docId, slides) { if (!H.figuresReady || !(await H.figuresReady().catch(() => false))) return null; const lim = H.imageLimits ? await H.imageLimits().catch(() => null) : null; const got = [];
-  for (const s of slides) { const blob = await slideImgGet(docId + ':' + s.page_no).catch(() => null); if (blob && blob.pic) got.push({ page: s.page_no, blob }); }
-  if (!got.length) return null; const sheets = await (await labEye()).sheets(got, Math.min(4, (lim && lim.maxCount) || 4)).catch(() => []); return sheets.length ? { sheets } : null; }
+let labEyes = null; const labEye = () => (labEyes ||= import(new URL('js/lab_art.js', document.baseURI).href).catch((e) => { labEyes = null; throw e; }));      // what is outlined or drawn is looked at there
+const LAB_SHEETS = 6, ON_SHEET = 12;
+/** what the agent sees of the lecture: its slides that carry a picture, small, twelve on a sheet, each under its number (pages: which; alone: those with no text of their own). In a lecture of more than fit: those that are nothing but a picture first, then those with a large one. null: this page or this device has no pictures to show */
+async function labSheets(d, slides, only) { if (!H.figuresReady || !(await H.figuresReady().catch(() => false))) return null; const lim = H.imageLimits ? await H.imageLimits().catch(() => null) : null; let got = [];
+  const meta = new Map((d.pages || []).map((p) => [p.page_no, p])), told = new Map(slides.map((s) => [s.page_no, s.text])), kept = new Set((await slideImgKeys(d.id)).map((k) => +String(k).split(':').pop()));
+  for (const page of [...told.keys(), ...only].filter((p) => kept.has(p)).sort((a, b) => a - b)) { const blob = await slideImgGet(d.id + ':' + page).catch(() => null); if (!blob) continue; const text = told.get(page) || '', image = !!(meta.get(page) || {}).image_count; const rank = !told.has(page) || (image && wordsOf(text) < 14) ? 2 : blob.pic ? 1 : image || scattered(text) ? 0 : -1; if (rank >= 0) got.push({ page, blob, rank }); }
+  if (!got.length) return null; const most = Math.min(LAB_SHEETS, (lim && lim.maxCount) || LAB_SHEETS); if (got.length > most * ON_SHEET) got = got.sort((a, b) => b.rank - a.rank || a.page - b.page).slice(0, most * ON_SHEET).sort((a, b) => a.page - b.page);
+  const sheets = await (await labEye()).sheets(got, most).catch(() => []); return sheets.length ? { sheets, pages: got.map((x) => x.page), alone: got.filter((x) => !told.has(x.page)).map((x) => x.page) } : null; }
 const LAB_STOP = ['quota', 'need_copy', 'not_granted', 'llm_not_configured', 'session_expired', 'sampling_disabled', 'storage_full'];
 /** make what the summary still lacks; fresh: planned anew (the old one stays until the new plan is there) */
 function labMake(docId, want, fresh) {
@@ -769,24 +784,28 @@ function labMake(docId, want, fresh) {
   const stage = (s) => { job.stage = s; labSay(docId, { type: 'stage', stage: s }); };
   const change = (f) => serial(LK(docId), async () => { const l = await getDoc(LK(docId)); if (!l || hidden(docId)) return; f(l); await putDoc(LK(docId), l); });
   const act = (i, what) => { if (what) job.doing.set(i, what); else job.doing.delete(i); labSay(docId, { type: 'doing', i, what }); };
-  job.p = (async () => { await labReady(); const d = await getDoc(K.doc(docId)); const slides = await labSlides(docId), by = new Map(slides.map((s) => [s.page_no, s])); let lab = await getDoc(LK(docId)).catch(() => null);
-    if (!lab || fresh) { const eyes = await labSheets(docId, slides).catch(() => null); stage(eyes ? 'see' : 'judge'); const plan = await E.makeLabPlan(low, slides, d.title, eyes); if (!plan) throw Object.assign(new Error('لا يوجد في هذا الملف نص كافٍ لبناء ملخص.'), { code: 'no_text' }); if (hidden(docId)) return;
+  job.p = (async () => { await labReady(); const d = await getDoc(K.doc(docId)); const { slides, only } = await labSlides(docId), by = new Map(slides.map((s) => [s.page_no, s])); let lab = await getDoc(LK(docId)).catch(() => null);
+    if (!lab || fresh) { await picturesKept(docId); const eyes = await labSheets(d, slides, only).catch(() => null); stage(eyes ? 'see' : 'judge'); const plan = await E.makeLabPlan(low, slides, d.title, eyes); if (!plan) throw Object.assign(new Error('لا يوجد في هذا الملف نص كافٍ لبناء ملخص.'), { code: 'no_text' }); if (hidden(docId)) return;
       if (lab) await delMany((await labKeys(docId)).filter((k) => k !== LK(docId))); const { eval: said, ...rest } = plan; lab = { kind: 'lab', id: LK(docId), doc: docId, ...rest, ...(said ? { said } : {}), ready: [], drawn: [], at: nowS() }; await putDoc(LK(docId), lab); labSay(docId, { type: 'plan' }); }
     stage('make'); const judged = lab.said ? E.checkLabEval(low, slides, lab.said).then((ev) => change((l) => { delete l.said; l.eval = ev; }).then(() => labSay(docId, { type: 'eval', eval: ev }))).catch((e) => { const f = labErr(e); if (LAB_STOP.includes(f.code)) job.error = f; }) : null;      // (what the agent says of the lecture is read by a second reader before it is shown)
-    const sees = !H.figuresReady || (await H.figuresReady().catch(() => false));      // where Claude cannot be shown a picture, nothing is drawn: a drawing nobody looked at is not shown
+    const sees = !H.figuresReady || (await H.figuresReady().catch(() => false));      // where Claude cannot be shown a picture, nothing is marked or drawn: what nobody looked at is not shown
     const has = (l, i) => (l || []).includes(i); const todo = lab.stations.flatMap((st, i) => [...(has(lab.ready, i) ? [] : [{ i, art: false }]), ...(sees && st.draw && !has(lab.drawn, i) ? [{ i, art: true }] : [])]);
     // the station the student is on, then the next ones; a station's words before its drawing, and that before the words of the stations far ahead
     const turn = (t) => { const n = lab.stations.length, ahead = t.i >= job.want ? t.i - job.want : n + (job.want - t.i); return ahead + (t.art ? 1.5 : 0); };
     const next = () => { if (!todo.length || job.error || hidden(docId)) return null; todo.sort((a, b) => turn(a) - turn(b)); return todo.shift(); };
     const ctx = (st) => ({ title: d.title, slides: st.slides.map((p) => by.get(p)).filter(Boolean), images: null });
-    const write = async (i) => { const st = lab.stations[i], c = ctx(st); if (!c.slides.length) return; act(i, 'write');
-      try { c.images = await labImages(docId, c.slides); let x; try { x = await E.makeLabStation(low, c, st); } catch (e) { if (!c.images || !['image_rejected', 'images_unavailable', 'too_large'].includes(e && e.code)) throw e; x = await E.makeLabStation(low, { ...c, images: null }, st); }
+    /** the lecture's own pictures for a station, what it speaks of outlined on them (kept: marked once). null: none here */
+    const mark = async (i, st, c) => { const kept = await getDoc(LD(docId, i)).catch(() => null); if (kept) return kept.data; const imgs = []; if (sees) for (const p of st.pics) { const blob = await slideImgAsk(docId + ':' + p).catch(() => null); if (blob) imgs.push({ page: p, blob, boxes: blob.boxes, bits: blob.bits, text: (by.get(p) || {}).text || '' }); }
+      let g = null; if (imgs.length) { act(i, 'mark'); g = await E.makeLabPictures(low, c, st, imgs, await labEye(), (w) => act(i, w)); } if (hidden(docId)) return null;
+      if (g) await putDoc(LD(docId, i), { kind: 'labar', id: LD(docId, i), doc: docId, i, data: g, at: nowS() }); await change((l) => { l.drawn = [...new Set([...(l.drawn || []), i])].sort((a, b) => a - b); }); labSay(docId, { type: 'art', i, art: g }); return g; };
+    const write = async (i) => { let st = lab.stations[i]; const c = ctx(st); if (!c.slides.length) return; act(i, 'write');
+      try { if (st.pics) { const marks = await mark(i, st, c); if (hidden(docId)) return; if (marks) st = { ...st, marks }; act(i, 'write'); }      // (the picture first: the words follow what is marked on it)
+        c.images = await labImages(docId, c.slides); let x; try { x = await E.makeLabStation(low, c, st); } catch (e) { if (!c.images || !['image_rejected', 'images_unavailable', 'too_large'].includes(e && e.code)) throw e; x = await E.makeLabStation(low, { ...c, images: null }, st); }
         if (hidden(docId)) return; const data = { ...x, i }; await putDoc(LS(docId, i), { kind: 'labst', id: LS(docId, i), doc: docId, i, data, at: nowS() }); await change((l) => { l.ready = [...new Set([...(l.ready || []), i])].sort((a, b) => a - b); }); labSay(docId, { type: 'station', i, data }); }
       catch (e) { const f = labErr(e); if (LAB_STOP.includes(f.code)) { job.error = f; return; } job.failed[i] = f; labSay(docId, { type: 'failed', i, error: f }); } finally { act(i, null); } };
     // its drawing: made and looked at; one that does not come out right is not shown (the station is read without it), and is not tried at every visit
     const paint = async (i) => { const st = lab.stations[i], c = ctx(st); if (!c.slides.length) return; act(i, 'draw');
-      try { const eye = await labEye(); const ref = st.draw.like ? await slideImgGet(docId + ':' + st.draw.like).catch(() => null) : null; const say = (w) => act(i, w); let g;
-        try { g = await E.makeLabDrawing(low, c, st, eye, { ref, say }); } catch (e) { if (!ref || !['image_rejected', 'too_large'].includes(e && e.code)) throw e; g = await E.makeLabDrawing(low, c, st, eye, { say }); }
+      try { const g = await E.makeLabDrawing(low, c, st, await labEye(), { say: (w) => act(i, w) });
         if (hidden(docId)) return; if (g) await putDoc(LD(docId, i), { kind: 'labar', id: LD(docId, i), doc: docId, i, data: g, at: nowS() }); await change((l) => { l.drawn = [...new Set([...(l.drawn || []), i])].sort((a, b) => a - b); }); labSay(docId, { type: 'art', i, art: g }); }
       catch (e) { const f = labErr(e); if (LAB_STOP.includes(f.code)) { job.error = f; return; } labSay(docId, { type: 'art', i, art: null }); } finally { act(i, null); } };
     await Promise.all([judged, ...Array.from({ length: 4 }, async () => { for (let t = next(); t; t = next()) await (t.art ? paint(t.i) : write(t.i)); })]);
@@ -796,9 +815,10 @@ const labProg = async (docId) => (await getDoc(LP(docId)).catch(() => null)) || 
 async function labRoute(docId, act, method, b, pl, i) {
   const d = await getDoc(K.doc(docId)); if (!d || hidden(docId)) return ER(404, 'not_found', 'الملف غير موجود.'); if (d.status !== 'ready') return ER(409, 'not_ready', 'الملف لم يكتمل بعد.');
   const ai = !!(pl.aiAvailable && llm && H.interactiveSummary);
-  if (!act && method === 'GET') { const lab = await getDoc(LK(docId)).catch(() => null); const job = LABJOBS.get(docId); const data = {}, art = {};
+  if (act === 'image' && method === 'GET') { const blob = await slideImgGet(docId + ':' + i); return blob ? new Response(blob, { headers: { 'Content-Type': blob.type || 'image/jpeg' } }) : ER(404, 'not_found', 'لا صورة لهذه الشريحة على هذا الجهاز.'); }
+  if (!act && method === 'GET') { const lab = await getDoc(LK(docId)).catch(() => null); const pictures = (await slideImgKeys(docId)).map((k) => +String(k).split(':').pop()); const job = LABJOBS.get(docId); const data = {}, art = {};
     if (lab) { const got = await getMany([...(lab.ready || []).map((k) => LS(docId, k)), ...(lab.drawn || []).map((k) => LD(docId, k))]); (lab.ready || []).forEach((k) => { const x = got[LS(docId, k)]; if (x) data[k] = x.data; }); (lab.drawn || []).forEach((k) => { const x = got[LD(docId, k)]; art[k] = x ? x.data : null; }); }
-    return J({ id: docId, title: d.title, pages: d.page_count, lab: lab && { v: lab.v || 1, title: lab.title, theme: lab.theme, stations: lab.stations.map(({ draw, ...x }) => ({ ...x, draw: !!draw })), eval: lab.eval || null, judging: !!lab.said }, data, art, progress: await labProg(docId), busy: !!job, stage: job ? job.stage : null, doing: job ? Object.fromEntries(job.doing) : {}, failed: job ? job.failed : {}, ai }); }
+    return J({ id: docId, title: d.title, pages: d.page_count, lab: lab && { v: lab.v || 1, title: lab.title, theme: lab.theme, stations: lab.stations.map(({ draw, ...x }) => ({ ...x, draw: !!draw })), eval: lab.eval || null, judging: !!lab.said }, data, art, progress: await labProg(docId), busy: !!job, pictures, restorable: d.kind_ !== 'ppt' && typeof indexedDB !== 'undefined' && !SIMGBUSY.has(docId), stage: job ? job.stage : null, doing: job ? Object.fromEntries(job.doing) : {}, failed: job ? job.failed : {}, ai }); }
   if (act === 'progress' && method === 'PUT') return J(await serial(LP(docId), async () => { const p = await labProg(docId); if (Number.isInteger(b.current)) { p.current = b.current; p.seen = [...new Set([...(p.seen || []), b.current])]; }
     if (b.answer && Number.isInteger(b.answer.i) && Number.isInteger(b.answer.pick)) p.answers = { ...(p.answers || {}), [b.answer.i]: { pick: b.answer.pick, ok: b.answer.ok === true } }; if (b.clear === true) p.answers = {}; p.updated_at = nowS(); await putDoc(LP(docId), p); return p; }));
   if (!ai) return ER(503, 'no_ai', 'الملخص التفاعلي يحتاج Claude: افتح كويزي من داخل claude.ai ووافق على استخدامه.');
@@ -811,7 +831,7 @@ async function labRoute(docId, act, method, b, pl, i) {
 /** the summaries' page: every lecture that can have one, and where its summary stands */
 async function labList(pl) { const [docs, labs, progs] = await Promise.all([listKind('doc'), listKind('lab'), listKind('labpr')]); const L = new Map(labs.map((x) => [x.doc, x])), P = new Map(progs.map((x) => [x.doc, x]));
   return { ai: !!(pl.aiAvailable && llm && H.interactiveSummary), items: docs.filter((d) => d.status === 'ready' && !hidden(d.id)).sort((a, b) => b.created_at - a.created_at).map((d) => { const l = L.get(d.id), p = P.get(d.id) || {}; const a = Object.values(p.answers || {});
-    return { id: d.id, title: d.title, pages: d.page_count, busy: LABJOBS.has(d.id), lab: l ? { title: l.title, theme: l.theme, total: l.stations.length, drawings: l.stations.filter((x) => x.draw).length, ready: (l.ready || []).length, seen: (p.seen || []).length, right: a.filter((x) => x.ok).length, answered: a.length, at: p.updated_at || l.at } : null }; }) }; }
+    return { id: d.id, title: d.title, pages: d.page_count, busy: LABJOBS.has(d.id), lab: l ? { title: l.title, theme: l.theme, total: l.stations.length, drawings: l.stations.filter((x) => x.draw || x.pics).length, ready: (l.ready || []).length, seen: (p.seen || []).length, right: a.filter((x) => x.ok).length, answered: a.length, at: p.updated_at || l.at } : null }; }) }; }
 const typeSupportOut = (heur, field) => Object.fromEntries(E.ORDER.map((c) => [c, { label: E.QT[c][0], level: heur[c].level, missing: heur[c].missing }]));
 
 // ---------------------------------------------------------------- quizzes
@@ -1594,7 +1614,7 @@ async function handle(method, path, qs, init) {
   if ((m = path.match(/^\/api\/explain\/(\w+)\/partial\/(\d+)$/))) return explainRoute(m[1], 'partial', method, { page: +m[2], level: qs.get('level') }, pl);
   if ((m = path.match(/^\/api\/explain\/(\w+)(?:\/(slide|ask|progress|prepare))?$/))) return explainRoute(m[1], m[2] || '', method, b, pl);
   if (path === '/api/lab') return J(await labList(pl));
-  if ((m = path.match(/^\/api\/lab\/(\w+)\/station\/(\d+)$/))) return labRoute(m[1], 'station', method, b, pl, +m[2]);
+  if ((m = path.match(/^\/api\/lab\/(\w+)\/(station|image)\/(\d+)$/))) return labRoute(m[1], m[2], method, b, pl, +m[3]);
   if ((m = path.match(/^\/api\/lab\/(\w+)(?:\/(make|progress))?$/))) return labRoute(m[1], m[2] || '', method, b, pl);
   if (path === '/api/quizzes' && method === 'POST') {
     const st = { ...QDEF, ...(b.settings || {}) }; st.count = Math.max(5, Math.min(100, +st.count || 20)); st.generator = !pl.aiAvailable || st.generator === 'rules' ? 'rules' : 'claude'; st.coordinator = st.coordinator === true && st.generator !== 'rules'; if (!(b.sources || []).length) return ER(422, 'validation', 'اختر ملفًا.');
