@@ -1,6 +1,6 @@
 // THE DRAWN THINGS OF THE EXPLANATION'S PDF (explain_pdf.js), on a canvas: كويزي's highlighter - a chisel tip moved along a path, its streaks, the ink gathered
-// where it lands and stops, the paper seen where the felt ran dry -, the tick of the logo written with it, the thin dotted link and the brace of a hand's notes,
-// the logo itself. Nothing is random: the same seed draws the same stroke, so the same lecture gives the same file every time.
+// where it lands and stops, the paper seen where the felt ran dry -, the tick of the logo written with it, the logo itself and the page's paper. Nothing is
+// random: the same seed draws the same stroke, so the same lecture gives the same file every time.
 export const C = { paper: '#FBF6EA', ink: '#12302B', ink2: '#4D625C', brand: '#0F5D50', deep: '#0A3F36', mark: '#FFD84A', soft: '#FFE070', coral: '#A93318' };
 const rng = (s) => () => { s |= 0; s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 /** many points along a line, with a hand's slow wobble */
@@ -26,12 +26,6 @@ export function mark(g, pts, v, o) { o = Object.assign({ seed: 1, color: C.mark,
   g.restore(); }
 /** the logo's own tick, written with the marker: `s` = its size, (x, y) = its middle */
 export const tick = (g, x, y, s, o) => mark(g, [[24.2, 29.2], [29.4, 35.6], [37.2, 20.2]].map(([a, b]) => [x + (a - 30.7) * s, y + (b - 28) * s]), [s * 2.05, s * 0.12], Object.assign({ seed: 5, streaks: 26, wob: 1.6 }, o));
-const pen = (g, o) => { g.lineCap = g.lineJoin = 'round'; g.strokeStyle = o.color || C.brand; g.lineWidth = o.w || 1.6; g.globalAlpha = o.op == null ? 1 : o.op; g.setLineDash(o.dash || []); };
-/** a thin line from a to b, bent as a hand bends it (dotted: dash [0.1, 5.2]) */
-export function link(g, a, b, o = {}) { const m = (b[0] - a[0]) * 0.5; g.save(); pen(g, o); g.beginPath(); g.moveTo(a[0], a[1]); g.bezierCurveTo(a[0] + m, a[1], b[0] - m, b[1], b[0], b[1]); g.stroke(); g.restore(); }
-/** a brace: its point at (x, py), its arms from y0 to y1 at x + w (w below 0: it opens to the left) */
-export function brace(g, x, py, y0, y1, w, o = {}) { const m = x + w * 0.52, X = x + w, W = Math.abs(w), a = Math.max(2, Math.min(W * 0.9, (py - y0) * 0.5, 14)), b = Math.max(2, Math.min(W * 0.9, (y1 - py) * 0.5, 14)); g.save(); pen(g, o); g.beginPath();
-  g.moveTo(X, y0); g.quadraticCurveTo(m, y0 + 0.5, m, y0 + a); g.lineTo(m, py - a * 0.8); g.quadraticCurveTo(m, py, x, py); g.quadraticCurveTo(m, py, m, py + b * 0.8); g.lineTo(m, y1 - b); g.quadraticCurveTo(m, y1 - 0.5, X, y1); g.stroke(); g.restore(); }
 export const round = (g, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); };
 /** كويزي's logo, `s` px wide, its corner at (x, y) */
 export function logo(g, x, y, s) { const k = s / 64; g.save(); g.translate(x, y); g.scale(k, k); g.fillStyle = C.brand; round(g, 0, 0, 64, 64, 16); g.fill();

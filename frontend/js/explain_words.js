@@ -16,8 +16,9 @@ export const dirOf = (t) => { const L = String(t || '').match(/\p{L}/gu) || []; 
 export function linesFor(quote, T) { const hit = new Set(), parts = [];
   for (const part of String(quote || '').split(' | ')) { const q = flat(part); if (!q) continue; const add = (j) => { hit.add(j); parts.push([part.trim(), j]); };
     let i = T.indexOf(q); if (i >= 0) { add(i); continue; }
+    // (the line that holds all of the quote comes before the lines that are only a part of it: a title of one word, «Prolactin», is in every sentence about it)
+    if (q.length > 2) { i = T.findIndex((t) => ` ${t} `.includes(` ${q} `)); if (i < 0) i = T.findIndex((t) => t && t.includes(q)); if (i >= 0) { add(i); continue; } }
     const over = T.map((t, j) => (t && t.length > 6 && q.includes(t) ? j : -1)).filter((j) => j >= 0); if (over.length) { over.forEach(add); continue; }
-    if (q.length > 2) { i = T.findIndex((t) => t && t.includes(q)); if (i >= 0) { add(i); continue; } }
     parts.push([part.trim(), -1]); }
   return { hit: [...hit].sort((a, b) => a - b), miss: parts.filter(([, j]) => j < 0).map(([t]) => t), parts }; }
 
@@ -56,6 +57,14 @@ export function inOrder(lines, boxes) { const L = lines.filter((l, i) => !i || !
   L.forEach((_, k) => { const p = P[k]; let to = p ? out.findIndex((j, n) => n && P[j] && column(p, P[j]) && over(p, P[j])) : out.indexOf(k - 1) + 1; if (to < 0) to = out.length; out.splice(to, 0, k); });
   return out.map((k) => L[k]); }
 
+/** a word with a hyphen of its own, cut there at the end of a line of the slide («butterfly-» / «shaped»): the reading joined it without it («butterflyshaped»). The hyphen comes back when the explanation writes the word with it, or when its end is one that stands after a hyphen;
+ *  a word that a book cut in two («glome-» / «rular») stays whole. boxes: the slide's lines as they stand on it, or none (then only an end that is never written without its hyphen, and the explanation's own spelling of it, tell); gives a function for its lines and for what is quoted of them */
+const ALWAYS = 'shaped|based|related|dependent|independent|induced|mediated|specific|rich|poor|sized|coated|bound|linked|resistant|sensitive|positive|negative|associated|soluble|onset', AFTER = new RegExp(`^(?:${ALWAYS}|like|free|type|term)$`);
+export function cutWords(boxes, x) { const B = (boxes || []).map((b) => String(b[0]).trim()), said = x ? [x.idea, ...x.points.map((p) => p.ar), ...x.terms.map((t) => t.en), ...x.remember].join(' ') : '', back = new Map(), put = (a, b) => back.set(`${a}${b}`, [new RegExp(`(^|[^A-Za-z])(${a})(${b})(?![A-Za-z])`, 'gi'), '$1$2-$3']);
+  for (let i = 0; i + 1 < B.length; i++) { const a = (B[i].match(/([A-Za-z]{2,})-$/) || [])[1], b = (B[i + 1].match(/^([a-z]{2,})/) || [])[1]; if (a && b && (AFTER.test(b) || said.toLowerCase().includes(`${a}-${b}`.toLowerCase()))) put(a, b); }
+  for (const m of said.matchAll(new RegExp(`([A-Za-z]{3,})-(${ALWAYS})(?![A-Za-z])`, 'g'))) put(m[1], m[2]);
+  return (t) => [...back.values()].reduce((v, [w, to]) => v.replace(w, to), String(t || '')); }
+
 /** a line that ends here is not finished */
 const OPEN = /(?:^|\s)(?:of|the|and|in|for|to|with|a|an|by|or|from|at|on|between|into|than|its)\s*$|&\s*$/;
 const within = (s) => { let n = 0; for (const ch of s) n += ch === '(' ? 1 : ch === ')' ? -1 : 0; return n; };
@@ -65,6 +74,8 @@ export function goesOn(lines, places) { const P = places || []; return (i) => { 
 const ITS_REST = /(?:تكملة|تتمة|بقية|استكمال|يكمل|تكمل)\s+(?:ل)?(?:ال)?عنوان/;
 /** how many of the slide's first lines are its title: a title broken over two or three lines (as large as the first, right under it, larger than what follows - or, over a picture (`pic`), followed by nothing -; or going on in small letters) is one title */
 export function titleLines(lines, places, pic, x) { let n = 1;
+  // (a slide that goes on with the list of the one before it: its first line is a sentence of the list, with its bullet, no title)
+  if (lines.length > 1 && BULLET.test(lines[0]) && BULLET.test(lines[1]) && bare(lines[0]).split(/\s+/).length >= 6 && !(places && places[0] && places[1] && places[0][4] > places[1][4] * 1.12)) return 0;
   // (the explanation itself says that the second line is the rest of the title)
   if (lines.length > 1 && !BULLET.test(lines[1]) && x && x.points.some((p) => flat(p.quote) === flat(lines[1]) && ITS_REST.test(String(p.ar).slice(0, 70)))) n = 2;
   const P = places || [], h0 = P[0] && P[0][4]; const rest = (k) => { const v = P.slice(k).filter(Boolean).map((p) => p[4]).sort((a, b) => a - b); return v.length ? v[v.length >> 1] : 0; };
@@ -109,6 +120,21 @@ export function rowsOf(s, off = new Set(), top = 1, tied = () => false) { const 
     const r = { lines: [], names: q.names, full: q.full, points: [q.p] }; if (after) rows.splice(rows.indexOf(after) + 1, 0, r); else rows.splice(rows.findIndex((x) => !x.free) < 0 ? rows.length : rows.findIndex((x) => !x.free), 0, r); r.free = true; if (after) after = r; if (q.names.length) any = true; });
   return { title: titled ? L.slice(0, top).map((l, i) => (i ? bare(l) : l)).join(' ') : '', head, rows: rows.map((r) => ({ lines: r.lines, names: [...new Set(r.names)], full: r.full || [], points: r.points })) }; }
 
+/** the words of a text, each with its place; the two scripts apart: «وOccipital lobe» holds «Occipital lobe» */
+const tokens = (t) => [...String(t || '').matchAll(/[\u0610-\u061a\u0620-\u065f\u066e-\u06d3]+|[^\P{L}\u0600-\u06ff]+(?:[\p{N}]+[^\P{L}\u0600-\u06ff]*)*|[\p{N}]+(?:[^\P{L}\u0600-\u06ff]+[\p{N}]*)*/gu)].map((m) => [m[0].toLowerCase(), m.index, m.index + m[0].length]);
+/** where a quote stands in a text, by its words («a | b»: from the first to the last of them): [from, to], or null */
+export function spanOf(text, quote) { const A = tokens(text); let out = null; for (const z of String(quote || '').split(' | ')) { const Q = tokens(z); if (!Q.length) continue; const i = A.findIndex((_, k) => k + Q.length <= A.length && Q.every((w, j) => w[0] === A[k + j][0])); if (i >= 0) { const a = A[i][1], b = A[i + Q.length - 1][2]; out = out ? [Math.min(out[0], a), Math.max(out[1], b)] : [a, b]; } } return out; }
+/** where the words of a name read in the figure stand in its sentence, the longest runs of them («Frontal lobe Occipital lobe» in «Frontal lobe وOccipital lobe»; «PANCREAS — Insulin, glucagon» in «PANCREAS (…) … Insulin (…) وglucagon»), in the sentence's order; [] when it says less than half of it */
+export function runsIn(text, name) { const A = tokens(text), Q = tokens(name).map((w) => w[0]), out = []; let i = 0, n = 0; while (i < Q.length) { let at = 0, m = 0; for (let k = 0; k < A.length; k++) { let z = 0; while (i + z < Q.length && k + z < A.length && A[k + z][0] === Q[i + z]) z++; if (z > m) { m = z; at = k; } } if (m && (m > 1 || !LITTLE.test(Q[i]))) { out.push([A[at][1], A[at + m - 1][2]]); n += m; } i += m || 1; }
+  return n >= Q.length * 0.5 ? out.sort((a, b) => a[0] - b[0]).filter((r, k, l) => !k || r[0] >= l[k - 1][1]) : []; }
+const NEXT = /^(?:and|or|but|which|who|that|when|where|while|whereas|because|since|so|then|including|such as|during|with|without|through|via|after|before|if|called|known as|causing|leading to|resulting in|followed by|due to|→|⟶|➝|=|-|–|—|\(|أو|ثم|لكن|حيث|التي|الذي|لأن|مما|مثل|عند|بسبب)(?=[\s\p{L}\p{N}(]|$)/iu;
+/** A LINE OF THE SLIDE THAT SEVERAL SENTENCES EXPLAIN, IN ITS PIECES: a paragraph is read piece by piece, each beside its own sentence. Not a letter of it is changed or moved: it is only broken where one quote ends and the next begins, and only where a reader would stop - after a sign, or before «and», «which», «during» … -, never inside a bracket, never after a single word. [{ t, points }] */
+export function piecesOf(text, points) { const t = String(text), out = []; let cur = null; const many = (z) => tokens(z).length;
+  for (const p of points) { const r = spanOf(t, p.quote); if (!cur) { cur = { from: 0, end: r ? r[1] : 0, points: [p] }; out.push(cur); continue; }
+    let at = -1; if (r && cur.end && r[0] >= cur.end) { at = cur.end; while (at < r[0] && /[^\s\p{L}\p{N}([«“"]/u.test(t[at])) at++; const sign = /[.,;:!?،؛؟)\]]["”’']?$/.test(t.slice(0, at)), rest = t.slice(at).trimStart(); if (!((sign || NEXT.test(rest)) && within(t.slice(0, at)) === 0 && (sign || many(t.slice(cur.from, at)) > 1) && many(t.slice(cur.from, at)) > 0 && t.slice(cur.from, at).trim().length > 3 && many(rest) > 0)) at = -1; }
+    if (at > 0) { cur = { from: at, end: r[1], points: [p] }; out.push(cur); } else { cur.points.push(p); if (r) cur.end = Math.max(cur.end, r[1]); } }
+  return out.map((c, i) => ({ t: t.slice(c.from, out[i + 1] ? out[i + 1].from : t.length).trim(), points: c.points })); }
+
 /** words read from the slide's picture, when the picture itself is printed beside them: a long passage is named by its beginning («Water-wise: Keeps its leaves small, …» -> «Water-wise») */
 export function shortName(t) { const s = bare(t), n = headOf(s); if (s.length <= 52) return s; if (n) return s.slice(0, n); const w = s.slice(0, 46).split(' '); w.pop(); return `${w.join(' ').replace(/[\s,;.(]+$/, '')}…`; }
 /** how much of a long passage is its own name («Water-wise» of «Water-wise: Keeps its leaves small, …»); 0: it has none */
@@ -131,6 +157,15 @@ export function besideLine(t, names, terms = []) { const s = String(t || '').tri
   const T = terms.find((x) => flat(x.en) === N[0] && x.ar && s.startsWith(`${x.ar} `) && /^(?:هو|هي|هما|هم)\s/.test(s.slice(x.ar.length + 1))); if (T) return { lead: T.ar, rest: s.slice(T.ar.length), apart: true, name: T.ar };
   return whole(); }
 
+/** a sentence of the explanation in its sentences (cut after «.», «!», «؟»; never at the point of «12.5», «E. coli») */
+const cutUpAt = (t) => { const out = []; let from = 0; for (const m of String(t).matchAll(/[.!؟](?=\s+[\u0600-\u06ff«(])/g)) { out.push(t.slice(from, m.index + 1).trim()); from = m.index + 1; } out.push(String(t).slice(from).trim()); return out.filter(Boolean); };
+/** it speaks of the slides, not of the lecture: «هذه الشريحة تأتي بعد …», «هنا نبدأ …», «هذا هو موضوع الشريحة كلها» */
+const OF_SLIDE = /^(?:و|ف)?(?:أي أن )?(?:(?:أما|في|ففي) )?(?:هذه (?:ال)?(?:شريحة|شرائح|جملة)|هذه الجملة|(?:ال)?(?:شريحة|شرائح)(?=[\s:،])|(?:هي|هو) (?:شريحة|تأتي|تكمل|تفتح|عنوان|موضوع|أول (?:اسم|سطر|كلمة))|هذا (?:هو )?(?:ال)?(?:موضوع|عنوان)|(?:ت|ن|سن|ست)(?:أتي|نتقل|بدأ|تعلم|رى|كمل|فتح|تناول|تابع)(?=\s)|هنا (?:نبدأ|تبدأ|يبدأ|ننتقل|سن)|لا (?:نص|يوجد فيها|توجد فيها)|ما بعدها|بعدها تأتي|الرقم \S+ في العنوان)/;
+const NAMES_IT = /^(?:هذا (?:هو )?)?(?:عنوان (?:هذه )?الشريحة|عنوان الشكل|عنوان القسم(?: الجديد)?|العنوان)(?=[\s:])/, LITTLE = /^(?:هو|هي|هما|هم|أي|يعني|تعني|معناه|معناها|في|من|على|الى|عن|مع|بين|التي|الذي|كل|هذا|هذه|عنوان|شريحه|شكل|رقم|اسم|نوع|جزء|كلمه|ويسمى|وتسمى|يسمى|تسمى|يختصر|and|the|of|in|for|to|by|with|on|an?)$/;
+/** WHAT IS SAID OF THE SLIDE'S TITLE, WITHOUT WHAT SPEAKS OF THE SLIDES ONLY. Where a slide stands among the others is seen in the file itself, and the title's name in Arabic is in the idea beside it: such sentences are left out, whole ones only, at the end of what is said or at its beginning (not where the next one goes on from it: «أي أن …»); '' where all of it is so */
+export function aboutTitle(ar, idea, title = '') { const L = cutUpAt(ar), have = new Set(tokens(`${idea} ${title}`).map((w) => arWord(w[0]))), said = (z) => { const w = tokens(z).map((q) => arWord(q[0])).filter((q) => q.length > 1 && !LITTLE.test(q)); return !w.length || w.filter((q) => have.has(q)).length >= w.length * (NAMES_IT.test(z) ? 0.6 : 0.8); }, idle = L.map((z) => OF_SLIDE.test(z) || said(z));
+  if (idle.every(Boolean)) return ''; let a = 0, b = L.length; while (idle[b - 1]) b--; while (idle[a]) a++; if (a && /^(?:أي|أو|ثم|لذلك|كما|بعد|قبل|كلمة|اسمه|اسمها|[وف]\p{L}{2})/u.test(L[a])) a = 0; return L.slice(a, b).join(' '); }
+
 /** the words of a line the highlighter goes over: the slide's terms, then the English of «تذكّر للاختبار», then what the sentence quotes of a longer line. Each word once on the page; [from, to] pairs, two at most (three in a long line) */
 export function marksOf(line, keys, seen) { const out = [], most = line.length > 110 ? 3 : 2;
   for (const k of keys) { if (out.length >= most) break; const f = flat(k); if (f.length < 2 || seen.has(f)) continue;
@@ -138,9 +173,11 @@ export function marksOf(line, keys, seen) { const out = [], most = line.length >
     while ((m = re.exec(line))) { const a = m.index, b = a + m[0].length, letter = (c) => !!c && /[\p{L}\p{N}]/u.test(c); if (letter(line[a - 1])) continue; let e = b; if (letter(line[e])) { const tail = line.slice(e).match(/^(?:es|s)(?![\p{L}\p{N}])/iu); if (!tail) continue; e += tail[0].length; }
       if (out.some(([x, y]) => a < y && e > x)) continue; out.push([a, e]); seen.add(f); break; } }
   return out.sort((a, b) => a[0] - b[0]); }
-/** a term whose two names already stand together on the page (in one sentence, or a line and the sentence beside it) is not said again under it, nor is one that has a line and a sentence of its own (own: [name, sentence]) which gives its Arabic name */
-export function unsaid(terms, spots, own = []) { const S = spots.map((t) => ` ${flat(t)} `), al = (t) => flat(t).replace(/(^|\s)(?:ال|وال|بال|لل)(?=\p{L}{3})/gu, '$1'); const A = spots.map((t) => ` ${al(t)} `), O = own.map(([n, t]) => [flat(n), ` ${al(t)} `]);
-  return terms.filter((t) => { const en = flat(t.en), ar = al(t.ar), name = al(String(t.ar).split(/[:：،,؛(]/)[0]); return en && ar && !(name && O.some(([n, s]) => n === en && s.includes(` ${name} `))) && !S.some((s, i) => s.includes(` ${en} `) && A[i].includes(` ${ar} `)); }); }
+/** an Arabic word as it is compared: without its vowel signs, the letters it is joined to («وال», «بال», «لل», «و»), and the ways one letter is written */
+const arWord = (w) => { const z = w.replace(/[\u064b-\u0652\u0670\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة$/, 'ه'), b = z.replace(/^(?:وال|فال|بال|كال|لل|ال)(?=.{3})/, ''), c = b === z ? z.replace(/^[وفبلك](?=.{4})/, '') : b; return c.length > 5 ? c.replace(/(?:ان|ين|ون)$/, '') : c; };
+/** a term whose two names already stand together on the page - in the idea, a sentence, or a line of the slide and what is said of it: each a spot - is not said again */
+export function unsaid(terms, spots) { const S = spots.map((t) => { const l = tokens(t).map((w) => w[0]); return { en: ` ${flat(t)} `, at: ` ${l.join(' ')} `, ar: new Set(l.filter((w) => /[\u0600-\u06ff]/.test(w)).map(arWord)) }; });
+  return terms.filter((t) => { const en = tokens(t.en).map((w) => w[0]).join(' '), name = tokens(String(t.ar).split(/[:：،,؛(]/)[0]).map((w) => w[0]).filter((w) => /[\u0600-\u06ff]/.test(w)).map(arWord); return en && flat(t.ar) && !S.some((s) => (s.at.includes(` ${en} `) || s.at.includes(` ${en}s `)) && (name.length ? name.filter((w) => s.ar.has(w)).length >= name.length * 0.75 : s.en.includes(` ${flat(t.ar)} `))); }); }
 /** the English words and numbers of a sentence, longest first (what «تذكّر للاختبار» names) */
 export const englishOf = (t) => runs(t).filter((r) => r.en && /[A-Za-z]{2}/.test(r.t)).map((r) => r.t.replace(/^[(\[]|[)\]]$/g, '').trim()).filter((x) => x.split(/\s+/).length <= 5).sort((a, b) => b.length - a.length);
 
