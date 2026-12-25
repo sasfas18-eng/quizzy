@@ -16,7 +16,7 @@ export const dirOf = (t) => { const L = String(t || '').match(/\p{L}/gu) || []; 
 export function linesFor(quote, T) { const hit = new Set(), parts = [];
   for (const part of String(quote || '').split(' | ')) { const q = flat(part); if (!q) continue; const add = (j) => { hit.add(j); parts.push([part.trim(), j]); };
     let i = T.indexOf(q); if (i >= 0) { add(i); continue; }
-    // (the line that holds all of the quote comes before the lines that are only a part of it: a title of one word, «Prolactin», is in every sentence about it)
+    // (the line that holds all of the quote comes before the lines that are only a part of it: a title of one word, «Leaf», is in every sentence about it)
     if (q.length > 2) { i = T.findIndex((t) => ` ${t} `.includes(` ${q} `)); if (i < 0) i = T.findIndex((t) => t && t.includes(q)); if (i >= 0) { add(i); continue; } }
     const over = T.map((t, j) => (t && t.length > 6 && q.includes(t) ? j : -1)).filter((j) => j >= 0); if (over.length) { over.forEach(add); continue; }
     parts.push([part.trim(), -1]); }
