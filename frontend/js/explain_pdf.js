@@ -6,7 +6,7 @@
 // the text is sized to its page, the slide's own words always larger than what is said of them.
 // Laid out by the browser off the screen (Arabic and English as it sets them), painted on a canvas, each canvas a page of the PDF - on the device, no server.
 import { C, mark, tick, logo, paper, round } from './explain_ink.js';
-import { bare, dirOf, runs, linesFor, placesOf, titleLines, goesOn, depths, repeated, rowsOf, piecesOf, spanOf, leadOf, besideLine, shortName, headOf, partsOf, marksOf, runsIn, aboutTitle, unsaid, englishOf, coverOf, cutWords, flat, inOrder } from './explain_words.js';
+import { bare, dirOf, runs, linesFor, placesOf, titleLines, goesOn, depths, repeated, rowsOf, piecesOf, spanOf, leadOf, besideLine, shortName, headOf, partsOf, marksOf, runsIn, wholeOf, aboutTitle, unsaid, englishOf, coverOf, cutWords, flat, inOrder } from './explain_words.js';
 import { deckOf, hideable, paintFigure } from './explain_fig.js';
 import { arabicAt } from './explain_names.js';
 
@@ -64,7 +64,7 @@ const titleWords = (t, own) => (own ? t.replace(/^(The|An?|ال\S*) /, '$1\u00A0
 /** a sentence of the explanation: its beginning bold; its line's own English not said twice */
 function sentence(p, names, terms) { const b = besideLine(p.ar, names, terms); return para(b.lead ? el('b', '', words(b.lead)) : null, words(b.rest)); }
 /** a sentence about names that are read in the figure: the first of them it says is under the highlighter, as in the figure, the others bold; when it says none of them (or in Arabic only), they stand before it */
-function named(p, names) { const t = String(p.ar), spans = [], left = names.filter((n) => { const l = runsIn(t, n).filter(([a, b]) => !spans.some(([x, y]) => a < y && b > x)); spans.push(...l); return !l.length; }), lead = leadOf(t); spans.sort((a, b) => a[0] - b[0]); return para(left.flatMap((n) => { const b = el('bdi', '', el('b', 'hl', shortName(n))); b.dir = dirOf(n); return [b, ' ']; }), words(t, [...(lead ? [[0, lead, 'b']] : []), ...spans.map((r, i) => [...r, i || left.length ? 'b' : 'hl'])])); }
+function named(p, names) { const t = String(p.ar), spans = [], left = names.filter((n) => { const l = runsIn(t, n).filter(([a, b]) => !spans.some(([x, y]) => a < y && b > x)); spans.push(...l); return !l.length; }), lead = leadOf(t); return para(left.flatMap((n) => { const b = el('bdi', '', el('b', 'hl', shortName(n))); b.dir = dirOf(n); return [b, ' ']; }), words(t, [...(lead ? [[0, lead, 'b']] : []), ...wholeOf(t, spans).map((r, i) => [...r, i || left.length ? 'b' : 'hl'])])); }
 /** two lines of the slide that are one sentence, as one */
 const whole = (a, b) => (/\p{L}[-‐]$/u.test(a) ? a + b : `${a} ${b}`);
 
