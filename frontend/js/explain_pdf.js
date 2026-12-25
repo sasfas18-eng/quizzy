@@ -5,7 +5,7 @@
 // Laid out by the browser off the screen (Arabic and English as it sets them), painted on a canvas, each canvas a page of the PDF - on the device, no server.
 import { C, mark, tick, link, brace, logo, paper, round } from './explain_ink.js';
 import { bare, dirOf, runs, linesFor, placesOf, titleLines, goesOn, depths, repeated, rowsOf, besideLine, shortName, headOf, partsOf, marksOf, unsaid, englishOf, coverOf, flat, inOrder } from './explain_words.js';
-import { deckOf, paintFigure } from './explain_fig.js';
+import { deckOf, hideable, paintFigure } from './explain_fig.js';
 import { arabicAt } from './explain_names.js';
 
 const W = 1123, H = 794, K = 2, SIDE = 64, TOP = 40, FOOT = 54;      // (an A4 sheet lying down, in CSS px; its canvas twice as fine)
@@ -41,8 +41,8 @@ const CSS = `.pg,.pg *{box-sizing:border-box;margin:0;padding:0;font-style:norma
 .rm{position:absolute;left:${SIDE}px;right:${SIDE}px;bottom:${FOOT + 8}px;direction:rtl;display:flex;column-gap:36px;padding:calc(9px*var(--r)) 26px calc(11px*var(--r)) 24px}
 .rm i{flex:none;font:700 calc(22px*var(--r))/calc(31px*var(--r)) "Reem Kufi",sans-serif;color:${C.coral};white-space:nowrap}.rm div{flex:1 1 0;min-width:0;font-weight:600;font-size:calc(17.5px*var(--r));line-height:calc(31px*var(--r));color:${C.ink};text-align:right}
 .ft{position:absolute;left:${SIDE}px;right:${SIDE}px;bottom:20px;height:26px;display:flex;align-items:center;direction:ltr;color:${C.ink2};font-size:12.5px;line-height:16px}
-.ft .no{font:700 19px/24px "Reem Kufi",sans-serif;color:${C.ink};margin-right:12px;flex:none}.ft .nm2{flex:0 1 auto;max-width:36%;white-space:nowrap;overflow:hidden}.ft .cp{flex:1 1 0;min-width:0;text-align:center;font:400 10px/13px "IBM Plex Serif",serif;padding:0 18px;max-height:26px;overflow:hidden}
-.ft .q{flex:none;font:700 15px/20px "Reem Kufi",sans-serif;color:${C.brand};direction:rtl;padding-right:27px}`;
+.ft .no{font:700 19px/24px "Reem Kufi",sans-serif;color:${C.ink};margin-right:12px;flex:none}.ft .nm2{flex:none;white-space:nowrap}.ft .cp{flex:1 1 0;min-width:0;text-align:center;font:400 10px/13px "IBM Plex Serif",serif;padding:0 18px;max-height:26px;overflow:hidden}
+.ft .by{flex:none;height:16px;margin:0 22px 0 18px}.ft .q{flex:none;font:700 15px/20px "Reem Kufi",sans-serif;color:${C.brand};direction:rtl;padding-right:27px}`;
 
 const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; for (const k of kids.flat()) if (k != null && k !== '') e.append(k); return e; };
 // words of both languages: each English run in a <bdi> of its own; an Arabic paragraph opens with the Arabic letter mark, so a number at its start or after an
@@ -108,8 +108,19 @@ export function pageOf(s, deck, fig, way) {
   if (stack) bd.append(fig ? el('div', 'mid', el('div', 'lf', box, el('div', 'rows st lo')), el('div', 'rows st up', list, gl)) : el('div', 'two', el('div', 'rows st lo'), el('div', 'rows st up', list, gl))); else bd.append(...[box, mode === 'open' ? null : el('div', `rows ${x ? 'cols' : 'solo'}`, list), gl].filter(Boolean));
   pg.append(bd);
   if (x && x.remember.length) pg.append(el('div', 'rm', el('i', '', 'تذكّر للاختبار'), el('div', '', x.remember.map((t) => para(words(t))))));
-  pg.append(el('div', 'ft', el('span', 'no', String(s.p)), el('span', 'nm2', deck.title), el('span', 'cp', [...low].map((i) => bare(s.lines[i])).filter((t, i, a) => a.indexOf(t) === i).join('   ')), el('span', 'q', 'كويزي')));
+  pg.append(footOf(String(s.p), deck.title, [...low].map((i) => bare(s.lines[i])).filter((t, i, a) => a.indexOf(t) === i).join('   ')));
   return pg; }
+
+/** the foot of a page: the slide's number, the lecture's name, small what every slide repeats (rights), who made the file, كويزي. What is longer than its room is cut at a word: a painted word is not cut by its box */
+function footOf(no, name, rights) { const g = document.createElement('canvas').getContext('2d'), wide = (font, t) => { g.font = font; return g.measureText(t).width; }, F = '400 12.5px "IBM Plex Sans Arabic", sans-serif', R = '400 10px "IBM Plex Serif", "IBM Plex Sans Arabic", serif', by = credit(g, 1);
+  const cut = (font, t, w) => { if (wide(font, t) <= w) return t; const l = t.split(/\s+/), end = (z) => `${z.replace(/[\s,.;:،؛_–—-]+$/, '')}…`; while (l.length > 1 && wide(font, end(l.join(' '))) > w) l.pop(); let z = l.join(' '); while (z.length > 1 && wide(font, end(z)) > w) z = z.slice(0, -1); return end(z); };
+  const room = W - 2 * SIDE - wide(kufi(19), no) - 12 - by.w - 40 - wide(kufi(15), 'كويزي') - 27, all = rights ? wide(R, rights) + 40 : 24, two = Math.min(all, all * 0.58 + 30), title = cut(F, name, wide(F, name) + all <= room ? room : Math.max(150, room - two)), left = room - wide(F, title) - 40;
+  const e = el('div', 'ft', el('span', 'no', no), el('span', 'nm2', title), el('span', 'cp', rights ? cut(R, rights, wide(R, rights) <= left ? left : left * 1.76) : ''), el('span', 'by'), el('span', 'q', 'كويزي')); e.querySelector('.by').style.width = `${Math.ceil(by.w)}px`; e.children[1].dir = dirOf(title); return e; }
+
+/** the long words of an element, each with the sign that follows it, as ranges: () => does each stand on one line? (a column too narrow for a word cuts it in two, or leaves its comma on the next line) */
+function wholeWords(e) { const by = new Map(), all = [], w = document.createTreeWalker(e, 4); for (let n = w.nextNode(); n; n = w.nextNode()) { const b = n.parentElement.closest('.nm b,.ln,.nl,.nm,.en'); if (b) by.set(b, [...(by.get(b) || []), n]); }
+  by.forEach((l) => { const at = (i, end) => { for (const n of l) { if (end ? i <= n.data.length : i < n.data.length) return [n, i]; i -= n.data.length; } return [l[l.length - 1], l[l.length - 1].data.length]; }; for (const m of l.map((n) => n.data).join('').matchAll(/[\p{L}\p{M}\p{N}]{9,}[^\s\p{L}\p{N}/–—-]*/gu)) { const r = document.createRange(); r.setStart(...at(m.index)); r.setEnd(...at(m.index + m[0].length, true)); all.push(r); } });
+  return () => all.every((r) => { const y = [...r.getClientRects()].filter((q) => q.width > 0).map((q) => q.top); return y.length < 2 || Math.max(...y) - Math.min(...y) < 5; }); }
 
 /** the text's size and the columns that make the page's best use, by trying: never another page, nothing outside this one. { s: the text's scale, score, way, k: the figure's own way and size (px for a slide's width) } */
 export function fitPage(pg, fig) { const q = (c) => pg.querySelector(c), bd = q('.bd'), rm = q('.rm'), t = q('.t'), gl = q('.gl'), set = (k, v) => pg.style.setProperty(k, v), full = W - 2 * SIDE;
@@ -128,9 +139,12 @@ export function fitPage(pg, fig) { const q = (c) => pg.querySelector(c), bd = q(
   const between = (tab, v) => { if (v <= tab[0][0]) return tab[0][1]; for (let i = 1; i < tab.length; i++) if (v <= tab[i][0]) { const [a, x] = tab[i - 1], [b, y] = tab[i]; return x + ((y - x) * (v - a)) / (b - a); } return tab[tab.length - 1][1]; }, steps = [1.1, 1, 0.9, 0.8, 0.7, 0.6, 0.45];
   if (!fig && q('.op')) return fitOpen();
   if (!fig && q('.two')) return fitTwo();
-  if (!fig) { const rows = q('.rows'); terms(full); let best = null; const cols = rows.classList.contains('cols') ? [0.24, 0.29, 0.34, 0.40, 0.46, 0.52] : [null];
-    for (const f of cols) { if (f) set('--en', `${Math.round(f * 100)}%`); const h = tall(1) * (1 + (f ? Math.abs(f - 0.46) * 0.35 : 0)); if (!best || h < best.h) best = { f, h }; } if (best.f) set('--en', `${Math.round(best.f * 100)}%`);
-    const set1 = (z) => { terms(full / z); return tall(z); }; let s = largest(1.14, (z) => set1(z) <= room()); if (s >= 1.14 && bd.offsetHeight < room() * 0.6) s = largest(1.42, (z) => set1(z) <= room() * 0.66); const n = rows.children.length + (gl ? 1 : 0); share(room() - bd.offsetHeight, n + 1, s, 0.9); const left = room() - bd.offsetHeight; if (left > 70) rows.style.marginTop = `calc(var(--g) + ${Math.round(4 + Math.min(left * 0.26, 64))}px)`; return { s, score: Math.min(s, 1.02) - (left < -1 ? 9 : 0) }; }
+  if (!fig) { const rows = q('.rows'), cols = rows.classList.contains('cols') ? [0.24, 0.29, 0.34, 0.40, 0.46, 0.52] : [null], set1 = (z) => { terms(full / z); return tall(z); };
+    // (no word cut in two because its column is narrow: «photolithoautotrophically,» with its comma on the next line. Where one would be, the page is set again with a column that holds it)
+    const words = cols[0] ? [...rows.querySelectorAll('.en')].map(wholeWords) : [], whole = () => words.every((ok) => ok());
+    const lay = (hold) => { let best = null; terms(full); for (const f of cols) { if (f) set('--en', `${Math.round(f * 100)}%`); const h = tall(1) * (1 + (f ? Math.abs(f - 0.46) * 0.35 : 0)) * (hold && !whole() ? 2 : 1); if (!best || h < best.h) best = { f, h }; } if (best.f) set('--en', `${Math.round(best.f * 100)}%`);
+      if (hold) { size(1); hold = whole(); } const fits = (z, of) => set1(z) <= room() * of && (!hold || whole()); let s = largest(1.14, (z) => fits(z, 1)); if (s >= 1.14 && bd.offsetHeight < room() * 0.6) s = largest(1.42, (z) => fits(z, 0.66)); return s; };
+    let s = lay(false); if (cols[0] && !whole()) s = lay(true); const n = rows.children.length + (gl ? 1 : 0); share(room() - bd.offsetHeight, n + 1, s, 0.9); const left = room() - bd.offsetHeight; if (left > 70) rows.style.marginTop = `calc(var(--g) + ${Math.round(4 + Math.min(left * 0.26, 64))}px)`; return { s, score: Math.min(s, 1.02) - (left < -1 ? 9 : 0) }; }
   // a slide that is only a title: as large as its half of the page lets it be, its explanation beside it, both in the middle of the page
   function fitOpen() { const op = q('.op'); set('--h', 1); let px = 88; for (; px > 34; px -= 4) { set('--t', `${px}px`); if (t.scrollWidth <= t.clientWidth + 1 && t.offsetHeight <= px * 1.18 * 4 + 2 && t.offsetHeight < 330) break; }
     if (!op.children[1]) op.style.gridTemplateColumns = 'minmax(0,1fr)'; const s = largest(1.1, (z) => { set('--s', z); set('--v', z); set('--g', `${gapOf(z)}px`); terms(full / z); return bd.offsetHeight <= room() - 24; }); set('--r', Math.max(s, 0.95)); bd.style.top = `${TOP + Math.max(0, (room() - bd.offsetHeight) * 0.47)}px`; return { s, score: 9 }; }
@@ -194,6 +208,7 @@ function paint(cv, inkv, pg, k, fig, set, v = { x: 0, y: 0, z: K }) { const g = 
   caps.forEach((q) => { if (q.c.told) mark(n, [[q.m - q.w / 2 - 2, q.y - q.px * 0.3 + 0.6], [q.m + q.w / 2 + 3, q.y - q.px * 0.3 - 0.6]], [q.px * 0.16, -q.px * 0.6], { seed: seed++, streaks: 5, wob: 0.4, step: 9 }); });
   const op = pg.querySelector('.op'); if (op) { const t = op.querySelector('.t'), r = document.createRange(); r.selectNodeContents(t); const L = [...r.getClientRects()], px = parseFloat(getComputedStyle(t).fontSize), u = px / 130, top = L[0].top, one = L.filter((z) => Math.abs(z.top - top) < px / 2), x0 = Math.min(...one.map((z) => z.left)) - O.left - 18 * u, x1 = Math.max(...one.map((z) => z.right)) - O.left + 14 * u, cy = L[0].top - O.top + L[0].height / 2 + 7 * u, dy = (x1 - x0) * 0.0121; mark(n, [[x0, cy + dy], [x1, cy - dy]], [24 * u, -72 * u], { seed: 4 + (k % 7), streaks: 22, wob: 1, paper: C.paper, dry: 0.8 }); }
   const rm = pg.querySelector('.rm'); if (rm) { const b = at(rm), m = Math.max(1, Math.round(b.h / 29)), p = b.h / m; for (let j = 0; j < m; j++) mark(n, [[b.x + 8 + (j % 3) * 3, b.y + p * (j + 0.5) + 1.2], [b.r - 8 - (j % 3) * 4, b.y + p * (j + 0.5) - 0.8]], [p * 0.17, -p * 0.59], { seed: 31 + (k % 61) * 7 + j * 3, streaks: 10, wob: 0.9, paper: C.paper, dry: 0.45, color: C.soft }); }
+  const f = at(pg.querySelector('.by')), by = credit(g, 1), yb = f.y + f.h / 2 + 4.4; by.ink(n, f.x, yb);
   g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'multiply'; g.drawImage(inkv, 0, 0); g.globalCompositeOperation = 'source-over'; lens(g);
   // the bullets
   g.fillStyle = C.brand; pg.querySelectorAll('.ln[data-bu]').forEach((e) => { const st = getComputedStyle(e), fs = parseFloat(st.fontSize), lh = parseFloat(st.lineHeight), b = at(e), u = fs / 18.5, rtl = e.dir === 'rtl', in0 = parseFloat(rtl ? st.paddingRight : st.paddingLeft) - 21 * u;
@@ -212,7 +227,7 @@ function paint(cv, inkv, pg, k, fig, set, v = { x: 0, y: 0, z: K }) { const g = 
   // the Arabic of each, under it
   const face = (px) => `600 ${px}px "IBM Plex Sans Arabic", sans-serif`; labels.forEach(({ p, x, y, z }) => { g.fillStyle = C.brand; g.textAlign = 'right'; g.textBaseline = 'alphabetic'; try { g.direction = 'rtl'; } catch (_) { /* (an older canvas) */ } arabicAt(p, z, (t, px) => { g.font = face(px); return g.measureText(ALM + t).width; }).forEach((a) => { g.font = face(a.px); g.fillText(ALM + a.t, x + a.x * z, y + a.y * z); }); });
   caps.forEach((q) => { g.textAlign = 'center'; g.textBaseline = 'alphabetic'; const put = (t, font, color, y, rtl) => { g.font = font; g.fillStyle = color; try { g.direction = rtl ? 'rtl' : 'ltr'; } catch (_) { /* (an older canvas) */ } g.fillText(rtl ? ALM + t : t, q.m, y); }; put(q.c.t, q.font, C.ink, q.y, q.rtl); if (q.c.ar) put(q.c.ar, face(Math.max(9.5, q.px * 0.92)), C.brand, q.y + Math.min(q.px * 1.5, set.k * 0.026), true); });
-  paintWords(g, pg, O); const q = at(pg.querySelector('.q')); logo(g, q.r - 20, q.y + q.h / 2 - 10, 20); }
+  paintWords(g, pg, O); by.words(g, f.x, yb); const q = at(pg.querySelector('.q')); logo(g, q.r - 20, q.y + q.h / 2 - 10, 20); }
 
 // ---- the figure, finer than its page -------------------------------------------------------------------------------------------------------------
 const FINE = 4, DOTS = 7e6;      // (dots for a px of the page: a figure's smallest letters are read when the page is enlarged; and the most dots of one picture: an iPad's canvas)
@@ -235,15 +250,21 @@ export function setTitle(g, title, wide, tall, max, min = 40) { const ws = title
     if (sp.length || px <= min) { const cuts = sp[0] || [ws.length], lines = []; let a = 0; cuts.forEach((b) => { lines.push(ws.slice(a, b).join(' ')); a = b; }); return { px, lines, w: lines.map((l) => g.measureText(l).width) }; } } }
 const spaced = (g, t, x, y, sp) => { if (dirOf(t) === 'rtl') { g.fillText(t, x, y); return; } for (const ch of t) { g.fillText(ch, x, y); x += g.measureText(ch).width + sp; } };
 const base = (g, top, px) => { const m = g.measureText('Hg'); return top + px / 2 + ((m.fontBoundingBoxAscent || px * 0.9) - (m.fontBoundingBoxDescent || px * 0.3)) / 2; };
+/** who made the file, in the page's own hand: «Created by» in the italic of its captions, the name in the letters of its titles, set wide, on a stroke of the highlighter. One drawing for every page: u = 1 in a page's foot, larger on the first and the last.
+ *  { w: how wide it is; ink(n, x, y): its stroke, words(g, x, y): its letters - x: its left end, y: its base line } */
+function credit(g, u) { const small = `italic 400 ${12.5 * u}px "IBM Plex Serif", serif`, sp = 1.5 * u, gap = 11 * u; g.font = small; const a = g.measureText('Created by').width + gap; g.font = kufi(12.5 * u);
+  let b = a; const at = ['SAAD', 'MUQBIL'].map((t) => { const x = b; b += [...t].reduce((v, ch) => v + g.measureText(ch).width + sp, 0) + 5.5 * u; return [t, x]; }); b -= 5.5 * u + sp;
+  return { w: b + 7 * u, ink: (n, x, y) => mark(n, [[x + a - 5 * u, y - 3.7 * u], [x + b + 5 * u, y - 4.7 * u]], [2.4 * u, -7.6 * u], { seed: 21, streaks: Math.round(5 + 5 * u), wob: 0.4 * u, step: 9 * u, ...(u > 1.4 ? { paper: C.paper, dry: 0.4 } : {}) }),
+    words: (c, x, y) => { c.textAlign = 'left'; c.textBaseline = 'alphabetic'; try { c.direction = 'ltr'; } catch (_) { /* (an older canvas) */ } c.font = small; c.fillStyle = C.ink2; c.fillText('Created by', x, y); c.font = kufi(12.5 * u); c.fillStyle = C.ink; at.forEach(([t, dx]) => spaced(c, t, x + dx, y, sp)); } }; }
 function coverPage(cv, inkv, cover, end) { const g = cv.getContext('2d'), n = inkv.getContext('2d'), rtl = dirOf(cover.title) === 'rtl'; g.setTransform(K, 0, 0, K, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; paper(g, W, H, true); n.setTransform(K, 0, 0, K, 0, 0); n.clearRect(0, 0, W, H);
   const lay = () => { g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'multiply'; g.drawImage(inkv, 0, 0); g.globalCompositeOperation = 'source-over'; g.setTransform(K, 0, 0, K, 0, 0); }; try { g.direction = rtl ? 'rtl' : 'ltr'; } catch (_) { /* (an older canvas) */ } g.textBaseline = 'alphabetic'; g.textAlign = rtl ? 'right' : 'left';
-  const X = rtl ? W - 66 : 66, label = cover.label.toUpperCase();
+  const X = rtl ? W - 66 : 66, label = cover.label.toUpperCase(), by = credit(g, 1.72), yb = base(g, H - 78 + 4, 26); by.ink(n, 66, yb);
   if (!end) { const T = setTitle(g, cover.title, W - 200, 470, 130), px = T.px, pitch = px * 1.215, lab = label ? 46 + 30 : 0, top = (H - (T.lines.length * pitch - px * 0.215 + lab)) / 2 + 17, u = px / 130, w = T.w[0], cy = top + px / 2 + 7 * u, x0 = 66 - 18 * u, x1 = 66 + w + 14 * u, dy = (x1 - x0) * 0.0121, flip = (x) => (rtl ? W - x : x);
     mark(n, rtl ? [[flip(x1), cy + dy], [flip(x0), cy - dy]] : [[x0, cy + dy], [x1, cy - dy]], [24 * u, -72 * u], { seed: 4, streaks: 30, paper: C.paper, dry: 1 }); lay();
     g.fillStyle = C.ink; g.font = kufi(px); T.lines.forEach((l, i) => g.fillText(l, X, base(g, top + i * pitch, px)));
     if (label) { g.fillStyle = C.brand; g.font = kufi(30); spaced(g, label, rtl ? X - 6 : 72, base(g, top + T.lines.length * pitch - px * 0.215 + 46, 30), 2.7); } }
   else end(g, n, lay, { rtl, X, label });
-  g.font = kufi(26); g.fillStyle = C.brand; g.textAlign = 'right'; try { g.direction = 'rtl'; } catch (_) { /* (an older canvas) */ } const by = H - 78; logo(g, W - 66 - 34, by, 34); g.fillText('كويزي', W - 66 - 44, base(g, by + 4, 26)); }
+  g.font = kufi(26); g.fillStyle = C.brand; g.textAlign = 'right'; try { g.direction = 'rtl'; } catch (_) { /* (an older canvas) */ } logo(g, W - 66 - 34, H - 78, 34); g.fillText('كويزي', W - 66 - 44, base(g, H - 78 + 4, 26)); by.words(g, 66, yb); }
 /** the last page: the logo's tick painted large in its middle, the lecture's title under it */
 function endPage(cv, inkv, cover) { coverPage(cv, inkv, cover, (g, n, lay, { label, rtl }) => { const T = setTitle(g, cover.title, 800, 168, 60, 30), px = T.px, pitch = px * 1.215, high = 260, gap = 62, all = high + gap + T.lines.length * pitch - px * 0.215 + (label ? 48 : 0), top = Math.max(56, (H - all) / 2 - 22); tick(n, W / 2 + 8, top + high / 2 + 3, 17, { seed: 8, paper: C.paper, dry: 0.8, streaks: 28 }); lay();
     const y = top + high + gap; g.textAlign = 'center'; g.fillStyle = C.ink; g.font = kufi(px); T.lines.forEach((l, i) => g.fillText(l, W / 2, base(g, y + i * pitch, px))); if (label) { g.fillStyle = C.brand; g.font = kufi(23); g.textAlign = 'left'; const w = rtl ? g.measureText(label).width : g.measureText(label).width + 2 * (label.length - 1); if (rtl) { g.textAlign = 'right'; g.fillText(label, W / 2 + w / 2, base(g, y + T.lines.length * pitch - px * 0.215 + 25, 23)); } else spaced(g, label, W / 2 - w / 2, base(g, y + T.lines.length * pitch - px * 0.215 + 25, 23), 2); } }); }
@@ -262,14 +283,15 @@ export function pdfOf(pages, title) { const enc = new TextEncoder(), parts = [],
 
 /** one slide as its page is made from it: its lines in the order they are read, a sentence about several lines cut into its parts */
 export const slideOf = (s) => ({ ...s, lines: inOrder(s.lines, s.boxes), x: s.x ? { ...s.x, points: partsOf(s.x.points) } : null });
-/** THE FILE: its bytes. data: what the page gathered ({ title, cover, fine: a part of a slide drawn from its own file (page, place, dots), slides: [{ p, img, fig, lines, boxes, x }] }); onp(done, of): how far. only: some of the pages (tests) */
+/** THE FILE: its bytes. data: what the page gathered ({ title, cover, fine: a part of a slide drawn from its own file (page, place, dots), unseen: which of a slide's lines its picture hides (page, places), slides: [{ p, img, fig, lines, boxes, x }] }); onp(done, of): how far. only: some of the pages (tests) */
 export async function explainBook(data, onp, only) { const S = data.slides.map(slideOf), N = S.length + 2, cover = coverOf(data.cover || [], data.title), pages = [], done = (k) => { if (onp) onp(k, N + S.length); }; await fonts();
   const host = el('div'); host.setAttribute('aria-hidden', 'true'); Object.assign(host.style, { position: 'fixed', left: '-30000px', top: '0', width: `${W}px`, height: `${H}px`, visibility: 'visible', pointerEvents: 'none', contain: 'layout' }); const root = host.attachShadow ? host.attachShadow({ mode: 'open' }) : host; const css = el('style', '', CSS); root.append(css); document.body.append(host);
   const cv = document.createElement('canvas'), ik = document.createElement('canvas'); cv.width = ik.width = W * K; cv.height = ik.height = H * K; const want = (i) => !only || only.includes(i);
   const jpeg = async (c, q) => { const b = await new Promise((ok, no) => c.toBlob((v) => (v ? ok(v) : no(new Error('jpeg'))), 'image/jpeg', q)); return { jpeg: new Uint8Array(await new Response(b).arrayBuffer()), w: c.width, h: c.height }; }, keep = async (i, fine) => { pages.push({ ...(await jpeg(cv, 0.88)), i, ...(fine ? { fine } : {}) }); done(S.length + i + 1); };
   // (all the figures' own pictures together: a file that is still sent and opened easily. One that takes more than its share is kept a little lighter)
   const fcv = document.createElement('canvas'), fik = document.createElement('canvas'), share = Math.min(1.2e6, 18e6 / Math.max(1, S.filter((s) => s.img && s.fig).length)), close = async (pg, k, fig, set, v) => { fcv.width = fik.width = Math.round(v.w * v.z); fcv.height = fik.height = Math.round(v.h * v.z); paint(fcv, fik, pg, k, fig, set, v); let f = null; for (const q of [0.9, 0.82, 0.74, 0.66]) { f = await jpeg(fcv, q); if (f.jpeg.length <= share) break; } fcv.width = fcv.height = fik.width = fik.height = 1; return { ...f, at: [v.x / W, v.y / H, v.w / W, v.h / H] }; };
-  try { const again = repeated(S), deck = await deckOf(S, { onp: done, foot: again, part: data.part }); deck.title = cover.title; deck.again = again;
+  try { if (data.unseen) for (const s of S) if (s.img && hideable(s)) s.hid = new Set(await data.unseen(s.p, s.boxes));
+    const again = repeated(S), deck = await deckOf(S, { onp: done, foot: again, part: data.part }); deck.title = cover.title; deck.again = again;
     if (want(0)) { coverPage(cv, ik, cover); await keep(0); }
     for (let k = 0; k < S.length; k++) { if (!want(k + 1)) continue; const fig = await deck.figure(k); if (S[k].only && !fig) { data.blank = (data.blank || 0) + 1; continue; } let best = null;      // (a slide with nothing on it)
       for (const mode of waysTo(S[k], fig)) { if (best && ((mode === 'two+' && best.s > 0.86) || (mode.startsWith('tight') && best.s > 0.82))) continue; const pg = pageOf(S[k], deck, fig, mode); if (!pg) continue; root.append(pg); const r = { pg, mode, ...fitPage(pg, fig) }; pg.remove(); if (mode.endsWith('+')) r.score -= 0.03; if (mode.startsWith('tight')) r.score -= 0.05; if (!best || r.score > best.score) best = r; }

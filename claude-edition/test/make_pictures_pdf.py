@@ -1,4 +1,4 @@
-# python3 claude-edition/test/make_pictures_pdf.py <out.pdf> [<dark.pdf> [<charts.pdf>]] - a lecture whose slides carry pictures, and some that are nothing but a picture (invented content: a garden lesson), on one template
+# python3 claude-edition/test/make_pictures_pdf.py <out.pdf> [<dark.pdf> [<charts.pdf> [<pond.pdf>]]] - a lecture whose slides carry pictures, and some that are nothing but a picture (invented content: a garden lesson), on one template
 # (a band at the head, a thin bar at the foot): a photograph beside its lines; a drawing with fine names in small letters round it (lines and letters, no photograph); one picture alone
 # in the middle of its slide; one that fills its slide; two pictures and not a word; a slide of the template with nothing on it; words only; a photograph of few dots.
 # <dark.pdf>: a second one, on dark slides whose colour changes from head to foot: a drawing on white that begins and ends between two dots; four charts on the same white panel - so that it reads as the lecture's template -, each with its axes.
@@ -66,3 +66,25 @@ if len(sys.argv) > 3:      # charts drawn alike, on every other slide or so: bar
         if k == 4: c.saveState(); p = c.beginPath(); p.ellipse(560, 80, 300, 240); c.clipPath(p, stroke=0, fill=0); c.drawImage(photo(1200, 960, (40, 80, 40), (90, 160, 70)), 560, 80, 300, 240); c.restoreState()      # a photograph cut to an oval
         turn()
     c.save(); print(sys.argv[3])
+
+if len(sys.argv) > 4:      # titles that stand on a green band, higher or lower, wider or narrower on every slide - so that it is no template; a photograph that reaches into one; a title hidden under its own drawing; names in green boxes of one size round a photograph, and no title; sentences set two lines apart
+    W, H = 720, 540; c = canvas.Canvas(sys.argv[4], pagesize=(W, H)); random.seed(9)
+    def pond(title=None, y=440, h=0, x=0, w=W, at=60, rows=(), step=46):
+        c.setFillColorRGB(1, 1, 1); c.rect(0, 0, W, H, fill=1, stroke=0)
+        if h: c.setFillColorRGB(.227, .659, .455); c.rect(x, y, w, h, fill=1, stroke=0)
+        if title: c.setFillColorRGB(*((1, 1, 1) if h else (.1, .1, .1))); c.setFont('Helvetica-Bold', 30); c.drawString(at, y + h / 2 - 10, title)
+        c.setFillColorRGB(.12, .12, .12); c.setFont('Helvetica', 20); [c.drawString(70 if t.startswith('•') else 88, 360 - step * i, t) for i, t in enumerate(rows)]
+    pond('The Pond', rows=['Garden School']); turn()
+    pond('What lives in the pond', 420, 96, at=190, rows=['•  Frogs, herons and dragonflies.', '•  Small fish that eat the weed.', '•  Snails under every stone.']); turn()
+    pond('The heron', 440, 64, 40, 640); c.drawImage(photo(1200, 1500, (70, 80, 110), (110, 130, 200)), 390, 80, 290, 372); c.setFillColorRGB(.12, .12, .12); c.setFont('Helvetica', 20); [c.drawString(50, 360 - 46 * i, t) for i, t in enumerate(['•  It stands without moving.', '•  Then it strikes at a fish.'])]; turn()
+    pond(); c.setFillColorRGB(.1, .1, .1); c.setFont('Helvetica-Bold', 26); c.drawString(210, 300, 'Duckweed on the water'); im = Image.new('RGB', (1500, 1050), (250, 250, 246)); d = ImageDraw.Draw(im)
+    for k in range(40): u, v = 40 + (k % 10) * 145, (60, 200, 700, 850)[k // 10] + (k * 37) % 50; d.ellipse((u, v, u + 118, v + 96), fill=(200, 110 + k % 4 * 6, 60), outline=(90, 40, 20), width=5); d.line((u + 59, v + 48, u + 66, v + 150), fill=(90, 40, 20), width=4)
+    b = io.BytesIO(); im.save(b, 'PNG'); b.seek(0); c.drawImage(ImageReader(b), 60, 70, 600, 420); turn()
+    pond(); c.drawImage(photo(1300, 1100, (60, 60, 90), (90, 90, 140), 3), 200, 90, 325, 275)
+    for x, y, t, u, v in [(40, 345, 'Feeler', 260, 330), (560, 345, 'Wing', 470, 330), (40, 80, 'Eye', 260, 125), (560, 80, 'Leg', 470, 125)]: c.setStrokeColorRGB(.2, .2, .2); c.setLineWidth(1.4); c.line(x + 120 if x < 200 else x, y + 18, u, v); c.setFillColorRGB(.227, .659, .455); c.rect(x, y, 120, 36, fill=1, stroke=0); c.setFillColorRGB(1, 1, 1); c.setFont('Helvetica-Bold', 17); c.drawCentredString(x + 60, y + 12, t)
+    turn()
+    pond('Frogs and their eggs', 400, 124, 0, 600, 90, ['•  A frog lays her eggs in the still water at the edge of the', 'pond.', '•  The eggs open after a week or two, and out of them the', 'tadpoles swim.'], 60); turn()
+    pond('The pond in winter', 462, 50, 60, 600, 230, ['•  The ice is thin near the reeds.', '•  The frogs sleep in the mud.']); turn()
+    pond('Plants of the water', rows=['•  Reeds hold the bank.', '•  Lilies give shade to the fish.']); turn()
+    pond('What we saw today', 410, 84, 130, 590, 240, ['•  The pond is full of life.', '•  Each needs the others.']); turn()
+    c.save(); print(sys.argv[4])
