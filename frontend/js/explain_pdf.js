@@ -13,7 +13,7 @@ import { arabicAt } from './explain_names.js';
 import { plainFonts, newFile } from './explain_file.js';
 
 const W = 1123, H = 794, SIDE = 64, TOP = 40, FOOT = 54, GAP = 58, COL = 38;      // (an A4 sheet lying down, in CSS px. GAP: between the slide's words and their explanation; the green begins in its middle. COL: between two columns)
-const CSS = `.pg,.pg *{box-sizing:border-box;margin:0;padding:0;font-style:normal;text-decoration:none;letter-spacing:0;text-transform:none;text-indent:0;word-spacing:0;white-space:normal}
+const CSS = `.pg,.pg *{box-sizing:border-box;margin:0;padding:0;font-style:normal;text-decoration:none;letter-spacing:0;text-transform:none;text-indent:0;word-spacing:0;white-space:normal;text-rendering:geometricPrecision}
 .pg{--a:24px;--b:16px;--d:1;--sp:14px;--cg:${COL}px;--up:0px;--rp:9px;--ws:520px;--wn:417px;--t:46px;--r:1;position:absolute;left:0;top:0;width:${W}px;height:${H}px;overflow:hidden;color:${C.ink};font:400 16px/1.7 "IBM Plex Sans Arabic",sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%;direction:ltr;text-align:left;overflow-wrap:break-word}
 .pg .nb{white-space:nowrap}
 .bd{position:absolute;left:${SIDE}px;right:${SIDE}px;top:${TOP}px}
@@ -112,7 +112,7 @@ export function pageOf(s, deck, fig) {
   return pg; }
 
 /** the foot of a page: the slide's number, the lecture's name, small what every slide repeats (rights), كويزي. What is longer than its room is cut at a word: a painted word is not cut by its box */
-function footOf(no, name, rights) { const g = document.createElement('canvas').getContext('2d'), wide = (font, t) => { g.font = font; return g.measureText(t).width; }, F = '400 12.5px "IBM Plex Sans Arabic", sans-serif', R = '400 10px "IBM Plex Serif", "IBM Plex Sans Arabic", serif';
+function footOf(no, name, rights) { const g = document.createElement('canvas').getContext('2d'); g.textRendering = 'geometricPrecision'; const wide = (font, t) => { g.font = font; return g.measureText(t).width; }, F = '400 12.5px "IBM Plex Sans Arabic", sans-serif', R = '400 10px "IBM Plex Serif", "IBM Plex Sans Arabic", serif';
   const cut = (font, t, w) => { if (wide(font, t) <= w) return t; const l = t.split(/\s+/), end = (z) => `${z.replace(/[\s,.;:،؛_–—-]+$/, '')}…`; while (l.length > 1 && wide(font, end(l.join(' '))) > w) l.pop(); let z = l.join(' '); while (z.length > 1 && wide(font, end(z)) > w) z = z.slice(0, -1); return end(z); };
   const room = W - 2 * SIDE - wide(kufi(19), no) - 12 - wide(kufi(15), 'كويزي') - 27, all = rights ? wide(R, rights) + 40 : 24, two = Math.min(all, all * 0.58 + 30), title = cut(F, name, wide(F, name) + all <= room ? room : Math.max(150, room - two)), left = room - wide(F, title) - 40;
   const e = el('div', 'ft', el('span', 'no', no), el('span', 'nm2', title), el('span', 'cp', rights ? cut(R, rights, wide(R, rights) <= left ? left : left * 1.76) : ''), el('span', 'q', 'كويزي')); e.children[1].dir = dirOf(title); return e; }
@@ -187,18 +187,20 @@ export function fitPage(pg, fig) { const q = (c) => pg.querySelector(c), set = (
     pl.style.gridTemplateColumns = `${o.ws}px minmax(0,1fr)`; set('--a', o.a); frame(o.way, o.k); return o; } }
 
 // ---- the page painted ----------------------------------------------------------------------------------------------------------------------------
-const descents = new Map();
+/** how far under its base line a line's box ends (high: how high the box is). A canvas may say it of the font as it is, where the page has it in whole px */
+const downOf = (m, px, high) => { const a = m.fontBoundingBoxAscent, d = m.fontBoundingBoxDescent; if (d == null) return px * 0.27; if (Math.abs(a + d - high) < 0.02) return d; const r = Math.round(d); return Math.abs(Math.round(a) + r - high) < 0.02 ? r : (d * high) / (a + d); };
 /** every word of the page, line by line as the browser broke them, each run in its own font, colour and direction, as wide as it is there */
 function paintWords(g, root, O) { const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), rg = document.createRange();
   for (let t = tw.nextNode(); t; t = tw.nextNode()) { if (!/[^\s\u061c]/.test(t.data)) continue; const st = getComputedStyle(t.parentElement), font = `${st.fontStyle} ${st.fontWeight} ${st.fontSize} ${st.fontFamily}`, rtl = st.direction === 'rtl';
     g.font = font; g.fillStyle = st.color; try { g.direction = st.direction; } catch (_) { /* (an older canvas) */ } g.textBaseline = 'alphabetic';
-    if (!descents.has(font)) { const m = g.measureText('Hg'); descents.set(font, m.fontBoundingBoxDescent != null ? m.fontBoundingBoxDescent : parseFloat(st.fontSize) * 0.27); } const down = descents.get(font);
+    // (Safari gives the place of a part of a text in whole px, and only that of a whole run of it as it is: where a line ends is taken from the run that ends there, or a space further)
+    rg.selectNodeContents(t); const runs = [...rg.getClientRects()], gap = g.measureText(' ').width, end = (L, v, side) => { for (const r of runs) if (Math.abs(r.top - L.top) < 2) for (const d of [0, gap]) { const e = side < 0 ? r.left + d : r.right - d, off = Math.abs(e - v); if (off < 1.01) return off < 0.03 ? v : e; } return v; };
     const lines = [], re = /[^\s\u061c]+/g; let m; while ((m = re.exec(t.data))) { rg.setStart(t, m.index); rg.setEnd(t, m.index + m[0].length);
       // (a long word broken over two lines has a box on each: cut where the line ends)
       const boxes = [...rg.getClientRects()].filter((r) => r.width > 0.01); if (!boxes.length) continue; const parts = [];
       if (boxes.length > 1 && Math.abs(boxes[0].top - boxes[boxes.length - 1].top) > boxes[0].height / 2) { let a = m.index, y = null; for (let i = m.index; i < m.index + m[0].length; i++) { rg.setStart(t, i); rg.setEnd(t, i + 1); const r = rg.getBoundingClientRect(); if (y != null && Math.abs(r.top - y) > r.height / 2) { parts.push([a, i]); a = i; } y = r.top; } parts.push([a, m.index + m[0].length]); } else parts.push([m.index, m.index + m[0].length]);
       for (const [a, b] of parts) { rg.setStart(t, a); rg.setEnd(t, b); const r = rg.getBoundingClientRect(), L = lines[lines.length - 1]; if (L && Math.abs(L.top - r.top) < r.height / 2) { L.end = b; L.left = Math.min(L.left, r.left); L.right = Math.max(L.right, r.right); } else lines.push({ a, end: b, left: r.left, right: r.right, top: r.top, bottom: r.bottom }); } }
-    for (const L of lines) { const s = t.data.slice(L.a, L.end); g.textAlign = rtl ? 'right' : 'left'; g.fillText(rtl ? ALM + s : s, (rtl ? L.right : L.left) - O.left, L.bottom - O.top - down, L.right - L.left); } } }
+    for (const L of lines) { const s = t.data.slice(L.a, L.end), a = end(L, L.left, -1), z = end(L, L.right, 1); g.textAlign = rtl ? 'right' : 'left'; g.fillText(rtl ? ALM + s : s, (rtl ? z : a) - O.left, L.bottom - O.top - downOf(g.measureText('Hg'), parseFloat(st.fontSize), L.bottom - L.top), z - a); } } }
 
 /** where the explanation stands: كويزي's green made light. Beside the slide: from the page's top and edge down to «تذكّر للاختبار», and a line of dots over each row, across the two sides: what stands between two of them belongs together. In columns: the page's corner, and a box under each piece of the slide */
 const GREEN = '#E7EFE2';
