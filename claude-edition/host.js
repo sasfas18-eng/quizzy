@@ -215,8 +215,28 @@ async function sharedSet(path, v) { const p = await platform(); if (!p.shared ||
 async function figuresReady() { const p = await platform(); if (!p.sample || p.needCopy || !p.aiAvailable) return false; try { const l = p.sample.limits ? await p.sample.limits() : null; return !!(l && l.images); } catch { return false; } }
 /* what this view may send Claude as pictures: { maxCount, maxInputBytes, mediaTypes } or null */
 async function imageLimits() { const p = await platform(); if (!p.sample || p.needCopy || !p.aiAvailable) return null; try { const l = p.sample.limits ? await p.sample.limits() : null; return (l && l.images) || null; } catch { return null; } }
+/* THE LECTURES' OWN FILES, IN THE ACCOUNT: the page's `assets` store, which claude.ai gives only to who may edit it (the owner's page declares it; a student has none
+ * and keeps their files on their device). A file goes in parts of 14 MB, each a JSON text (base64): such a file is kept and given back byte for byte, whatever the
+ * lecture is. Whose parts they are is told by the account's own documents (shared/api-core.js); a part is removed with its lecture, or when its file did not get
+ * through whole. */
+const PART = 14 * 1048576, BITE = 24576;      // (BITE: a multiple of 3, so the pieces of base64 join as one)
+let ASSETS = null; const assets = () => (ASSETS ||= (async () => { const p = await platform(); if (!p.db) return null; try { return (await window.claude.use('assets')) || null; } catch { return null; } })());
+const twice = async (f) => { try { return await f(); } catch (e) { if (!e || !['store_unavailable', 'rate_limited', 'network'].includes(e.code)) throw e; await sleep(e.code === 'rate_limited' ? 20000 : 1500); return f(); } };      // (once more, never in a loop)
+const files = {
+  ready: async () => !!(await assets()),
+  /** the numbers its parts are kept under, in order */
+  async put(buf) { const a = await assets(); if (!a) return null; const all = new Uint8Array(buf), ids = [];
+    try { for (let at = 0; at < all.length; at += PART) { const part = all.subarray(at, at + PART), text = ['{"b64":"']; for (let i = 0; i < part.length; i += BITE) text.push(btoa(String.fromCharCode.apply(null, part.subarray(i, i + BITE)))); text.push('"}');
+      const blob = new Blob(text, { type: 'application/json' }); ids.push((await twice(() => a.upload(blob, { type: 'application/json' }))).id); } return ids; } catch (e) { await files.drop(ids); throw e; } },
+  /** the file again, whole; an error with code 'gone': it is not there any more */
+  async get(ids) { const parts = []; for (const id of ids) { const t = await twice(async () => { let r; try { r = await fetch('/_blob/' + encodeURIComponent(id)); } catch (_) { throw Object.assign(new Error('network'), { code: 'network' }); } if (r.status === 404 || r.status === 410) throw Object.assign(new Error('gone'), { code: 'gone' }); if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { code: 'network' }); return (await r.json()).b64; });
+      const u = new Uint8Array((t.length / 4) * 3 - (t.endsWith('==') ? 2 : t.endsWith('=') ? 1 : 0)); for (let i = 0, k = 0; i < t.length; i += 32768) { const b = atob(t.slice(i, i + 32768)); for (let j = 0; j < b.length; j++) u[k++] = b.charCodeAt(j); } parts.push(u); }
+    if (parts.length === 1) return parts[0].buffer; const all = new Uint8Array(parts.reduce((n, u) => n + u.length, 0)); let at = 0; for (const u of parts) { all.set(u, at); at += u.length; } return all.buffer; },
+  /** true: none of them is there any more */
+  async drop(ids) { const a = await assets(); if (!a) return false; let all = true; for (const id of ids || []) { try { await twice(() => a.delete(id)); } catch (_) { all = false; } } return all; },
+};
 window.QZ_HOST = {
-  figuresReady, imageLimits, boostLow,      // (foreground: set by the app - a quiz is being made in this page)
+  figuresReady, imageLimits, boostLow, files,      // (foreground: set by the app - a quiz is being made in this page)
   sharedForms: { get: () => sharedGet(SHARED_FORMS), set: (v) => sharedSet(SHARED_FORMS, v) },
   waitState: () => (offline ? { kind: 'offline' } : waitNote && waitNote.until > Date.now() ? { kind: 'busy', seconds: Math.ceil((waitNote.until - Date.now()) / 1000) } : !answered && asking > 0 && (permState === 'prompt' || (permState == null && firstAsk && Date.now() - firstAsk > 15000)) ? { kind: 'consent', sure: permState === 'prompt' } : null),      // (a viewer that cannot tell: after 15 s without a first answer, said as a possibility)
   lastAnswerAt: () => lastAnswer, claudePermission, managePermission, isVolatile: () => VOLATILE,

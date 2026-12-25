@@ -68,7 +68,8 @@ export async function explainPage(id) {
     // every slide shows its picture: one listed with it waits for it (and says so when its bytes are gone); one listed without it (its picture was still being
     // kept when the list was read, just after the upload) shows it as soon as it is there
     const layer = h('div', { class: 'xhl-layer', 'aria-hidden': 'true' });      // the yellow light of a point, drawn on the picture itself where its line is
-    const pic = h('figure', { class: 'ximg', hidden: !s.img }, h('div', { class: 'xpicwrap' }, h('img', { alt: `الشريحة ${s.page_no}`, loading: 'lazy' }), layer));
+    // (its picture on its way back from the lecture's file: said, in its place)
+    const coming = !s.img && data.pictures === 'coming', wrap = h('div', { class: 'xpicwrap' }, h('img', { alt: `الشريحة ${s.page_no}`, loading: 'lazy' }), layer), pic = h('figure', { class: 'ximg', hidden: !s.img && !coming }, coming ? h('div', { class: 'ximg-lost small muted', role: 'status' }, h('span', { class: 'spin' }), h('span', {}, 'نُرجع صورة الشريحة…')) : wrap);
     picSize.disconnect(); picSize.observe(pic);      // (the pinned box of a narrow page fits this picture)
     boxesOn = { page: s.page_no, layer, list: null }; const mine = boxesOn;
     api('GET', `/api/explain/${id}/boxes/${s.page_no}`).then((r) => { mine.list = (r && r.boxes) || []; if (mine.pending) mine.pending.forEach((q) => light(q, true)); mine.pending = null; }).catch(() => { mine.list = []; });
@@ -76,18 +77,22 @@ export async function explainPage(id) {
     // no slide has its picture on this device any more (Safari empties a site's store on the iPad after a while): the same file chosen here brings them back
     const gone = () => { if (!data.restorable || slides.some((x) => x.img)) return false; const inp = h('input', { type: 'file', accept: '.pdf,.pptx', hidden: true, class: 'xrestore-file' });
       const btn = h('button', { type: 'button', class: 'btn small xrestore', onclick: () => inp.click() }, 'اختر ملف المحاضرة نفسه');
-      inp.onchange = async () => { const f = inp.files && inp.files[0]; if (!f) return; btn.disabled = true; btn.textContent = 'نُرجع الصور…'; const fd = new FormData(); fd.append('file', f);
-        try { await api('POST', `/api/explain/${id}/restore`, fd, { noRedirect: true }); const again = await api('GET', `/api/explain/${id}`);
-          (again.slides || []).forEach((x) => { const y = slides.find((z) => z.page_no === x.page_no); if (y && x.img) y.img = true; }); urls.clear(); toast('رجعت صور الشرائح.', 'ok'); if (!left) drawSlide(); }
-        catch (e) { toast(e.message || 'تعذّر إرجاع الصور.', 'err'); btn.disabled = false; btn.textContent = 'اختر ملف المحاضرة نفسه'; inp.value = ''; } };
+      inp.onchange = async () => { const f = inp.files && inp.files[0]; if (!f) return; btn.disabled = true; btn.textContent = 'نُرجع الصور…';
+        try { await restore(f); toast('رجعت صور الشرائح.', 'ok'); } catch (e) { toast(e.message || 'تعذّر إرجاع الصور.', 'err'); btn.disabled = false; btn.textContent = 'اختر ملف المحاضرة نفسه'; inp.value = ''; } };
       fill(pic, h('div', { class: 'ximg-lost small muted' }, 'صور الشرائح لم تعد محفوظة على هذا الجهاز — المتصفح يمسحها أحيانًا. اختر ملف المحاضرة نفسه لترجع (شروحك وتقدمك باقية).', h('div', { style: 'margin-top:.5rem' }, btn), inp)); pic.hidden = false; return true; };
-    imgFor(s.page_no, !s.img).then((url) => { const im = pic.querySelector('img'); if (url && im) { im.onerror = () => (s.img ? lost() : pic.remove()); im.src = url; pic.hidden = false; s.img = true; } else if (s.img) lost(); else if (!gone()) pic.remove(); });
+    imgFor(s.page_no, !s.img).then(async (url) => { const im = wrap.querySelector('img'); if (url) { im.onerror = () => (s.img ? lost() : pic.remove()); im.src = url; if (coming) fill(pic, wrap); pic.hidden = false; s.img = true; return; } if (s.img) { lost(); return; }
+      if (coming) { await settled(); if (boxesOn !== mine) return; } if (!gone()) pic.remove(); });
     fill(slideBox, h('div', { class: 'xslabel small muted' }, `الشريحة ${num(s.page_no)}`), pic,
       lines.length ? [h('h3', { class: 'xtitle', dir: dirOf(lines[0]), 'data-line': flat(lines[0]) }, lines[0]),
         h('div', { class: 'xlines' }, lines.slice(1).map((l) => h('p', { dir: dirOf(l), 'data-line': flat(l), class: /^[•▪◦●‣\-–*]|^\d{1,2}[.)]/.test(l) ? 'xbul' : '' }, l)))]
         : h('p', { class: 'muted' }, 'لا نص في هذه الشريحة.'),
       h('p', { class: 'xhint small muted', 'data-ui': '' }, data.ai ? 'ظلّل أي كلمة أو جملة في الشريحة لتُشرح لك.' : ''));
   }
+  /** the lecture's own file, chosen by the student: its pictures are back (and the file is kept: it is asked for once) */
+  const restore = async (f) => { const fd = new FormData(); fd.append('file', f); await api('POST', `/api/explain/${id}/restore`, fd, { noRedirect: true }); const again = await api('GET', `/api/explain/${id}`);
+    data.pictures = again.pictures; data.restorable = again.restorable; (again.slides || []).forEach((x) => { const y = slides.find((z) => z.page_no === x.page_no); if (y && x.img) y.img = true; }); urls.clear(); if (!left) drawSlide(); };
+  /** where the lecture's pictures are once they have come back (or could not): { at, file: its own PDF is known } */
+  const settled = async () => { let r = null; try { r = await api('POST', `/api/explain/${id}/pictures`, {}, { noRedirect: true }); } catch (_) { /* as if they were here: each slide says what it lacks */ } if (r) { data.pictures = r.at; data.restorable = r.at === 'missing'; } return r || { at: 'here', file: true }; };
   const urls = new Map();      // the slides' pictures as object URLs (made once, released when the page is left)
   const imgFor = (page, maybe) => { if (!urls.has(page)) { const p = api('GET', `/api/explain/${id}/image/${page}`, undefined, { raw: true }).then((r) => (r.ok ? r.blob() : null)).then((b) => (b ? URL.createObjectURL(b) : null)).catch(() => null); urls.set(page, p); p.then((u) => { if (!u) urls.delete(page); }); } return urls.get(page); };      // (a picture not got - not there yet, or the device's store was closed while it slept - is asked again next time, never remembered as gone)
   // the line of the slide a point explains lights up
@@ -168,22 +173,23 @@ export async function explainPage(id) {
       h('form', { class: 'row', onsubmit: (e) => { e.preventDefault(); const q = input.value.trim(); if (!q) return; input.value = ''; ask(q); } }, input, h('button', { class: 'btn small primary', type: 'submit' }, 'اسأل')));
   }
 
-  // the whole lecture's explanation, for its PDF: every slide at this level (explained now where it was not yet), its picture as it is kept on this device,
-  // where its lines are, and the lecture's own cover (its first page's lines). prog(part done, 0..1, and what is being done). null when closed before it was
-  // ready. free(): the pictures let go
-  async function gather(lv, prog, isClosed) {
-    const n = slides.length, xs = new Array(n).fill(null), imgs = new Array(n).fill(''), bxs = new Array(n).fill(null), figs = new Array(n).fill(false), arts = new Array(n).fill(null), bits = new Array(n).fill(null); let done = 0;
-    const step = (what) => { done++; prog(done / (2 * n), what); };
-    const lanes = async (task) => { let next = 0; await Promise.all([0, 1, 2].map(async () => { while (next < n && !isClosed()) { const i = next++; await task(i); } })); };
-    await lanes(async (i) => { for (let a = 0; a < 2 && !xs[i]; a++) { try { xs[i] = await want(i, lv); } catch (_) { made.delete(keyOf(i, lv)); } } step(`يجهّز الشرح… ${num(Math.min(n, done + 1))} من ${num(n)}`); });
+  // the whole lecture's explanation, for its PDF: every slide at this level (explained now where it was not yet) and, in their places, the slides that are nothing but
+  // a picture; the pictures as they are kept on this device, where the lines are, and the lecture's own cover (its first page's lines). file: its own PDF is known - a
+  // figure is drawn again from it, as fine as its page wants it (fine). prog(part done, 0..1, and what is being done). null when closed before it was ready. free(): the pictures let go
+  async function gather(lv, prog, isClosed, file) {
+    const n = slides.length, all = [...slides.map((s, i) => ({ s, i })), ...(data.only || []).map((o) => ({ s: { page_no: o.page, text: '' }, only: o }))].sort((a, b) => a.s.page_no - b.s.page_no), of = n + all.length; let done = 0;
+    const step = (what) => { done++; prog(done / of, what); }, made_ = [];
+    const lanes = async (count, task) => { let next = 0; await Promise.all([0, 1, 2].map(async () => { while (next < count && !isClosed()) { const i = next++; await task(i); } })); };
+    const xs = new Array(n).fill(null); await lanes(n, async (i) => { for (let a = 0; a < 2 && !xs[i]; a++) { try { xs[i] = await want(i, lv); } catch (_) { made.delete(keyOf(i, lv)); } } step(`يجهّز الشرح… ${num(Math.min(n, done + 1))} من ${num(n)}`); });
     if (isClosed()) return null;
-    await lanes(async (i) => { const p = slides[i].page_no;
-      try { const r = await api('GET', `/api/explain/${id}/image/${p}`, undefined, { raw: true }); if (r.ok) imgs[i] = URL.createObjectURL(await r.blob()); } catch (_) { /* that slide has its words */ }
-      try { const b = await api('GET', `/api/explain/${id}/boxes/${p}`); bxs[i] = (b && b.boxes) || []; figs[i] = !!(b && b.pic); arts[i] = (b && b.art) || null; bits[i] = (b && b.bits) || null; } catch (_) { bxs[i] = []; } step('يجهّز صور الشرائح…'); });
-    const free = () => imgs.forEach((u) => { if (u) URL.revokeObjectURL(u); }); if (isClosed()) { free(); return null; }
+    await lanes(all.length, async (k) => { const q = all[k], p = q.s.page_no, get = async (m) => { try { const r = await api('GET', `/api/explain/${id}/image/${p}?all=1${m ? `&n=${m}` : ''}`, undefined, { raw: true }); if (!r.ok) return ''; const u = URL.createObjectURL(await r.blob()); made_.push(u); return u; } catch (_) { return ''; } };
+      q.img = await get(0); try { q.b = (await api('GET', `/api/explain/${id}/boxes/${p}?all=1`)) || {}; } catch (_) { q.b = {}; }      // (no picture: that slide has its words)
+      if (q.img && q.b.at) { q.pics = [{ img: q.img, at: q.b.at }]; for (let m = 0; m < (q.b.more || []).length; m++) { const u = await get(m + 1); if (u) q.pics.push({ img: u, at: q.b.more[m] }); } }      // (a deck's pictures, each with its place on the slide)
+      step('يجهّز صور الشرائح…'); });
+    const free = () => made_.forEach((u) => URL.revokeObjectURL(u)); if (isClosed()) { free(); return null; }
     let cover = []; try { cover = ((await api('GET', `/api/explain/${id}/boxes/1`)).boxes || []).map(([t, , y0, , y1]) => [t, y1 - y0]); } catch (_) { /* the file's name is its title */ }
-    const pick = (x) => (x ? { idea: x.idea || '', points: (x.points || []).map((q) => ({ ar: q.ar || '', quote: q.quote || '', pic: !!q.pic })), terms: (x.terms || []).map((q) => ({ en: q.en || '', ar: q.ar || '' })), remember: x.remember || [] } : null);
-    return { title: data.title, cover, part: data.kind !== 'pdf', free, slides: slides.map((s, i) => ({ p: s.page_no, img: imgs[i], fig: figs[i], art: arts[i], lines: linesOf(s), boxes: bxs[i] || [], bits: bits[i], x: pick(xs[i]) })) };
+    const pick = (x) => (x ? { idea: x.idea || '', points: (x.points || []).map((q) => ({ ar: q.ar || '', quote: q.quote || '', pic: !!q.pic })), terms: (x.terms || []).map((q) => ({ en: q.en || '', ar: q.ar || '' })), remember: x.remember || [] } : null), own = file && data.kind === 'pdf' && window.QZ_API && window.QZ_API.slidePart;
+    return { title: data.title, cover, part: data.kind !== 'pdf', fine: own ? (page, cut, px) => own(id, page, cut, px) : null, free, slides: all.filter((q) => !q.only || q.img).map((q) => ({ p: q.s.page_no, img: q.img, pics: q.pics || null, fig: !!q.only || !!q.b.pic, art: q.b.art || null, lines: q.only ? [] : linesOf(q.s), boxes: q.b.boxes || [], bits: q.b.bits || null, x: q.only ? null : pick(xs[q.i]), ...(q.only ? { only: true, whole: !!q.only.whole } : {}) })) };
   }
   const fileName = (ext) => `${String(data.title).replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Lecture'} - شرح.${ext}`;
   // a file to the device: through claude.ai's own save (it asks the viewer) where there is one, else the browser's download. true: saved
@@ -196,17 +202,26 @@ export async function explainPage(id) {
   // lecture's title, each slide one page with this explanation, an ending - saved straight away, no other page. (It took the place of «شارك الشرح», the owner:
   // the PDF is what is shared; then of the slide's picture with the explanation written on it: a page made for the explanation)
   async function pdfNow() {
-    const lv = level, msg = h('p', { class: 'muted', id: 'xp-msg' }, 'يجهّز شرح كل الشرائح…'), bar = h('div', { style: 'width:0%' }), saved = h('div', { id: 'xp-out' }); let closed = false, bytes = null;
-    modal((close) => h('div', {}, h('h2', {}, '📄 الشرح PDF'), h('p', { class: 'muted' }, 'كل شريحة في صفحة، وشرحها بجانبها.'), msg, h('div', { class: 'progress' }, bar), saved,
-      h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:.8rem' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => { closed = true; close(); } }, 'إغلاق'))));
-    const all = await gather(lv, (f, what) => { bar.style.width = Math.round(70 * f) + '%'; msg.textContent = what; }, () => closed); if (!all) return;
-    const missing = all.slides.filter((s) => !s.x).length, filename = fileName('pdf');
+    const lv = level, msg = h('p', { class: 'muted', id: 'xp-msg' }, 'يجهّز شرح كل الشرائح…'), bar = h('div', { style: 'width:0%' }), saved = h('div', { id: 'xp-out' }), sharper = h('div', { class: 'small muted', id: 'xp-sharper', style: 'margin-top:.6rem' }); let closed = false, bytes = null, shut = () => {};
+    modal((close) => { shut = close; return h('div', {}, h('h2', {}, '📄 الشرح PDF'), h('p', { class: 'muted' }, 'كل شريحة في صفحة، وشرحها بجانبها.'), msg, h('div', { class: 'progress' }, bar), saved, sharper,
+      h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:.8rem' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => { closed = true; close(); } }, 'إغلاق'))); });
+    // the slides' pictures first: they come back by themselves from the lecture's own file; where it is not known, it is asked for here, once - never a file without its
+    // pictures and not a word about it
+    const back = (e) => { const q = e.detail || {}; if (q.doc === id && q.left) msg.textContent = `نُرجع صور الشرائح… ${num(q.of - q.left)} من ${num(q.of)}`; }; window.addEventListener('qz-pictures', back); msg.textContent = 'يجهّز صور الشرائح…'; let has = await settled(), bare = false; window.removeEventListener('qz-pictures', back);
+    const choose = (label, cls, then) => { const inp = h('input', { type: 'file', accept: '.pdf,.pptx', hidden: true, class: 'xp-file' }), why = h('p', { class: 'small', style: 'color:var(--bad)', role: 'alert' }), btn = h('button', { type: 'button', class: cls, id: 'xp-choose', onclick: () => inp.click() }, label);
+      inp.onchange = async () => { const f = inp.files && inp.files[0]; if (!f) return; why.textContent = ''; btn.disabled = true; btn.textContent = 'نُرجع الصور…'; try { await restore(f); then(); } catch (e) { why.textContent = e.message || 'تعذّر إرجاع الصور.'; btn.disabled = false; btn.textContent = label; inp.value = ''; } }; return [btn, inp, why]; };
+    const lost = () => has.at === 'missing' || has.at === 'part'; if (lost() && !closed) { msg.textContent = has.at === 'part' ? 'بعض صور الشرائح ليست على هذا الجهاز الآن.' : 'صور الشرائح ليست على هذا الجهاز الآن.'; bare = await new Promise((go) => { const [btn, inp, why] = choose('اختر ملف المحاضرة', 'btn primary', () => go(false));
+      fill(saved, h('div', { class: 'alert info', id: 'xp-ask' }, h('p', { style: 'margin:0 0 .6rem' }, 'اختر ملف المحاضرة نفسه لتدخل رسومه وصوره في الـPDF.', has.keeps ? [' ', h('span', {}, 'نطلبه منك مرة واحدة فقط.')] : null), h('div', { class: 'row' }, btn, h('button', { type: 'button', class: 'btn ghost', id: 'xp-bare', onclick: () => go(true) }, has.at === 'part' ? 'أكمل بدونها' : 'أكمل بدون صور')), why, inp)); }); fill(saved); if (!bare) has = await settled(); }
+    if (closed) return;
+    const all = await gather(lv, (f, what) => { bar.style.width = Math.round(70 * f) + '%'; msg.textContent = what; }, () => closed, has.file); if (!all) return;
+    const missing = all.slides.filter((s) => !s.x && !s.only).length, filename = fileName('pdf');
     const save = async () => { if (await toDevice(new Blob([bytes], { type: 'application/pdf' }), filename)) fill(saved, h('div', { class: 'alert ok', id: 'xs-pdf-done' }, `تم حفظ «${filename}» (${(bytes.length / 1048576).toFixed(1)} ميقا).`));
       else fill(saved, h('button', { class: 'btn primary', type: 'button', id: 'xp-again', onclick: save }, '⬇ نزّل الـPDF')); };
     msg.textContent = 'يرسم الشرائح…';
     try { const { explainBook } = await import('./explain_pdf.js');
       bytes = await explainBook(all, (k, of) => { bar.style.width = Math.round(70 + (30 * k) / of) + '%'; msg.textContent = `يرسم الشرائح… ${Math.round((100 * k) / of)}%`; });
-      bar.style.width = '100%'; msg.textContent = `جاهز: ${num(all.slides.length)} شريحة${missing ? ` (${num(missing)} بدون شرح — ما تيسّر شرحها)` : ''}`; if (!closed) await save(); }
+      bar.style.width = '100%'; msg.textContent = `جاهز: ${num(all.slides.length - (all.blank || 0))} شريحة${missing ? ` (${num(missing)} بدون شرح — ما تيسّر شرحها)` : ''}${!bare ? '' : has.at === 'part' ? ' — بعضها بدون صورته' : ' — بدون صور الشرائح'}`; if (!closed) await save();
+      if (!has.file && !bare && !closed) fill(sharper, h('span', {}, 'لأعلى وضوح للصور، اختر ملف المحاضرة نفسه.'), ' ', has.keeps ? [h('span', {}, 'نطلبه منك مرة واحدة فقط.'), ' '] : '', ...choose('اختر الملف', 'btn small', () => { closed = true; shut(); pdfNow(); })); }      // (made from the pictures kept here: the file itself makes them finer)
     catch (e) { msg.textContent = 'تعذّر صنع الـPDF على هذا الجهاز.'; } finally { all.free(); }
   }
   function drawEnd() {

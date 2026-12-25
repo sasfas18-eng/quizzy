@@ -321,8 +321,12 @@ function artOf(pg, lib, ops) { const O = lib.OPS, vp = pg.getViewport({ scale: 1
   const mul = (a) => { m = [m[0] * a[0] + m[2] * a[1], m[1] * a[0] + m[3] * a[1], m[0] * a[2] + m[2] * a[3], m[1] * a[2] + m[3] * a[3], m[0] * a[4] + m[2] * a[5] + m[4], m[1] * a[4] + m[3] * a[5] + m[5]]; };
   const box = (x0, y0, x1, y1) => { const P = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(([x, y]) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]), X = P.map((p) => p[0]), Y = P.map((p) => p[1]); return [Math.min(...X), Math.min(...Y), Math.max(...X), Math.max(...Y)]; };
   const cut = (a, b) => [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])], r = (v) => Math.round(v * 10000) / 10000, share = (q) => [r(q[0] / W), r(q[1] / H), r(q[2] / W), r(q[3] / H)];
+  // (the reader's own box of a path leaves its curves out: an oval was a point, a curve where it begins, and a picture cut to an oval was cut to nothing)
+  let pen = [0, 0]; const ends = (a, b, c, d) => { const out = [a, d], A = d - a + 3 * (b - c), B = 2 * (a - 2 * b + c), C = b - a, at = (t) => { if (t > 0 && t < 1) { const u = 1 - t; out.push(u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d); } }; if (Math.abs(A) < 1e-9) { if (B) at(-C / B); } else { const D = B * B - 4 * A * C; if (D >= 0) { at((-B + Math.sqrt(D)) / (2 * A)); at((-B - Math.sqrt(D)) / (2 * A)); } } return out; };
+  const bent = (F, v, was) => { let [x0, x1, y0, y1] = was, [x, y] = pen, sx = x, sy = y, j = 0; const to = (a, b, c, d, e, f) => { const X = ends(x, a, c, e), Y = ends(y, b, d, f); x0 = Math.min(x0, ...X); x1 = Math.max(x1, ...X); y0 = Math.min(y0, ...Y); y1 = Math.max(y1, ...Y); x = e; y = f; };
+    for (const f of F) { const n = v.slice(j, j + 6); if (f === O.moveTo || f === O.lineTo) { [x, y] = n; j += 2; if (f === O.moveTo) { sx = x; sy = y; } } else if (f === O.rectangle) { [x, y] = n; sx = x; sy = y; j += 4; } else if (f === O.curveTo) { to(...n); j += 6; } else if (f === O.curveTo2) { to(x, y, n[0], n[1], n[2], n[3]); j += 4; } else if (f === O.curveTo3) { to(n[0], n[1], n[2], n[3], n[2], n[3]); j += 4; } else if (f === O.closePath) { x = sx; y = sy; } } pen = [x, y]; return [x0, x1, y0, y1]; };
   const save = () => st.push([m, clip, seen]), back = () => { if (st.length) [m, clip, seen] = st.pop(); };
-  const drawn = (how) => { if (path && how && !skip) { const q = cut(path.q, clip); if (q[2] >= q[0] && q[3] >= q[1]) { sh.push([...share(q), how === 's' && path.n <= 4 && !path.shut ? 0 : 1, 1]); z++; if (how !== 's' && seen[0] > 0.85) top.push([...share(q), z]); } } if (path && pend) clip = cut(clip, path.q); path = null; pend = false; };
+  const drawn = (how) => { if (path && how && !skip) { const q = cut(path.q, clip); if (q[2] >= q[0] && q[3] >= q[1]) { sh.push([...share(q), how === 's' && path.n <= 4 && !path.shut ? 0 : 1, 1]); z++; const t = path.k && cut(path.k, clip); if (t && how !== 's' && seen[0] > 0.85 && t[2] >= t[0] && t[3] >= t[1]) top.push([...share(t), z]); } } if (path && pend) clip = cut(clip, path.q); path = null; pend = false; };
   const pic = (w) => { if (skip) return; const c = cut(box(0, 0, 1, 1), clip); if (c[2] - c[0] > 0.5 && c[3] - c[1] > 0.5) im.push([...share(c), Math.min(20000, Math.round((w * W) / (Math.hypot(m[0], m[1]) || 1))), ++z]); }, at = (t, f) => { const keep = m; mul(t); f(); m = keep; };
   ops.fnArray.forEach((f, k) => { const a = ops.argsArray[k];
     switch (f) {
@@ -331,7 +335,8 @@ function artOf(pg, lib, ops) { const O = lib.OPS, vp = pg.getViewport({ scale: 1
       case O.beginGroup: save(); if (a && a[0] && a[0].matrix) mul(a[0].matrix); break; case O.paintFormXObjectEnd: case O.endGroup: back(); break;
       case O.beginAnnotation: skip++; save(); break; case O.endAnnotation: skip--; back(); break;
       case O.setGState: ((a && a[0]) || []).forEach(([n, v]) => { if (n === 'ca') seen = [v, seen[1]]; if (n === 'CA') seen = [seen[0], v]; }); break;
-      case O.constructPath: { const [x0, x1, y0, y1] = a[2], q = box(x0, y0, x1, y1), shut = a[0].some((x) => x === O.rectangle || x === O.closePath); path = path ? { q: [Math.min(path.q[0], q[0]), Math.min(path.q[1], q[1]), Math.max(path.q[2], q[2]), Math.max(path.q[3], q[3])], n: path.n + a[0].length, shut: path.shut || shut } : { q, n: a[0].length, shut }; break; }
+      case O.constructPath: { const [x0, x1, y0, y1] = bent(a[0], a[1], a[2]), [a0, a1, b0, b1] = a[2], shut = a[0].some((x) => x === O.rectangle || x === O.closePath), wide = (p, q) => (p && q ? [Math.min(p[0], q[0]), Math.min(p[1], q[1]), Math.max(p[2], q[2]), Math.max(p[3], q[3])] : p || q);
+        if (!(x1 >= x0 && y1 >= y0 && x1 - x0 < Infinity)) break; const q = box(x0, y0, x1, y1), k = a1 >= a0 && b1 >= b0 ? box(a0, b0, a1, b1) : null; path = path ? { q: wide(path.q, q), k: wide(path.k, k), n: path.n + a[0].length, shut: path.shut || shut } : { q, k, n: a[0].length, shut }; break; }      // (k: what it covers for certain - an oval does not cover its corners)
       case O.clip: case O.eoClip: pend = true; break; case O.endPath: drawn(''); break;
       case O.fill: case O.eoFill: drawn(seen[0] > 0.02 ? 'f' : ''); break; case O.stroke: drawn(seen[1] > 0.02 ? 's' : ''); break;
       case O.closeStroke: case O.fillStroke: case O.eoFillStroke: case O.closeFillStroke: case O.closeEOFillStroke: drawn(Math.max(...seen) > 0.02 ? 'b' : ''); break;
@@ -351,68 +356,72 @@ function artOf(pg, lib, ops) { const O = lib.OPS, vp = pg.getViewport({ scale: 1
   // (strokes drawn one after the other, one upon the other, are of one drawing)
   let S = sh; for (let near = 0.001; S.length > ART_SH && near < 0.2; near *= 2) { const out = []; for (const q of S) { const l = out[out.length - 1]; if (l && area(l) < 0.25 && area(q) < 0.25 && apart(l, q) < near) out[out.length - 1] = [...both(l, q), 1, l[5] + q[5]]; else out.push(q); } S = out; }
   return { im: I, sh: largest(S, ART_SH) }; }
+/** a PDF, opened (its reader is loaded when a file is read, not on every visit: ~400 KB less to download first). The bytes are the reader's from then on */
+async function openPdf(buf) { if (!window.pdfjsLib) await loadScript(new URL('pdf.min.js', document.baseURI).href);
+  const lib = window.pdfjsLib; lib.GlobalWorkerOptions.workerSrc = new URL('pdf.worker.min.js', document.baseURI).href; return lib.getDocument({ data: new Uint8Array(buf) }).promise; }
 async function extractPdf(buf, name) {
-  if (!window.pdfjsLib) await loadScript(new URL('pdf.min.js', document.baseURI).href);      // the readers are loaded when a file is uploaded, not on every visit (~400 KB less to download first)
-  const lib = window.pdfjsLib; lib.GlobalWorkerOptions.workerSrc = new URL('pdf.worker.min.js', document.baseURI).href;
-  const pdf = await lib.getDocument({ data: new Uint8Array(buf) }).promise; if (pdf.numPages > 400) throw new Error('عدد الصفحات يتجاوز 400.');
-  const pages = [], fonts = new Map();
-  for (let i = 1; i <= pdf.numPages; i++) {
-    const pg = await pdf.getPage(i); const tc = await pg.getTextContent(); await readSigns(pg, tc.items, fonts);
-    // visual lines with their geometry, then back into sentences (E.reflowLines): a sentence cut at every line end made half-sentence questions
-    const lines = []; let cur = null;
-    // THE PIECES OF A LINE: names printed round a picture share a height and so come as one line («Ampulla Isthmus Fundus»); each piece that stands apart from the one before it keeps its own place
-    const piece = (l, str, x, w, hgt) => { const b = l.bits[l.bits.length - 1]; if (!str.trim()) { if (b) b.t += ' '; return; } const gap = !b ? 0 : x >= b.x1 - 1 ? x - b.x1 : b.x0 - (x + w); if (b && gap <= 1.2 * hgt && gap > -0.6 * hgt) { b.t += str; b.x0 = Math.min(b.x0, x); b.x1 = Math.max(b.x1, x + w); } else l.bits.push({ t: str, x0: x, x1: x + w }); };
-    // A RAISED OR LOWERED FIGURE («Ca²⁺», «CO₂») is part of its line: read as a line of its own it broke the sentence on the slide in three («Ca» / «2+» / «active
-    // transport…», shown «+2» in an Arabic page). A short run of digits / signs, smaller than the line, beside its end, up or down by less than the line height,
-    // is written as superscript / subscript characters into that line.
-    // An ORDINAL's raised ending («5th», «3rd», «1st») is written into its line as plain letters: read as lines of their own, «on the 1st, 7th, 14th and 28th day»
-    // came out «on the 1 day» / «st» / «, 7» / «th» … (the text fix after it, joinOrdinals, mends most of it - not «the 3rd–5th wells», read «the 3rd» / «–5th wells»).
-    const attach = (l, it, x, y, w, hgt) => { const s = it.str.trim(); const ord = /^(st|nd|rd|th)$/i.test(s) && /\d$/.test(l ? l.text.trimEnd() : '');
-      if (!l || !(ord || /^[0-9+\-−]{1,4}$/.test(s)) || !(hgt > 0 && l.h > 0 && hgt < 0.85 * l.h) || x < l.x0 - 1 || x > l.x1 + 1.5 * l.h) return false;
-      const dy = y - l.y; const up = dy > 0.15 * l.h && dy < 0.8 * l.h, down = dy < -0.08 * l.h && dy > -0.55 * l.h; if (!up && !down) return false;
-      const add = ord ? s : [...s].map((ch) => (up ? SUPS : SUBS)[ch] || ch).join(''); if (ord) { if (!up) return false; l.text = l.text.trimEnd() + s; } else l.text += add; l.x1 = Math.max(l.x1, x + w); piece(l, add, x, w, l.h); return true; };
-    let raised = false;      // the item before was a raised / lowered figure: the empty «end of line» the reader puts after it does not end the sentence
-    for (const it of tc.items) { const t = it.transform || [1, 0, 0, 1, 0, 0], x = t[4], y = t[5], w = it.width || 0, hgt = Math.hypot(t[2], t[3]) || it.height || 0;
-      if (raised && !it.str.trim()) { if (it.str && cur) cur.text += ' '; continue; }
-      if (raised && cur && /^\p{L}/u.test(it.str) && !/\s$/.test(cur.text)) cur.text += ' ';      // «Ca²⁺ active», «CO₂ out»: the word after the figure is a word of its own
-      raised = false;
-      if (cur && Math.abs(y - cur.y) > 3) { if (attach(cur, it, x, y, w, hgt)) { raised = true; continue; } lines.push(cur); cur = null; }
-      if (!cur && lines.length && attach(lines[lines.length - 1], it, x, y, w, hgt)) { cur = lines.pop(); raised = true; continue; }      // (the line before it had ended: it goes on)
-      if (!cur) cur = { text: '', x0: Infinity, x1: -Infinity, y, h: 0, bits: [] };
-      cur.text += it.str; piece(cur, it.str, x, w, hgt); if (it.str.trim()) { cur.x0 = Math.min(cur.x0, x); cur.x1 = Math.max(cur.x1, x + w); cur.h = Math.max(cur.h, hgt); }
-      if (it.hasEOL) { lines.push(cur); cur = null; } }
-    if (cur) lines.push(cur);
-    // where each line is on the page (0-1 of its width / height, top-left origin): the explanation lights it up on the slide's picture
-    let boxes = []; try { const vp = pg.getViewport({ scale: 1 }); const r = (v) => Math.round(Math.max(0, Math.min(1, v)) * 1000) / 1000;
-      boxes = lines.filter((l) => l.text.trim() && l.x0 !== Infinity).slice(0, 80).map((l) => { const a = vp.convertToViewportPoint(l.x0, l.y + l.h * 0.85), z = vp.convertToViewportPoint(l.x1, l.y - l.h * 0.25);
-        const px = (x) => r(vp.convertToViewportPoint(x, l.y)[0] / vp.width), bits = l.bits.length > 1 && !vp.rotation ? [l.bits.slice(0, 20).map((b) => [b.t.replace(/\s+/g, ' ').trim().slice(0, 120), px(b.x0), px(b.x1)])] : [];      // (its pieces, when it has more than one: [words, x0, x1])
-        return [l.text.trim().slice(0, 200), r(Math.min(a[0], z[0]) / vp.width), r(Math.min(a[1], z[1]) / vp.height), r(Math.max(a[0], z[0]) / vp.width), r(Math.max(a[1], z[1]) / vp.height), ...bits]; }); } catch (_) { boxes = []; }
-    const reordered = byPlace(lines);
-    const text = E.reflowLines((reordered || lines).filter((l) => l.text.trim()).map((l) => (l.x0 === Infinity ? { ...l, x0: 0, x1: 0 } : l)));
-    let images = 0, frac = 0, art = null; try { const ops = await pg.getOperatorList(); const O = lib.OPS, PAINT = new Set([O.paintImageXObject, O.paintInlineImageXObject, O.paintJpegXObject].filter((x) => x != null));
-      // how much of the page each picture covers (the area of its unit square under the current transform: the product of the transforms' determinants)
-      const v = pg.view || [0, 0, 612, 792], area = Math.abs((v[2] - v[0]) * (v[3] - v[1])) || 1; let det = 1; const st = [];
-      ops.fnArray.forEach((f, k) => { const a = ops.argsArray[k];
-        if (f === O.save) st.push(det); else if (f === O.restore) det = st.length ? st.pop() : 1;
-        else if (f === O.transform && a) det *= (a[0] * a[3] - a[1] * a[2]);
-        else if (f === O.paintFormXObjectBegin) { st.push(det); const m = a && a[0]; if (m && m.length === 6) det *= (m[0] * m[3] - m[1] * m[2]); }
-        else if (f === O.paintFormXObjectEnd) det = st.length ? st.pop() : 1;
-        else if (PAINT.has(f)) { images++; frac = Math.max(frac, Math.min(1, Math.abs(det) / area)); } }); try { art = artOf(pg, lib, ops); } catch (_) { art = null; } } catch { /* ignore */ }
-    pages.push(Object.defineProperties({ page_no: i, text: clean(text), image_count: images, fig_frac: Math.round(frac * 1000) / 1000 }, { boxes: { value: boxes }, art: { value: art }, laid_out: { value: !!reordered } }));      // (boxes, art: kept with the slide's picture on this device, not in the page's record)
-  }
+  const pdf = await openPdf(buf); if (pdf.numPages > 400) throw new Error('عدد الصفحات يتجاوز 400.');
+  const pages = [], fonts = new Map(); for (let i = 1; i <= pdf.numPages; i++) pages.push(await readPdfPage(pdf, i, fonts));
   await ocrScanned(pdf, pages, name);
   // the figure reader sees the whole slide, as the student does (its labels where they point)
-  Object.defineProperty(pages, 'figureImages', { value: async (no, sharp) => { const page = await pdf.getPage(no); const vp1 = page.getViewport({ scale: 1 }); const vp = page.getViewport({ scale: sharp ? Math.max(1, Math.min(3.5, SHARP / vp1.width)) : Math.max(1, Math.min(2.5, ASKED / vp1.width)) });
-    const c = document.createElement('canvas'); c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height); const cx = c.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, c.width, c.height);
-    await page.render({ canvasContext: cx, viewport: vp }).promise; const b = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85)); return b ? [b] : []; } });
+  Object.defineProperty(pages, 'figureImages', { value: async (no, sharp) => { const b = await pdfPicture(pdf, no, sharp); return b ? [b] : []; } });
   return pages;
+}
+/** one page as it looks, as a JPEG */
+async function pdfPicture(pdf, no, sharp) { const page = await pdf.getPage(no); const vp1 = page.getViewport({ scale: 1 }); const vp = page.getViewport({ scale: sharp ? Math.max(1, Math.min(3.5, SHARP / vp1.width)) : Math.max(1, Math.min(2.5, ASKED / vp1.width)) });
+  const c = document.createElement('canvas'); c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height); const cx = c.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, c.width, c.height);
+  await page.render({ canvasContext: cx, viewport: vp }).promise; return new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85)); }
+/** one page read: its text, where its lines are, what it draws. fonts: the names of the file's fonts, learnt as its pages are read */
+async function readPdfPage(pdf, i, fonts) { const lib = window.pdfjsLib;
+  const pg = await pdf.getPage(i); const tc = await pg.getTextContent(); await readSigns(pg, tc.items, fonts);
+  // visual lines with their geometry, then back into sentences (E.reflowLines): a sentence cut at every line end made half-sentence questions
+  const lines = []; let cur = null;
+  // THE PIECES OF A LINE: names printed round a picture share a height and so come as one line («Ampulla Isthmus Fundus»); each piece that stands apart from the one before it keeps its own place
+  const piece = (l, str, x, w, hgt) => { const b = l.bits[l.bits.length - 1]; if (!str.trim()) { if (b) b.t += ' '; return; } const gap = !b ? 0 : x >= b.x1 - 1 ? x - b.x1 : b.x0 - (x + w); if (b && gap <= 1.2 * hgt && gap > -0.6 * hgt) { b.t += str; b.x0 = Math.min(b.x0, x); b.x1 = Math.max(b.x1, x + w); } else l.bits.push({ t: str, x0: x, x1: x + w }); };
+  // A RAISED OR LOWERED FIGURE («Ca²⁺», «CO₂») is part of its line: read as a line of its own it broke the sentence on the slide in three («Ca» / «2+» / «active
+  // transport…», shown «+2» in an Arabic page). A short run of digits / signs, smaller than the line, beside its end, up or down by less than the line height,
+  // is written as superscript / subscript characters into that line.
+  // An ORDINAL's raised ending («5th», «3rd», «1st») is written into its line as plain letters: read as lines of their own, «on the 1st, 7th, 14th and 28th day»
+  // came out «on the 1 day» / «st» / «, 7» / «th» … (the text fix after it, joinOrdinals, mends most of it - not «the 3rd–5th wells», read «the 3rd» / «–5th wells»).
+  const attach = (l, it, x, y, w, hgt) => { const s = it.str.trim(); const ord = /^(st|nd|rd|th)$/i.test(s) && /\d$/.test(l ? l.text.trimEnd() : '');
+    if (!l || !(ord || /^[0-9+\-−]{1,4}$/.test(s)) || !(hgt > 0 && l.h > 0 && hgt < 0.85 * l.h) || x < l.x0 - 1 || x > l.x1 + 1.5 * l.h) return false;
+    const dy = y - l.y; const up = dy > 0.15 * l.h && dy < 0.8 * l.h, down = dy < -0.08 * l.h && dy > -0.55 * l.h; if (!up && !down) return false;
+    const add = ord ? s : [...s].map((ch) => (up ? SUPS : SUBS)[ch] || ch).join(''); if (ord) { if (!up) return false; l.text = l.text.trimEnd() + s; } else l.text += add; l.x1 = Math.max(l.x1, x + w); piece(l, add, x, w, l.h); return true; };
+  let raised = false;      // the item before was a raised / lowered figure: the empty «end of line» the reader puts after it does not end the sentence
+  for (const it of tc.items) { const t = it.transform || [1, 0, 0, 1, 0, 0], x = t[4], y = t[5], w = it.width || 0, hgt = Math.hypot(t[2], t[3]) || it.height || 0;
+    if (raised && !it.str.trim()) { if (it.str && cur) cur.text += ' '; continue; }
+    if (raised && cur && /^\p{L}/u.test(it.str) && !/\s$/.test(cur.text)) cur.text += ' ';      // «Ca²⁺ active», «CO₂ out»: the word after the figure is a word of its own
+    raised = false;
+    if (cur && Math.abs(y - cur.y) > 3) { if (attach(cur, it, x, y, w, hgt)) { raised = true; continue; } lines.push(cur); cur = null; }
+    if (!cur && lines.length && attach(lines[lines.length - 1], it, x, y, w, hgt)) { cur = lines.pop(); raised = true; continue; }      // (the line before it had ended: it goes on)
+    if (!cur) cur = { text: '', x0: Infinity, x1: -Infinity, y, h: 0, bits: [] };
+    cur.text += it.str; piece(cur, it.str, x, w, hgt); if (it.str.trim()) { cur.x0 = Math.min(cur.x0, x); cur.x1 = Math.max(cur.x1, x + w); cur.h = Math.max(cur.h, hgt); }
+    if (it.hasEOL) { lines.push(cur); cur = null; } }
+  if (cur) lines.push(cur);
+  // where each line is on the page (0-1 of its width / height, top-left origin): the explanation lights it up on the slide's picture
+  let boxes = []; try { const vp = pg.getViewport({ scale: 1 }); const r = (v) => Math.round(Math.max(0, Math.min(1, v)) * 1000) / 1000;
+    boxes = lines.filter((l) => l.text.trim() && l.x0 !== Infinity).slice(0, 80).map((l) => { const a = vp.convertToViewportPoint(l.x0, l.y + l.h * 0.85), z = vp.convertToViewportPoint(l.x1, l.y - l.h * 0.25);
+      const px = (x) => r(vp.convertToViewportPoint(x, l.y)[0] / vp.width), bits = l.bits.length > 1 && !vp.rotation ? [l.bits.slice(0, 20).map((b) => [b.t.replace(/\s+/g, ' ').trim().slice(0, 120), px(b.x0), px(b.x1)])] : [];      // (its pieces, when it has more than one: [words, x0, x1])
+      return [l.text.trim().slice(0, 200), r(Math.min(a[0], z[0]) / vp.width), r(Math.min(a[1], z[1]) / vp.height), r(Math.max(a[0], z[0]) / vp.width), r(Math.max(a[1], z[1]) / vp.height), ...bits]; }); } catch (_) { boxes = []; }
+  const reordered = byPlace(lines);
+  const text = E.reflowLines((reordered || lines).filter((l) => l.text.trim()).map((l) => (l.x0 === Infinity ? { ...l, x0: 0, x1: 0 } : l)));
+  let images = 0, frac = 0, art = null; try { const ops = await pg.getOperatorList(); const O = lib.OPS, PAINT = new Set([O.paintImageXObject, O.paintInlineImageXObject, O.paintJpegXObject].filter((x) => x != null));
+    // how much of the page each picture covers (the area of its unit square under the current transform: the product of the transforms' determinants)
+    const v = pg.view || [0, 0, 612, 792], area = Math.abs((v[2] - v[0]) * (v[3] - v[1])) || 1; let det = 1; const st = [];
+    ops.fnArray.forEach((f, k) => { const a = ops.argsArray[k];
+      if (f === O.save) st.push(det); else if (f === O.restore) det = st.length ? st.pop() : 1;
+      else if (f === O.transform && a) det *= (a[0] * a[3] - a[1] * a[2]);
+      else if (f === O.paintFormXObjectBegin) { st.push(det); const m = a && a[0]; if (m && m.length === 6) det *= (m[0] * m[3] - m[1] * m[2]); }
+      else if (f === O.paintFormXObjectEnd) det = st.length ? st.pop() : 1;
+      else if (PAINT.has(f)) { images++; frac = Math.max(frac, Math.min(1, Math.abs(det) / area)); } }); try { art = artOf(pg, lib, ops); } catch (_) { art = null; } } catch { /* ignore */ }
+  return Object.defineProperties({ page_no: i, text: clean(text), image_count: images, fig_frac: Math.round(frac * 1000) / 1000 }, { boxes: { value: boxes }, art: { value: art }, laid_out: { value: !!reordered } });      // (boxes, art: kept with the slide's picture on this device, not in the page's record)
 }
 // how wide a slide's picture is: as Claude is shown it, and as the student sees it when the slide carries a picture (an iPad has two dots to a pixel, and the summary brings a part of the
 // picture near: at Claude's width it was soft; measured, a slide takes a third more time to keep)
 const ASKED = 1400, SHARP = 2000;
-/** a picture of a deck as a JPEG (at most `most` px a side; a picture too small to carry labels, or of a kind the browser cannot draw - EMF, WMF - is none). cut: what the lecturer cropped away in PowerPoint (left, top, right, bottom, in shares): the slide does not show it, nor do we */
-async function asJpeg(blob, most = 1600, cut = [0, 0, 0, 0]) { try { const bmp = await createImageBitmap(blob); const sx = bmp.width * cut[0], sy = bmp.height * cut[1], w = bmp.width - sx - bmp.width * cut[2], h = bmp.height - sy - bmp.height * cut[3]; if (!(Math.min(w, h) >= 120)) return null; const k = Math.min(1, most / Math.max(w, h));
-  const c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k); const cx = c.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, c.width, c.height); cx.drawImage(bmp, sx, sy, w, h, 0, 0, c.width, c.height);
+/** a picture of a deck as a JPEG (at most `most` px a side; a picture too small to carry labels, or of a kind the browser cannot draw - EMF, WMF - is none). cut: what the lecturer cropped away in PowerPoint (left, top, right, bottom, in shares): the slide does not show it, nor do we. turn: how the slide turns it ([quarter turns, mirrored, upside down]) */
+async function asJpeg(blob, most = 1600, cut = [0, 0, 0, 0], turn = [0, 0, 0]) { try { const bmp = await createImageBitmap(blob); const sx = bmp.width * cut[0], sy = bmp.height * cut[1], w = bmp.width - sx - bmp.width * cut[2], h = bmp.height - sy - bmp.height * cut[3]; if (!(Math.min(w, h) >= 120)) return null; const k = Math.min(1, most / Math.max(w, h));
+  const c = document.createElement('canvas'), a = Math.round(w * k), b = Math.round(h * k), side = turn[0] % 2; c.width = side ? b : a; c.height = side ? a : b; const cx = c.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, c.width, c.height); cx.translate(c.width / 2, c.height / 2); cx.rotate((turn[0] * Math.PI) / 2); cx.scale(turn[1] ? -1 : 1, turn[2] ? -1 : 1); cx.drawImage(bmp, sx, sy, w, h, -a / 2, -b / 2, a, b);
   return await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85)); } catch { return null; } }
 /* A NUMBERED LIST OF A DECK (PowerPoint's «Numbering»: <a:buAutoNum type="alphaUcPeriod"/>) draws its numbers - they are not in the slide's text. Read without them,
  * a lecturer's question lost its «A.» … «D.» (no option the quiz could find), the steps of a procedure their order, and «a)» / «b)» their parts. Written as the slide
@@ -424,6 +433,17 @@ function autoNum(type, n) { const ty = String(type || ''), alpha = (k) => { let 
   if (/^arabic(Alpha|Abjad)Dash/.test(ty)) { const a = /Alpha/.test(ty) ? AR_ALPHA : AR_ABJAD; return (a[(n - 1) % a.length] || '') + '-'; }
   let v = /^alpha/.test(ty) ? alpha(n) : /^roman/.test(ty) ? roman(n) : String(n); if (/^(?:alpha|roman)Uc/.test(ty)) v = v.toUpperCase();
   return /ParenBoth$/.test(ty) ? '(' + v + ')' : /ParenR$/.test(ty) ? v + ')' : /Plain$/.test(ty) ? v : /Minus$/.test(ty) ? v + '-' : v + '.'; }
+/** the pictures of one slide of a deck, in the order they are drawn, inside groups too: { file, at: its place (0-1), frac: its share of the slide, cut, turn, pic: a picture (not a shape filled with one) }. Its place is its own frame's (a:xfrm): taken from the first «a:ext» there is,
+ *  a picture PowerPoint keeps a note with (<a:extLst>, which it writes by itself) had no size and was left out of everything. target: a relation's file; where: the place the layout gives a placeholder */
+function pptxPictures(xml, target, W, H, where) { const out = [], kid = (e, n) => (e ? [...e.childNodes].find((c) => c.nodeName === n) : null) || null, num = (e, a) => +((e && e.getAttribute(a)) || 0) || 0, frame = (x) => { const o = kid(x, 'a:off'), e = kid(x, 'a:ext'); return o && e ? { x: num(o, 'x'), y: num(o, 'y'), w: num(e, 'cx'), h: num(e, 'cy') } : null; };
+  const walk = (node, sx, sy, dx, dy) => { for (const c of (node && node.childNodes) || []) {
+    if (c.nodeName === 'p:grpSp') { const x = kid(kid(c, 'p:grpSpPr'), 'a:xfrm'), f = frame(x) || { x: 0, y: 0, w: 0, h: 0 }, o = kid(x, 'a:chOff'), e = kid(x, 'a:chExt'), kx = f.w && num(e, 'cx') ? f.w / num(e, 'cx') : 1, ky = f.h && num(e, 'cy') ? f.h / num(e, 'cy') : 1; walk(c, sx * kx, sy * ky, dx + sx * (f.x - num(o, 'x') * kx), dy + sy * (f.y - num(o, 'y') * ky)); continue; }
+    if (c.nodeName === 'mc:AlternateContent') { const n = out.length; walk(kid(c, 'mc:Choice'), sx, sy, dx, dy); if (out.length === n) walk(kid(c, 'mc:Fallback'), sx, sy, dx, dy); continue; }
+    const pic = c.nodeName === 'p:pic', pr = pic || c.nodeName === 'p:sp' ? kid(c, 'p:spPr') : null, fill = pic ? kid(c, 'p:blipFill') : kid(pr, 'a:blipFill'), blip = kid(fill, 'a:blip'), file = blip && target(blip.getAttribute('r:embed')); if (!file) continue;
+    const x = kid(pr, 'a:xfrm'), ph = kid(kid(kid(c, pic ? 'p:nvPicPr' : 'p:nvSpPr'), 'p:nvPr'), 'p:ph'), f = frame(x) || (ph && where(ph)); if (!f) continue; const rot = Math.round((((num(x, 'rot') / 60000) % 360) + 360) % 360 / 90) % 4, flip = (a) => /^(?:1|true)$/.test((x && x.getAttribute(a)) || '');
+    const sr = kid(fill, 'a:srcRect'), cut = ['l', 't', 'r', 'b'].map((a) => Math.max(0, Math.min(.95, num(sr, a) / 100000))), mx = f.x + f.w / 2, my = f.y + f.h / 2, w = rot % 2 ? f.h : f.w, h = rot % 2 ? f.w : f.h, at = [(dx + sx * (mx - w / 2)) / W, (dy + sy * (my - h / 2)) / H, (dx + sx * (mx + w / 2)) / W, (dy + sy * (my + h / 2)) / H].map((v) => Math.round(v * 10000) / 10000);
+    out.push({ file, at, pic, frac: Math.min(1, Math.max(0, (at[2] - at[0]) * (at[3] - at[1]))), ...(cut.some((v) => v) ? { cut } : {}), ...(rot || flip('flipH') || flip('flipV') ? { turn: [rot, flip('flipH'), flip('flipV')] } : {}) }); } };
+  walk(xml.getElementsByTagName('p:spTree')[0], 1, 1, 0, 0); return out; }
 async function extractPptx(buf) {
   if (!window.JSZip) await loadScript(new URL('jszip.min.js', document.baseURI).href);
   const zip = await window.JSZip.loadAsync(buf); let names = Object.keys(zip.files).filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n)).sort((a, b) => +a.match(/\d+/)[0] - +b.match(/\d+/)[0]);
@@ -434,8 +454,12 @@ async function extractPptx(buf) {
     if (ordered.length) names = ordered;
   } catch (e) { /* no presentation part: file-number order */ }
   if (names.length > 400) throw new Error('عدد الشرائح يتجاوز 400.'); const pages = [];
-  let slideArea = 12192000 * 6858000; try { const pres = await zip.files['ppt/presentation.xml'].async('string'); const m = pres.match(/<p:sldSz\b[^>]*\bcx="(\d+)"[^>]*\bcy="(\d+)"/); if (m) slideArea = +m[1] * +m[2]; } catch (_) { /* the default 16:9 size */ }
-  const pics = {};      // slide number -> its large pictures (media file, share of the slide), largest first
+  let slideW = 12192000, slideH = 6858000; try { const pres = await zip.files['ppt/presentation.xml'].async('string'); const m = pres.match(/<p:sldSz\b[^>]*\bcx="(\d+)"[^>]*\bcy="(\d+)"/); if (m) { slideW = +m[1]; slideH = +m[2]; } } catch (_) { /* the default 16:9 size */ }
+  const pics = {}, placed = {}, layouts = new Map();      // slide number -> its large pictures, largest first; -> all of them; the places a layout gives its placeholders
+  const partOf = (rels, id) => { const m = id && rels.match(new RegExp(`<Relationship\\b[^>]*\\bId="${id}"[^>]*>`)), t = m && (m[0].match(/\bTarget="([^"]+)"/) || [])[1]; return t ? 'ppt/' + t.replace(/^(\.\.\/)+/, '').replace(/^\/?ppt\//, '') : null; };
+  const layoutOf = async (rels) => { const m = rels.match(/\bTarget="[^"]*(slideLayout\d+\.xml)"/); if (!m) return () => null; if (!layouts.has(m[1])) { const by = new Map(); try { const l = new DOMParser().parseFromString(await zip.files['ppt/slideLayouts/' + m[1]].async('string'), 'application/xml');
+    for (const ph of l.getElementsByTagName('p:ph')) { const own = ph.parentNode.parentNode.parentNode, x = [...own.childNodes].find((c) => c.nodeName === 'p:spPr'), f = x && [...x.childNodes].find((c) => c.nodeName === 'a:xfrm'), o = f && f.getElementsByTagName('a:off')[0], e = f && f.getElementsByTagName('a:ext')[0]; if (o && e) by.set(ph.getAttribute('idx') || ph.getAttribute('type'), { x: +o.getAttribute('x'), y: +o.getAttribute('y'), w: +e.getAttribute('cx'), h: +e.getAttribute('cy') }); } } catch (_) { /* (its places not told) */ } layouts.set(m[1], by); }
+    const by = layouts.get(m[1]); return (ph) => by.get(ph.getAttribute('idx') || ph.getAttribute('type')) || null; };
   for (let i = 0; i < names.length; i++) {
     const xml = new DOMParser().parseFromString(await zip.files[names[i]].async('string'), 'application/xml'); const paras = [];
     // a paragraph's outline level (a:pPr lvl) is the lecture's own hierarchy - a heading and the points under it: a sub-level paragraph is written with its level's bullet sign
@@ -460,16 +484,18 @@ async function extractPptx(buf) {
           const series = [...new Set([...d.getElementsByTagName('c:ser')].map((sr) => [...(sr.getElementsByTagName('c:tx')[0] || { getElementsByTagName: () => [] }).getElementsByTagName('c:v')].map((v) => v.textContent.trim()).join(' ')).filter(Boolean))];
           return [title, ...cats.map((c) => '• ' + c), ...(series.length > 1 ? series.map((c) => '• ' + c) : [])].filter(Boolean); });      // one series is the measure, not an item
         lines.forEach((t) => paras.push(t)); } } catch (e) { /* a broken part: the slide's own text is kept */ }
-    const images = xml.getElementsByTagName('p:pic').length; let frac = 0;
-    try { const relsName = names[i].replace(/slides\/(slide\d+\.xml)$/, 'slides/_rels/$1.rels'); const rels = zip.files[relsName] ? await zip.files[relsName].async('string') : ''; const list = [];
-      for (const pic of xml.getElementsByTagName('p:pic')) { const ext = pic.getElementsByTagName('a:ext')[0], blip = pic.getElementsByTagName('a:blip')[0]; if (!ext || !blip) continue;
-        const f = (+ext.getAttribute('cx') || 0) * (+ext.getAttribute('cy') || 0) / slideArea; const id = blip.getAttribute('r:embed'); const m = id && rels.match(new RegExp(`<Relationship\\b[^>]*\\bId="${id}"[^>]*>`)); const t = m && (m[0].match(/\bTarget="([^"]+)"/) || [])[1];
-        const sr = pic.getElementsByTagName('a:srcRect')[0], cut = ['l', 't', 'r', 'b'].map((a) => Math.max(0, Math.min(.95, (+((sr && sr.getAttribute(a)) || 0) || 0) / 100000)));
-        if (t) list.push({ file: 'ppt/' + t.replace(/^(\.\.\/)+/, '').replace(/^\/?ppt\//, ''), frac: Math.min(1, f), ...(cut.some((v) => v) ? { cut } : {}) }); }
-      list.sort((a, b) => b.frac - a.frac); frac = list.length ? list[0].frac : 0; pics[i + 1] = list.filter((x) => x.frac >= 0.06).slice(0, 2); } catch (_) { /* a broken part: no picture read */ }
-    pages.push({ page_no: i + 1, text: clean([...new Set(paras.length ? paras : [])].length === paras.length ? paras.join('\n') : paras.join('\n')), image_count: images, fig_frac: Math.round(frac * 1000) / 1000 });
+    const images = xml.getElementsByTagName('p:pic').length;
+    try { const relsName = names[i].replace(/slides\/(slide\d+\.xml)$/, 'slides/_rels/$1.rels'); const rels = zip.files[relsName] ? await zip.files[relsName].async('string') : ''; placed[i + 1] = pptxPictures(xml, (id) => partOf(rels, id), slideW, slideH, await layoutOf(rels)); } catch (_) { /* a broken part: no picture read */ }
+    pages.push({ page_no: i + 1, text: clean([...new Set(paras.length ? paras : [])].length === paras.length ? paras.join('\n') : paras.join('\n')), image_count: images, fig_frac: 0 });
   }
-  Object.defineProperty(pages, 'figureImages', { value: async (no, sharp) => { const out = []; for (const x of pics[no] || []) { const z = zip.files[x.file]; if (!z) continue; const j = await asJpeg(await z.async('blob'), sharp ? SHARP : 1600, x.cut); if (j) out.push(j); } return out; } });
+  // (one picture on many slides is the deck's decoration: on six in ten of them; on a quarter, three at least, when it is small or stands at the slide's edge - a logo, a band, a
+  // background. Not the lecturer's own figure shown again, nor one that stays on a few slides that follow each other while their words change)
+  const on = new Map(); for (const no in placed) for (const x of placed[no]) { if (!on.has(x.file)) on.set(x.file, new Set()); on.get(x.file).add(+no); }
+  const decor = (x) => { const l = [...on.get(x.file)], n = l.length, N = names.length, small = x.frac < FIG_MIN_FRAC, edge = x.at[0] < 0.01 || x.at[1] < 0.01 || x.at[2] > 0.99 || x.at[3] > 0.99; return n >= Math.max(3, Math.ceil(N * 0.25)) && (n >= N * 0.6 || small || edge) && (small || n >= N * 0.46 || Math.max(...l) - Math.min(...l) >= n); };
+  for (const p of pages) { const l = placed[p.page_no] = (placed[p.page_no] || []).filter((x, i, a) => !decor(x) && a.findIndex((y) => y.file === x.file && String(y.cut) === String(x.cut)) === i).map((x, z) => ({ ...x, z })).sort((a, b) => b.frac - a.frac), big = l.filter((x) => x.pic); p.fig_frac = big.length ? Math.round(big[0].frac * 1000) / 1000 : 0; pics[p.page_no] = big.filter((x) => x.frac >= FIG_MIN_FRAC).slice(0, 2); if (p.fig_frac < FIG_MIN_FRAC && l.some((x) => x.frac >= PIC_LEAST)) Object.defineProperty(p, 'small', { value: true }); }
+  Object.defineProperty(pages, 'figureImages', { value: async (no, sharp) => { const out = []; for (const x of pics[no] || []) { const z = zip.files[x.file]; if (!z) continue; const j = await asJpeg(await z.async('blob'), sharp ? SHARP : 1600, x.cut, x.turn); if (j) out.push(j); } return out; } });
+  // every picture of a slide, for its page of the explanation's file, the largest first: each with its place (in slide widths, down as across) and the order it is drawn in
+  Object.defineProperty(pages, 'slidePictures', { value: async (no) => { const out = []; for (const x of (placed[no] || []).filter((y) => y.frac >= PIC_LEAST).slice(0, 8)) { const z = zip.files[x.file], j = z && (await asJpeg(await z.async('blob'), SHARP, x.cut, x.turn)); if (j) out.push(Object.assign(j, { at: [x.at[0], (x.at[1] * slideH) / slideW, x.at[2], (x.at[3] * slideH) / slideW, x.z] })); } return out; } });
   return pages;
 }
 // ---- PowerPoint 97-2003 (.ppt): an OLE compound file holding the "PowerPoint Document" stream of binary records. The slides' text is read in
@@ -589,6 +615,7 @@ async function loadSource(sources, opts = {}) {
 // 48 s) and was written from the text alone.
 // Now every one is read (a new one starts within FIG_BUDGET_MS), and a quiz made at once waits for them up to FIG_WAIT_MS from the upload - while it waits,
 // the lecture's text is analysed (loadSource's `meanwhile`), so the wait costs only what the pictures take beyond that.
+const PIC_LEAST = 0.015;      // (a picture on less of the slide than this is an icon)
 const FIG_MIN_FRAC = 0.06, FIG_THIN = 30, FIG_MAX_PAGES = 24, FIG_BUDGET_MS = 240000, FIG_WAIT_MS = 150000;
 const FIGJOBS = new Map();      // doc id -> { t0, p }: its figures being read (this visit)
 const wordsOf = (t) => (String(t || '').match(/\p{L}[\p{L}\p{N}'’-]*/gu) || []).length;
@@ -659,16 +686,17 @@ async function simgDo(mode, fn, again = true) { const db = await simg();
   catch (e) { if (again && simgLost(e)) { if (SIMG) { const cur = await SIMG.catch(() => null); if (cur === db) SIMG = null; } return simgDo(mode, fn, false); } throw e; } }
 // kept as BYTES, not as a Blob: Safari (iPhone) keeps a Blob in IndexedDB and later cannot read it back - the slide no longer showed and Claude refused it
 // (image_rejected); an older entry kept as a Blob is read once and rewritten as bytes
-const slideImgPut = async (k, blob, pic, boxes, art) => { try { const buf = await blob.arrayBuffer(); if (buf.byteLength) await simgDo('readwrite', (st) => st.put({ type: blob.type || 'image/jpeg', buf, pic: pic !== false, ...(boxes && boxes.length ? { boxes, bits: 1 } : {}), ...(art ? { art } : {}) }, k)); } catch (_) { /* no room: the text is shown */ } };      // (bits: its lines are kept with their pieces)
+const slideImgPut = async (k, blob, pic, boxes, art, others) => { try { const buf = await blob.arrayBuffer(), more = []; for (const x of others || []) more.push({ type: x.type || 'image/jpeg', buf: await x.arrayBuffer(), at: x.at }); if (buf.byteLength) await simgDo('readwrite', (st) => st.put({ type: blob.type || 'image/jpeg', buf, pic: pic !== false, ...(boxes && boxes.length ? { boxes, bits: 1 } : {}), ...(art ? { art } : {}), ...(blob.at ? { at: blob.at } : {}), ...(more.length ? { more } : {}) }, k)); } catch (_) { /* no room: the text is shown */ } };      // (bits: its lines are kept with their pieces; at, more: a deck's picture with its place on the slide, and the slide's others)
 async function slideImgGet(k) { const v = await simgDo('readonly', (st) => st.get(k)).catch(() => null); if (!v) return null;
   let b = null; try { const buf = v instanceof Blob ? await v.arrayBuffer() : v.buf; if (buf && buf.byteLength) b = new Blob([buf], { type: v.type || 'image/jpeg' }); } catch (_) { b = null; }
   if (!b) { simgDo('readwrite', (st) => st.delete(k)).catch(() => {}); return null; }      // its bytes are gone (only a new upload of the file brings the slide back)
-  b.pic = v instanceof Blob || v.pic !== false; b.boxes = (!(v instanceof Blob) && v.boxes) || null; b.art = (!(v instanceof Blob) && v.art) || null; b.bits = v.bits === 1;      // pic: the slide carries a picture (Claude is shown it); a slide of text only is shown to the student, its text is what Claude reads
+  b.pic = v instanceof Blob || v.pic !== false; b.boxes = (!(v instanceof Blob) && v.boxes) || null; b.art = (!(v instanceof Blob) && v.art) || null; b.at = v.at || null; b.more = v.more || []; b.bits = v.bits === 1;      // pic: the slide carries a picture (Claude is shown it); a slide of text only is shown to the student, its text is what Claude reads
   if (v instanceof Blob) slideImgPut(k, b, true); return b; }
 /** a slide's picture as Claude is shown it: no wider than it was read at (the student's is sharper; what is sent stays as light as it was) */
 async function slideImgAsk(k) { const b = await slideImgGet(k); if (!b || typeof createImageBitmap === 'undefined') return b; try { const bmp = await createImageBitmap(b), w = bmp.width; if (w <= 1600) { bmp.close(); return b; } const c = document.createElement('canvas'); c.width = ASKED; c.height = Math.round(bmp.height * ASKED / w); c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height); bmp.close();
   const s = await new Promise((r) => c.toBlob(r, 'image/jpeg', .85)); return s ? Object.assign(s, { pic: b.pic, boxes: b.boxes, bits: b.bits }) : b; } catch (_) { return b; } }
-const slideImgKeys = (doc) => simgDo('readonly', (st) => st.getAllKeys(IDBKeyRange.bound(doc + ':', doc + ':\uffff'))).catch(() => []);
+// (`<lecture>:s<slide>`: a deck's slide with small pictures only - for its page of the explanation's file; everything else goes by the plain keys)
+const slideImgAll = (doc) => simgDo('readonly', (st) => st.getAllKeys(IDBKeyRange.bound(doc + ':', doc + ':\uffff'))).catch(() => []), slideImgKeys = async (doc) => (await slideImgAll(doc)).filter((k) => !/:s\d+$/.test(k)), slideImgSmall = async (doc) => (await slideImgAll(doc)).filter((k) => /:s\d+$/.test(k)).map((k) => +k.split(':s').pop());
 const slideImgDrop = (doc) => simgDo('readwrite', (st) => st.delete(IDBKeyRange.bound(doc + ':', doc + ':\uffff'))).catch(() => {});
 // EVERY slide is kept as it looks (a PDF page is rendered whole; a PowerPoint slide has no renderer here, so its picture is kept when it has one), in order;
 // only a slide with a large picture or a scattered layout is marked `pic` - those are the ones Claude is shown when it explains them
@@ -685,37 +713,94 @@ function askPersist() { if (persistAsked) return; persistAsked = true;
     Promise.resolve(typeof st.persisted === 'function' ? st.persisted() : false).then((already) => (already ? true : st.persist()))
       .then((ok) => note(ok ? 'granted' : 'denied'), () => note('error')); } catch (_) { note('error'); } }      // (never awaited: nothing waits for the browser's answer)
 const SIMGJOBS = new Map(), SIMGBUSY = new Set(), SIMGPEND = new Map();      // (BUSY: the file's pictures are still being kept - none there yet is not «gone»; PEND: page -> a picture slide? for each slide not kept yet)
+const picOf = (x) => (x.fig_frac || 0) >= FIG_MIN_FRAC || x.fig_mode === 'layout' || !!x.laid_out;      // (laid_out: boxes / a table read by place - Claude takes their arrangement from the picture)
 async function keepSlideImages(id, pages, kind) { if (typeof indexedDB === 'undefined' || !pages.figureImages) return; askPersist();
-  const picOf = (x) => (x.fig_frac || 0) >= FIG_MIN_FRAC || x.fig_mode === 'layout' || !!x.laid_out;      // (laid_out: boxes / a table read by place - Claude takes their arrangement from the picture)
   const keep = async (list) => { for (const p of list) { if (GONE.has(id)) return;
-    try { const [b] = await pages.figureImages(p.page_no, picOf(p)); if (b) await slideImgPut(id + ':' + p.page_no, b, picOf(p), kind === 'pdf' ? p.boxes : null, p.art); } catch (_) { /* that slide shows its text */ }
+    try { const [b, ...more] = pages.slidePictures ? await pages.slidePictures(p.page_no) : await pages.figureImages(p.page_no, picOf(p)); if (b) await slideImgPut(id + (p.small ? ':s' : ':') + p.page_no, b, picOf(p), kind === 'pdf' ? p.boxes : null, p.art, more); } catch (_) { /* that slide shows its text */ }
     const pend = SIMGPEND.get(id); if (pend) pend.delete(p.page_no); } };
-  const all = pages.filter((x) => kind === 'pdf' || picOf(x)).slice(0, SLIDE_IMG_MAX);
+  const all = pages.filter((x) => kind === 'pdf' || picOf(x) || x.small).slice(0, SLIDE_IMG_MAX);
   SIMGBUSY.add(id); SIMGPEND.set(id, new Map(all.map((x) => [x.page_no, picOf(x)])));
   try { const first = keep(all.filter(picOf)).finally(() => SIMGJOBS.delete(id)); SIMGJOBS.set(id, first); await first;
-    await keep(all.filter((x) => !picOf(x))); } finally { SIMGBUSY.delete(id); SIMGPEND.delete(id); } }
-// THE PICTURES BROUGHT BACK: Safari empties a site's store on the iPad after a while (a student found every slide as text only, a day after) - the lecture's text
-// is kept on the account, its pictures only on the device, and the file itself is not kept. The same file chosen again on the explanation page gives the SAME
-// lecture its pictures back (its quizzes, explanations and progress untouched; no second copy of the file). Only that file: its slides must read as the lecture's.
+    await keep(all.filter((x) => !picOf(x))); await allKept(id, kind); } finally { SIMGBUSY.delete(id); SIMGPEND.delete(id); } }
+// THE PICTURES BROUGHT BACK BY HAND: Safari empties a site's store on the iPad after a while (a student found every slide as text only, a day after) - the lecture's
+// text is kept on the account, its pictures only on the device. The same file chosen again gives the SAME lecture its pictures back (its quizzes, explanations and
+// progress untouched; no second copy of the lecture). Only that file: its slides must read as the lecture's. It is kept from then on (below): asked for once.
 const fileKind = (name, buf) => { const lower = String(name || '').toLowerCase(), head = new Uint8Array(buf.slice(0, 4)), sig = String.fromCharCode(...head);
   return sig.startsWith('%PDF') && lower.endsWith('.pdf') ? 'pdf' : sig.startsWith('PK') && lower.endsWith('.pptx') ? 'pptx' : head[0] === 0xD0 && head[1] === 0xCF && head[2] === 0x11 && head[3] === 0xE0 && lower.endsWith('.ppt') ? 'ppt' : null; };
 async function restoreSlideImages(docId, f) {
   const d = await getDoc(K.doc(docId)); if (!d || hidden(docId)) return ER(404, 'not_found', 'الملف غير موجود.'); if (!f || !f.arrayBuffer) return ER(422, 'validation', 'لا يوجد ملف.');
-  if (d.kind_ === 'ppt') return ER(422, 'no_pictures', 'ملفات PowerPoint القديمة (.ppt) لا تُحفظ صور شرائحها.');
+  if (d.kind_ === 'ppt') return ER(422, 'no_pictures', 'ملفات PowerPoint القديمة (.ppt) لا تُحفظ صور شرائحها.'); if (BACK.has(docId)) await BACK.get(docId);
   const buf = await f.arrayBuffer(); const kind = fileKind(f.name, buf); if (!kind || kind !== d.kind_) return ER(422, 'not_same', 'هذا ليس ملف المحاضرة نفسه — اختر الملف الذي رفعته لهذه المحاضرة.');
   let pages; try { pages = kind === 'pdf' ? await extractPdf(buf, f.name) : await extractPptx(buf); } catch (e) { return ER(422, 'extract_failed', 'تعذّرت قراءة الملف: ' + e.message); }
   stripBoiler(pages); const norm = (t) => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   const kept = (await Promise.all(d.pages.map((x) => getDoc(K.page(docId, x.page_no)).catch(() => null)))).filter((x) => x && norm(x.text));
-  const byNo = new Map(pages.map((x) => [x.page_no, norm(x.text)])); const same = kept.filter((x) => byNo.get(x.page_no) === norm(x.text)).length;
-  if (pages.length !== d.pages.length || !kept.length || same < Math.ceil(kept.length * .8)) return ER(422, 'not_same', 'هذا ليس ملف المحاضرة نفسه — اختر الملف الذي رفعته لهذه المحاضرة.');
-  await slideImgDrop(docId); await keepSlideImages(docId, pages, kind);
-  const n = (await slideImgKeys(docId)).length; return n ? J({ ok: true, pictures: n }) : ER(507, 'no_room', 'لم تُحفظ الصور على هذا الجهاز (لا مساحة كافية).'); }
+  // (a lecture uploaded long ago was read by an earlier version of the reader: a line in another place, or left out. So a slide's words are compared, not its text)
+  const bag = (t) => { const m = new Map(); norm(t).split(' ').forEach((w) => { if (w) m.set(w, (m.get(w) || 0) + 1); }); return m; }, many = (m) => [...m.values()].reduce((a, v) => a + v, 0);
+  const alike = (a, b) => { const A = bag(a), B = bag(b), n = many(A), m = many(B); let c = 0; A.forEach((v, w) => { c += Math.min(v, B.get(w) || 0); }); return c > 0 && c >= Math.min(n, m) * .75 && c >= Math.max(n, m) * .45; };
+  const byNo = new Map(pages.map((x) => [x.page_no, x.text])); const same = kept.filter((x) => alike(x.text, byNo.get(x.page_no))).length;
+  if (pages.length !== d.pages.length || !kept.length || same < Math.ceil(kept.length * .75)) return ER(422, 'not_same', 'هذا ليس ملف المحاضرة نفسه — اختر الملف الذي رفعته لهذه المحاضرة.');
+  closeFile(docId); await fileKeep(docId, kind, await f.arrayBuffer()); await slideImgDrop(docId); await keepSlideImages(docId, pages, kind); fileSend(docId, kind, f);
+  const n = (await slideImgAll(docId)).length; if (n) TRIED.delete(docId); return n ? J({ ok: true, pictures: n }) : ER(507, 'no_room', 'لم تُحفظ الصور على هذا الجهاز (لا مساحة كافية).'); }
+/* ---- THE LECTURE'S OWN FILE, KEPT. The slides' pictures live on the device only, and the iPad empties a page's store after a day or so: the explanation's PDF came out with its words alone
+ * and said nothing of it, and Claude explained a later day's slides without seeing them. So the file itself is kept: on this device (its figures are drawn from it again, as fine as the PDF
+ * wants them) and, where the host can (QZ_HOST.files: the owner's page on claude.ai), in the account, where no browser empties it. The pictures then come back by themselves, the slide on
+ * screen first, on whatever device the lecture is opened. Deleting the lecture deletes its file, here and there. */
+const FK = (id) => 'file:' + id, LF = (id) => 'lfile_' + id, FILES_MAX = 240 * 1048576;      // (LF: in the account, which assets it is kept in)
+const filesOn = () => simgDo('readonly', (st) => st.get('files')).then((v) => v || {}).catch(() => ({}));      // the files this device has: { lecture: { bytes, at, sent: the account has it, full: its pictures are all kept } }
+const filesNote = (f) => serial('files', async () => { const l = await filesOn(); f(l); await simgDo('readwrite', (st) => st.put(l, 'files')); }).catch(() => {});
+const fileHere = (id) => simgDo('readonly', (st) => st.get(FK(id))).then((v) => (v && v.buf && v.buf.byteLength ? v : null)).catch(() => null);
+const fileDrop = async (id) => { await simgDo('readwrite', (st) => st.delete(FK(id))).catch(() => {}); await filesNote((m) => { delete m[id]; }); };
+/** on this device. Room is made by the others: first those the account has, the oldest first */
+async function fileKeep(id, kind, buf, sent) { if (typeof indexedDB === 'undefined') return false;
+  try { const l = await filesOn(), others = Object.keys(l).filter((k) => k !== id).sort((a, b) => (l[b].sent || 0) - (l[a].sent || 0) || l[a].at - l[b].at); let sum = others.reduce((a, k) => a + l[k].bytes, buf.byteLength); for (const k of others) { if (sum <= FILES_MAX) break; sum -= l[k].bytes; await fileDrop(k); }
+    await simgDo('readwrite', (st) => st.put({ kind, buf }, FK(id))); await filesNote((m) => { m[id] = { ...(m[id] || {}), bytes: buf.byteLength, at: nowS(), ...(sent ? { sent: 1 } : {}) }; }); return true; } catch (_) { return false; } }      // (no room here: the account's, or the same file chosen again)
+/** { kind, buf }: from this device, else from the account; null where neither has it */
+async function fileOf(id) { const here = await fileHere(id); if (here) return here; const r = H.files ? await getDoc(LF(id)).catch(() => null) : null; if (!r) return null;
+  let buf = null; try { buf = await H.files.get(r.ids); } catch (e) { if (e && e.code === 'gone') await delDoc(LF(id)).catch(() => {}); } if (!buf || buf.byteLength !== r.bytes) return null; await fileKeep(id, r.type, buf, true); return { kind: r.type, buf }; }
+const fileKnown = async (id) => !!(await filesOn())[id] || !!(H.files && (await getDoc(LF(id)).catch(() => null)));
+const SENDS = new Map();
+/** into the account, in the background, one file at a time and never while a quiz is being made: once; cut short (the page closed), it is taken up again at the next visit (filesSweep). kind, f: the file in hand, where this device could not keep it */
+function fileSend(id, kind, f) { if (!H.files) return Promise.resolve(); if (SENDS.has(id)) return SENDS.get(id); const has = () => filesNote((m) => { if (m[id]) m[id].sent = 1; });
+  const job = serial('send', async () => { if (hidden(id) || !(await H.files.ready())) return; for (let n = 0; JOBS.size && n < 300; n++) await sleep(1000); if (await getDoc(LF(id)).catch(() => null)) { await has(); return; } const x = (await fileHere(id)) || (f ? { kind, buf: await f.arrayBuffer() } : null); if (!x) return;
+    const ids = await H.files.put(x.buf); if (!ids) return; try { if (hidden(id) || !(await getDoc(K.doc(id)))) throw new Error('deleted'); await putDoc(LF(id), { kind: 'lfile', id: LF(id), doc: id, type: x.kind, ids, bytes: x.buf.byteLength, pics: (await slideImgAll(id)).length, at: nowS() }); } catch (_) { await H.files.drop(ids); return; }
+    if (hidden(id)) await fileForget(id); else await has(); }).catch(() => { /* not now: the device has it, and the next visit tries again */ }).finally(() => SENDS.delete(id)); SENDS.set(id, job); return job; }
+/** deleted with its lecture, on this device and in the account */
+async function fileForget(id) { closeFile(id); await fileDrop(id); if (!H.files) return; const r = await getDoc(LF(id)).catch(() => null); if (r && (await H.files.drop(r.ids))) await delDoc(LF(id)); }      // (a part not removed now: its note stays, and the next visit does it)
+let swept = false; const filesSweep = (docs) => { if (swept || typeof indexedDB === 'undefined') return; swept = true; const ids = new Set(docs.map((d) => d.id));
+  setTimeout(async () => { try { const l = await filesOn(); for (const id of Object.keys(l)) { if (ids.has(id) && !hidden(id)) { if (!l[id].sent && !SIMGBUSY.has(id)) await fileSend(id); } else if (!(await getDoc(K.doc(id)))) await fileDrop(id); }
+    if (H.files && ids.size && (await H.files.ready())) for (const r of (await (await store()).list('lfile')) || []) if (r && r.doc && !ids.has(r.doc) && !(await (await store()).get(K.doc(r.doc)))) await fileForget(r.doc); } catch (_) { swept = false; } }, 6000); };      // (a file whose lecture was deleted while the page closed goes too: each lecture asked for once more)
+/** the lecture's PDF, open: for a minute after its last use (its figures are drawn from it one by one) */
+const OPEN = new Map(); function closeFile(id) { const o = OPEN.get(id); if (!o) return; OPEN.delete(id); clearTimeout(o.t); o.p.then((pdf) => pdf && pdf.destroy()).catch(() => {}); }
+function openFile(id) { let o = OPEN.get(id); if (!o) { o = { p: fileOf(id).then((f) => (f && f.kind === 'pdf' ? openPdf(f.buf) : null)), t: 0 }; OPEN.set(id, o); const none = () => { if (OPEN.get(id) === o) OPEN.delete(id); }; o.p.then((x) => { if (!x) none(); }, none); } clearTimeout(o.t); o.t = setTimeout(() => closeFile(id), 60000); return o.p; }
+/** A PART OF A SLIDE DRAWN AGAIN FROM THE FILE, `px` dots across (the figures of the explanation's PDF: a drawing and its names are lines and letters there, sharp at any size): a canvas, or null (its file is not known, or is a deck). cut: { x0, y0, x1, y1 } (0-1) */
+async function slidePart(id, no, cut, px) { try { const pdf = await openFile(id); if (!pdf) return null; const pg = await pdf.getPage(no), v = pg.getViewport({ scale: 1 }), k = px / ((cut.x1 - cut.x0) * v.width), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(px)); c.height = Math.max(1, Math.round((cut.y1 - cut.y0) * v.height * k)); const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  await pg.render({ canvasContext: g, viewport: pg.getViewport({ scale: k, offsetX: -cut.x0 * v.width * k, offsetY: -cut.y0 * v.height * k }) }).promise; return c; } catch (_) { return null; } }
+const BACK = new Map(), WANT = new Map(), TRIED = new Set();      // the lectures whose pictures are coming back now; the slide asked for meanwhile (it goes first); those tried in this visit in vain
+/** all of a lecture's pictures were kept (or it has none a page can show: a deck's drawings) */
+const allKept = async (id, kind) => { if (kind !== 'pdf' || (await slideImgKeys(id)).length) await filesNote((m) => { if (m[id]) m[id].full = 1; }); };
+/** where a lecture's pictures are: 'here'; 'keeping' (just uploaded); 'coming' (its file is known: bringBack); 'missing' (only the same file, chosen again, brings them); 'part' (many of them are); 'none' (it has none) */
+async function picturesAt(d) { if (typeof indexedDB === 'undefined' || d.kind_ === 'ppt') return 'none'; if (BACK.has(d.id)) return 'coming'; if (SIMGBUSY.has(d.id)) return 'keeping'; const n = (await slideImgAll(d.id)).length, pdf = d.kind_ === 'pdf', note = (await filesOn())[d.id];
+  if (pdf ? n >= Math.min(d.page_count, SLIDE_IMG_MAX) : n) return 'here'; if (note && note.full) return n ? 'here' : 'none'; if (!pdf && !(d.pages || []).some((p) => p.image_count)) return 'none'; if (TRIED.has(d.id)) return n ? 'here' : 'missing';
+  const r = H.files && !note ? await getDoc(LF(d.id)).catch(() => null) : null; if (r && r.pics === 0) return 'none'; return note || r ? 'coming' : !n ? 'missing' : pdf && n < Math.min(d.page_count, SLIDE_IMG_MAX) * 0.9 ? 'part' : 'here'; }
+/** A LECTURE'S PICTURES BROUGHT BACK FROM ITS FILE, one job a lecture; first: the number of the slide on screen. true: they are here */
+function bringBack(d, first) { const id = d.id; if (BACK.has(id)) return BACK.get(id); SIMGBUSY.add(id); if (first) WANT.set(id, first);
+  const said = () => { try { const m = SIMGPEND.get(id); window.dispatchEvent(new CustomEvent('qz-pictures', { detail: { doc: id, left: m ? m.size : 0, of: d.page_count } })); } catch (_) { /* old browser */ } };
+  const job = (async () => { if (d.kind_ !== 'pdf') { const f = await fileOf(id); if (!f) return false; await keepSlideImages(id, await extractPptx(f.buf), f.kind); return true; }
+    const have = new Set((await slideImgKeys(id)).map((k) => +String(k).split(':').pop())), pend = new Map((d.pages || []).slice(0, SLIDE_IMG_MAX).filter((p) => !have.has(p.page_no)).map((p) => [p.page_no, !!p.image_count])); SIMGPEND.set(id, pend); let at = first || 1, fonts = new Map(); if (!(await openFile(id))) return false;
+    while (pend.size) { if (hidden(id)) return false; const w = WANT.get(id); WANT.delete(id); if (w) at = w; const l = [...pend.keys()], no = l.find((p) => p >= at) || l[0]; at = no;
+      try { const pdf = await openFile(id), p = await readPdfPage(pdf, no, fonts), b = await pdfPicture(pdf, no, picOf(p)); if (b) await slideImgPut(id + ':' + no, b, picOf(p), p.boxes, p.art); } catch (_) { /* that slide shows its text */ } pend.delete(no); said(); }
+    if (hidden(id)) { await slideImgDrop(id); return false; } await allKept(id, 'pdf'); return true; })().catch(() => false).then(async (ok) => { if (!ok || !(await slideImgAll(id)).length) TRIED.add(id); return ok; }).finally(() => { BACK.delete(id); WANT.delete(id); SIMGBUSY.delete(id); SIMGPEND.delete(id); SIMGJOBS.delete(id); said(); });
+  BACK.set(id, job); SIMGJOBS.set(id, job); return job; }
+/** one slide's picture that is not there though the lecture's others are (its bytes were lost, or it was past the slides whose pictures are kept): made again from the lecture's file, once a visit */
+const REMADE = new Map(); const remake = (d, no) => { const key = d.id + ':' + no; if (d.kind_ !== 'pdf' || !(no >= 1 && no <= d.page_count)) return Promise.resolve(null);
+  if (!REMADE.has(key)) REMADE.set(key, (async () => { if (!(await fileKnown(d.id))) return false; const pdf = await openFile(d.id); if (!pdf) return false; const p = await readPdfPage(pdf, no, new Map()), b = await pdfPicture(pdf, no, picOf(p)); if (!b || hidden(d.id)) return false; await slideImgPut(key, b, picOf(p), p.boxes, p.art); return true; })().catch(() => false)); return REMADE.get(key).then((ok) => (ok ? slideImgGet(key) : null)); };
 // ONE slide's picture: what is asked about one slide waits for THAT slide only (its explanation: only when it is a picture slide not kept yet - Claude is to see it;
 // its picture or its lines' places: until it is kept), not for every picture of the lecture - an iPad spent 7.5 s keeping the pictures of a 56-slide lecture
 // before the first slide was explained (measured, CPU slowed 4x), though that slide had none
-const pictureKept = async (id, page, picOnly) => { const t0 = Date.now();
-  for (let m = SIMGPEND.get(id); m && m.has(page) && (!picOnly || m.get(page)) && Date.now() - t0 < 20000; m = SIMGPEND.get(id)) await sleep(120); };
-const picturesKept = (id) => { const j = SIMGJOBS.get(id); return j ? Promise.race([j, new Promise((r) => setTimeout(r, 20000))]) : Promise.resolve(); };
+// (its pictures coming back from the file: that slide goes first, and is waited for longer - the file itself is on its way)
+const pictureKept = async (id, page, picOnly) => { const t0 = Date.now(), long = BACK.has(id); if (long) WANT.set(id, page);
+  for (let m = SIMGPEND.get(id); (m ? m.has(page) && (!picOnly || m.get(page)) : long && BACK.has(id)) && Date.now() - t0 < (!long ? 20000 : picOnly ? 45000 : 90000); m = SIMGPEND.get(id)) await sleep(120); };
+const picturesKept = (id, most = 90000) => { const j = SIMGJOBS.get(id); return j ? Promise.race([j, new Promise((r) => setTimeout(r, BACK.has(id) ? most : 20000))]) : Promise.resolve(); };
 
 /* ---- THE LECTURE EXPLAINED, SLIDE BY SLIDE (#/explain/<file>): the file's slides as a quiz reads them (the cover, the objectives and the closing out; a slide's
  * picture lines with it), each explained on demand by the AI (engine.js makeExplain) at the level the student chose, KEPT (a slide is never explained twice at one
@@ -742,7 +827,9 @@ async function xcacheOf(docId) { const st = await store(); let l = null; if (st.
     else if (x && x.kind === 'xcache' && x.doc === docId && typeof x.id === 'string' && !cache.has(x.id)) cache.set(x.id, x); });      // (and its explanations: a slide opened is read from here)
   return (l || (await listKind('xcache'))).filter((x) => x && x.kind === 'xcache' && x.doc === docId && !hidden(x.id)); }
 async function explainSlides(docId) { const src = await loadSource([{ document_id: docId, pages: null }]); const own = (p) => String(p.text || '').split('\n').filter(notAffil).join('\n');
-  return src.pages.map((p) => { const f = withFig(p); return { page_no: p.page_no, text: own(f), ...(f === p ? {} : { typed: own(p) }) }; }); }      // (typed: the slide's own text, without the names read in its drawing)
+  // (typed: the slide's own text, without the names read in its drawing. only: the slides with no text that can be read - nothing but a picture: they have no explanation, and are in its file as they are; a slide left out for what it is - the cover, the
+  // objectives, a question to the class, the closing - is not. whole: its words are in the picture, or could not be read)
+  return Object.defineProperty(src.pages.map((p) => { const f = withFig(p); return { page_no: p.page_no, text: own(f), ...(f === p ? {} : { typed: own(p) }) }; }), 'only', { value: src.excluded.filter((x) => !['front_matter', 'practice', 'missing'].includes(x.status)).map((x) => ({ page: x.page, ...(x.status === 'image_only' || x.status === 'empty' ? {} : { whole: true }) })) }); }
 async function explainRoute(docId, act, method, b, pl) {
   const d = await getDoc(K.doc(docId)); if (!d || hidden(docId)) return ER(404, 'not_found', 'الملف غير موجود.'); if (d.status !== 'ready') return ER(409, 'not_ready', 'الملف لم يكتمل بعد.');
   const prog = async () => (await getDoc(XP(docId))) || { kind: 'xprog', id: XP(docId), doc: docId, current: 0, understood: [], level: 'simple' };
@@ -751,18 +838,30 @@ async function explainRoute(docId, act, method, b, pl) {
   let xc = null; const xcOnce = () => (xc ||= xcacheOf(docId).catch(() => []));      // one query for the lecture's pages and explanations (see xcacheOf)
   if (!act || act === 'prepare') await xcOnce();
   let slides; try { slides = await explainSlides(docId); } catch (e) { return ER(422, 'source_error', e.message); }
-  const ctxAt = (k) => ({ title: d.title, page_no: slides[k].page_no, text: slides[k].text, before: (slides[k - 1] || {}).text || '', after: (slides[k + 1] || {}).text || '', total: slides.length });
-  if (act === 'prepare') await picturesKept(docId);      // (just uploaded: the whole lecture is prepared once its slides with pictures are kept - they go first)
-  else if (act === 'slide' || act === 'image' || act === 'boxes') await pictureKept(docId, +b.page, act === 'slide');      // (one slide waits for its own picture only)
-  const have = new Set((await slideImgKeys(docId)).map((k) => +String(k).split(':').pop()));
   // (an explanation kept before the smart explanation - it translated more than it explained; no «smart: 2» mark - is not ready: it is written again under the
   // SAME key, no new document)
   const smartX = (data) => !!data && data.smart === 2;
   const readyAt = async (lv) => [...new Set((await xcOnce()).filter((x) => x.level === lv && smartX(x.data)).map((x) => x.page))];
-  if (!act) { if (typeof indexedDB !== 'undefined') askPersist(); const p0 = await prog(); return J({ id: d.id, title: d.title, kind: d.kind_, slides: slides.map(({ typed, ...x }) => (have.has(x.page_no) ? { ...x, img: true } : x)), restorable: d.kind_ !== 'ppt' && typeof indexedDB !== 'undefined' && !SIMGBUSY.has(docId), progress: p0, ready: await readyAt(p0.level || 'simple'), ai: !!(pl.aiAvailable && llm && E.makeExplain) }); }
+  const ctxAt = (k) => ({ title: d.title, page_no: slides[k].page_no, text: slides[k].text, before: (slides[k - 1] || {}).text || '', after: (slides[k + 1] || {}).text || '', total: slides.length });
+  // THE SAME SLIDE, KEPT WITH (OR WITHOUT) ITS PICTURE: an explanation is kept under a key that says whether Claude saw the slide's picture; when the browser
+  // has emptied the pictures since (Safari, after a while - measured: the list said «ready», and the slide was written again) or they were brought back,
+  // the explanation kept the other way is the one shown - a slide explained once at a level is never written again for it
+  // and one written with the picture seen BEFORE THE NAMES IN THE DRAWING WERE READ (the explanation opened right after the upload): the names are in the slide's
+  // text since, and changed its key - it was written a second time
+  const keptX = async (s, level, seen) => { for (const t of [s.text + (seen ? '|seen' : ''), s.text + (seen ? '' : '|seen'), ...(s.typed != null ? [s.typed + '|seen'] : [])]) { const x = await getDoc(XC(docId, s.page_no, level, t)).catch(() => null); if (x && smartX(x.data)) return { page: s.page_no, level, ...x.data, kept: true }; } return null; };
+  if (act === 'prepare') { if (SIMGBUSY.has(docId) && (await readyAt(XLEVELS.includes(b.level) ? b.level : 'simple')).length < slides.length) await picturesKept(docId); }      // (just uploaded, or its pictures are coming back: the whole lecture is prepared once its slides with pictures are kept - they go first)
+  else if (act === 'slide' || act === 'image' || act === 'boxes') { const s = act === 'slide' && !b.refresh && SIMGBUSY.has(docId) ? slides.find((x) => x.page_no === +b.page) : null, hit = s && (await keptX(s, XLEVELS.includes(b.level) ? b.level : 'simple', true)); if (hit) return J(hit);      // (explained before: shown now, whatever its picture waits for)
+    await pictureKept(docId, +b.page, act === 'slide'); }      // (one slide waits for its own picture only)
+  const have = new Set((await slideImgKeys(docId)).map((k) => +String(k).split(':').pop()));
+  if (!act) { if (typeof indexedDB !== 'undefined') askPersist(); const p0 = await prog(), at = await picturesAt(d); if (at === 'coming') bringBack(d, (slides[p0.current || 0] || slides[0] || {}).page_no);      // (its file is known: they come back by themselves, the slide on screen first)
+    return J({ id: d.id, title: d.title, kind: d.kind_, slides: slides.map(({ typed, ...x }) => (have.has(x.page_no) ? { ...x, img: true } : x)), only: slides.only, pictures: at, restorable: at === 'missing', progress: p0, ready: await readyAt(p0.level || 'simple'), ai: !!(pl.aiAvailable && llm && E.makeExplain) }); }
+  // the lecture's pictures, waited for (its file is about to be made): { at: where they are now, file: the lecture's own PDF is known - its figures can be drawn from it, keeps: a file chosen is kept in the account - asked for once }
+  if (act === 'pictures' && method === 'POST') { if ((await picturesAt(d)) === 'coming') await bringBack(d); for (const t0 = Date.now(); SIMGBUSY.has(docId) && Date.now() - t0 < 180000;) await sleep(150); const at = await picturesAt(d); return J({ at: at === 'coming' ? 'missing' : at, file: d.kind_ !== 'pdf' || (await fileKnown(docId)), keeps: !!(H.files && (await H.files.ready().catch(() => false))) }); }
   if (act === 'partial' && method === 'GET') return J(XPART.get(docId + '|' + (+b.page) + '|' + (XLEVELS.includes(b.level) ? b.level : 'simple')) || null);
-  if (act === 'boxes' && method === 'GET') { const blob = await slideImgGet(docId + ':' + (+b.page)); const l = (blob && blob.boxes) || []; return J({ boxes: l.map((b) => b.slice(0, 5)), ...(l.some((b) => b[5]) ? { bits: l.map((b) => b[5] || 0) } : {}), pic: !!(blob && blob.pic), art: (blob && blob.art) || null }); }      // where each line of the slide is on its picture (pic: the picture is a figure or a table, not only the slide's text)
-  if (act === 'image' && method === 'GET') { const blob = await slideImgGet(docId + ':' + (+b.page)); return blob ? new Response(blob, { headers: { 'Content-Type': blob.type || 'image/jpeg' } }) : ER(404, 'not_found', 'لا صورة لهذه الشريحة على هذا الجهاز.'); }
+  // (all: for the lecture's file - a deck's slide with small pictures only too. n: which of a deck's pictures on that slide, the first is 0)
+  const picture = async () => (await slideImgGet(docId + ':' + (+b.page))) || (b.all ? await slideImgGet(docId + ':s' + (+b.page)) : null) || remake(d, +b.page);
+  if (act === 'boxes' && method === 'GET') { const blob = await picture(); const l = (blob && blob.boxes) || []; return J({ boxes: l.map((b) => b.slice(0, 5)), ...(l.some((b) => b[5]) ? { bits: l.map((b) => b[5] || 0) } : {}), pic: !!(blob && blob.pic), art: (blob && blob.art) || null, ...(blob && blob.at ? { at: blob.at, more: blob.more.map((x) => x.at) } : {}) }); }      // where each line of the slide is on its picture (pic: the picture is a figure or a table, not only the slide's text; at, more: where a deck's pictures are on their slide)
+  if (act === 'image' && method === 'GET') { let blob = await picture(); if (blob && +b.n) { const x = blob.more[+b.n - 1]; blob = x ? new Blob([x.buf], { type: x.type }) : null; } return blob ? new Response(blob, { headers: { 'Content-Type': blob.type || 'image/jpeg' } }) : ER(404, 'not_found', 'لا صورة لهذه الشريحة على هذا الجهاز.'); }
   const i = act === 'prepare' ? 0 : slides.findIndex((x) => x.page_no === +b.page); if (i < 0) return ER(404, 'not_found', 'الشريحة غير موجودة.');
   if (!pl.aiAvailable || !llm || !E.makeExplain) return ER(503, 'no_ai', 'الشرح يحتاج Claude: افتح كويزي من داخل claude.ai ووافق على استخدامه.');
   // THE WHOLE LECTURE, PREPARED IN ABOUT A MINUTE: every slide not yet explained at this level, two to a request (the next two alone), side by side, starting after the slide the student
@@ -790,13 +889,7 @@ async function explainRoute(docId, act, method, b, pl) {
   if (act === 'slide') { const img = await slideImgAsk(docId + ':' + c.page_no); if (img && (img.pic || scattered(c.text)) && H.figuresReady && (await H.figuresReady().catch(() => false))) c.images = [img]; }      // Claude sees the slide as it looks
   if (act === 'ask' && method === 'POST') { try { const ar = await E.makeSlideAnswer(llm, c, b.q, b.history, b.selection); return J(ar ? { ar } : { ar: null }); } catch (e) { return ER(e && e.code === 'quota' ? 429 : 502, (e && e.code) || 'ask_failed', (e && e.message) || String(e)); } }
   if (act === 'slide' && method === 'POST') { const level = XLEVELS.includes(b.level) ? b.level : 'simple'; const key = XC(docId, c.page_no, level, c.text + (c.images ? '|seen' : ''));
-    if (!b.refresh) { const hit = await getDoc(key).catch(() => null); if (hit && smartX(hit.data)) return J({ page: c.page_no, level, ...hit.data, kept: true });
-      // THE SAME SLIDE, KEPT WITH (OR WITHOUT) ITS PICTURE: an explanation is kept under a key that says whether Claude saw the slide's picture; when the browser
-      // has emptied the pictures since (Safari, after a while - measured: the list said «ready», and the slide was written again) or they were brought back,
-      // the explanation kept the other way is the one shown - a slide explained once at a level is never written again for it
-      // and one written with the picture seen BEFORE THE NAMES IN THE DRAWING WERE READ (the explanation opened right after the upload): the names are in the slide's
-      // text since, and changed its key - it was written a second time
-      const typed = slides[i].typed; for (const t of [c.text + (c.images ? '' : '|seen'), ...(typed != null ? [typed + '|seen'] : [])]) { const other = await getDoc(XC(docId, c.page_no, level, t)).catch(() => null); if (other && smartX(other.data)) return J({ page: c.page_no, level, ...other.data, kept: true }); } }
+    if (!b.refresh) { const hit = await keptX(slides[i], level, !!c.images); if (hit) return J(hit); }
     if (!b.refresh && XBUSY.has(key)) { if (H.boostLow) H.boostLow(); const y = await XBUSY.get(key).catch(() => null);      // (the student is looking at it: what waits in the background goes now)
       if (y) return J({ page: c.page_no, level, ...y }); }      // a batch was preparing it: its explanation (or, none came, it is asked alone below)
     if (b.refresh || !XBUSY.has(key)) XBUSY.set(key, (async () => { let shown = '';
@@ -841,7 +934,7 @@ function labMake(docId, want, fresh) {
   const change = (f) => serial(LK(docId), async () => { const l = await getDoc(LK(docId)); if (!l || hidden(docId)) return; f(l); await putDoc(LK(docId), l); });
   const act = (i, what) => { if (what) job.doing.set(i, what); else job.doing.delete(i); labSay(docId, { type: 'doing', i, what }); };
   job.p = (async () => { await labReady(); const d = await getDoc(K.doc(docId)); const { slides, only } = await labSlides(docId), by = new Map(slides.map((s) => [s.page_no, s])); let lab = await getDoc(LK(docId)).catch(() => null);
-    if (!lab || fresh) { await picturesKept(docId); const eyes = await labSheets(d, slides, only).catch(() => null); stage(eyes ? 'see' : 'judge'); const plan = await E.makeLabPlan(low, slides, d.title, eyes); if (!plan) throw Object.assign(new Error('لا يوجد في هذا الملف نص كافٍ لبناء ملخص.'), { code: 'no_text' }); if (hidden(docId)) return;
+    if (!lab || fresh) { if ((await picturesAt(d)) === 'coming') bringBack(d); await picturesKept(docId, 180000); const eyes = await labSheets(d, slides, only).catch(() => null); stage(eyes ? 'see' : 'judge'); const plan = await E.makeLabPlan(low, slides, d.title, eyes); if (!plan) throw Object.assign(new Error('لا يوجد في هذا الملف نص كافٍ لبناء ملخص.'), { code: 'no_text' }); if (hidden(docId)) return;
       if (lab) await delMany((await labKeys(docId)).filter((k) => k !== LK(docId))); const { eval: said, ...rest } = plan; lab = { kind: 'lab', id: LK(docId), doc: docId, ...rest, ...(said ? { said } : {}), ready: [], drawn: [], at: nowS() }; await putDoc(LK(docId), lab); labSay(docId, { type: 'plan' }); }
     stage('make'); const judged = lab.said ? E.checkLabEval(low, slides, lab.said).then((ev) => change((l) => { delete l.said; l.eval = ev; }).then(() => labSay(docId, { type: 'eval', eval: ev }))).catch((e) => { const f = labErr(e); if (LAB_STOP.includes(f.code)) job.error = f; }) : null;      // (what the agent says of the lecture is read by a second reader before it is shown)
     const sees = !H.figuresReady || (await H.figuresReady().catch(() => false));      // where Claude cannot be shown a picture, nothing is marked or drawn: what nobody looked at is not shown
@@ -874,10 +967,11 @@ const labProg = async (docId) => (await getDoc(LP(docId)).catch(() => null)) || 
 async function labRoute(docId, act, method, b, pl, i) {
   const d = await getDoc(K.doc(docId)); if (!d || hidden(docId)) return ER(404, 'not_found', 'الملف غير موجود.'); if (d.status !== 'ready') return ER(409, 'not_ready', 'الملف لم يكتمل بعد.');
   const ai = !!(pl.aiAvailable && llm && H.interactiveSummary);
-  if (act === 'image' && method === 'GET') { const blob = await slideImgGet(docId + ':' + i); return blob ? new Response(blob, { headers: { 'Content-Type': blob.type || 'image/jpeg' } }) : ER(404, 'not_found', 'لا صورة لهذه الشريحة على هذا الجهاز.'); }
-  if (!act && method === 'GET') { const lab = await getDoc(LK(docId)).catch(() => null); const pictures = (await slideImgKeys(docId)).map((k) => +String(k).split(':').pop()); const job = LABJOBS.get(docId); const data = {}, art = {};
+  if (act === 'image' && method === 'GET') { await pictureKept(docId, i); const blob = await slideImgGet(docId + ':' + i); return blob ? new Response(blob, { headers: { 'Content-Type': blob.type || 'image/jpeg' } }) : ER(404, 'not_found', 'لا صورة لهذه الشريحة على هذا الجهاز.'); }
+  if (!act && method === 'GET') { const lab = await getDoc(LK(docId)).catch(() => null); const at = await picturesAt(d), coming = at === 'coming' ? new Set((d.pages || []).filter((p) => d.kind_ === 'pdf' || p.image_count).map((p) => p.page_no)) : null; if (coming) bringBack(d);      // (its file is known: they come back by themselves, and each is waited for)
+    const pictures = [...new Set([...(await slideImgKeys(docId)).map((k) => +String(k).split(':').pop()), ...(coming || [])])]; const job = LABJOBS.get(docId); const data = {}, art = {};
     if (lab) { const got = await getMany([...(lab.ready || []).map((k) => LS(docId, k)), ...(lab.drawn || []).map((k) => LD(docId, k))]); (lab.ready || []).forEach((k) => { const x = got[LS(docId, k)]; if (x) data[k] = x.data; }); (lab.drawn || []).forEach((k) => { const x = got[LD(docId, k)]; art[k] = x ? x.data : null; }); }
-    return J({ id: docId, title: d.title, pages: d.page_count, lang: (lab && lab.lang) || labLang(d), lab: lab && { v: lab.v || 1, title: lab.title, theme: lab.theme, stations: lab.stations.map(({ draw, ...x }) => ({ ...x, draw: !!draw })), eval: lab.eval || null, judging: !!lab.said }, data, art, progress: await labProg(docId), busy: !!job, pictures, restorable: d.kind_ !== 'ppt' && typeof indexedDB !== 'undefined' && !SIMGBUSY.has(docId), stage: job ? job.stage : null, doing: job ? Object.fromEntries(job.doing) : {}, failed: job ? job.failed : {}, ai }); }
+    return J({ id: docId, title: d.title, pages: d.page_count, lang: (lab && lab.lang) || labLang(d), lab: lab && { v: lab.v || 1, title: lab.title, theme: lab.theme, stations: lab.stations.map(({ draw, ...x }) => ({ ...x, draw: !!draw })), eval: lab.eval || null, judging: !!lab.said }, data, art, progress: await labProg(docId), busy: !!job, pictures, coming: !!coming, restorable: at === 'missing', stage: job ? job.stage : null, doing: job ? Object.fromEntries(job.doing) : {}, failed: job ? job.failed : {}, ai }); }
   if (act === 'progress' && method === 'PUT') return J(await serial(LP(docId), async () => { const p = await labProg(docId); if (Number.isInteger(b.current)) { p.current = b.current; p.seen = [...new Set([...(p.seen || []), b.current])]; }
     if (b.answer && Number.isInteger(b.answer.i) && Number.isInteger(b.answer.pick)) p.answers = { ...(p.answers || {}), [b.answer.i]: { pick: b.answer.pick, ok: b.answer.ok === true } }; if (b.clear === true) p.answers = {}; p.updated_at = nowS(); await putDoc(LP(docId), p); return p; }));
   if (!ai) return ER(503, 'no_ai', 'الملخص التفاعلي يحتاج Claude: افتح كويزي من داخل claude.ai ووافق على استخدامه.');
@@ -1653,25 +1747,25 @@ async function handle(method, path, qs, init) {
     // the figure reader, IN THE BACKGROUND: the file is ready at once (a real 64-slide lecture waited four minutes when every slide with a picture was read first);
     // only the slides whose own text is too thin to carry a question are shown to Claude, and the reading of the lecture (loadSource) waits for them a short while
     const figs = kind !== 'ppt' && pages.figureImages && H.figuresReady ? figureCandidates(pages, kind) : [];
-    if (kind !== 'ppt') keepSlideImages(id, pages, kind).catch(() => {});      // the slides as they look, for the explanation (this device)
+    if (kind !== 'ppt') { const own = f.arrayBuffer().then((x) => fileKeep(id, kind, x)).catch(() => false); keepSlideImages(id, pages, kind).catch(() => {}).then(() => own).then(() => fileSend(id, kind, f)); }      // the slides as they look, for the explanation (this device), and the file they are drawn from
     if (figs.length && (await H.figuresReady().catch(() => false))) { const job = { t0: Date.now(), p: null, refs:figs.map(x=>x.page_no) }; job.p = readFigures(d, pages, figs).catch(() => {}).finally(() => FIGJOBS.delete(id)); FIGJOBS.set(id, job); }
     return J(docSummary(d));
   }
-  if (path === '/api/documents') return J(await shownFast(path, firstRead('doc'), async () => { const l = await listKind('doc'); for (const d of l) await unstick(d); gcPages(l); return l.sort((a, b) => b.created_at - a.created_at).map((d) => docSummary(d)); }, (x) => x && !hidden(x.id)));      // (see shownFast)
+  if (path === '/api/documents') return J(await shownFast(path, firstRead('doc'), async () => { const l = await listKind('doc'); for (const d of l) await unstick(d); gcPages(l); filesSweep(l); return l.sort((a, b) => b.created_at - a.created_at).map((d) => docSummary(d)); }, (x) => x && !hidden(x.id)));      // (see shownFast)
   if ((m = path.match(/^\/api\/documents\/(\w+)\/pages\/(\d+)$/))) { const d = await getDoc(K.doc(m[1])); if (!d) return ER(404, 'not_found', 'الملف غير موجود.'); const p = await getDoc(K.page(m[1], +m[2])); const meta = d.pages.find((x) => x.page_no === +m[2]); return p ? J({ page_no: +m[2], text: p.text, figure: p.fig || [], status: meta.status, notes: meta.notes, image_count: meta.image_count }) : ER(404, 'not_found', 'الصفحة غير موجودة.'); }
   if ((m = path.match(/^\/api\/documents\/(\w+)\/cards\/generate$/))) return genCards(m[1], b);
   if ((m = path.match(/^\/api\/documents\/(\w+)$/))) { const d = await getDoc(K.doc(m[1])); if (!d || (hidden(m[1]) && method !== 'DELETE')) return ER(404, 'not_found', 'الملف غير موجود.'); await unstick(d);
     if (method === 'DELETE') { await deleting([d.id], () => delDoc(K.doc(d.id))); delMany(d.pages.map((p) => K.page(d.id, p.page_no))).catch(() => { /* gcPages() removes what is left */ });
-      labKeys(d.id).then(delMany).catch(() => { /* its summary */ }); xcacheOf(d.id).then((l) => delMany([...l.map((x) => x.id), XP(d.id)])).catch(() => { /* its explanations: an optimisation only */ }); slideImgDrop(d.id); return J({ ok: true }); }      /* the file goes at once; its pages follow in the background */ if (method === 'PATCH') { if (b.title) d.title = String(b.title).slice(0, 120); await putDoc(K.doc(d.id), d); } return J(docSummary(d, true)); }
+      labKeys(d.id).then(delMany).catch(() => { /* its summary */ }); xcacheOf(d.id).then((l) => delMany([...l.map((x) => x.id), XP(d.id)])).catch(() => { /* its explanations: an optimisation only */ }); slideImgDrop(d.id); fileForget(d.id).catch(() => { /* filesSweep() removes what is left */ }); return J({ ok: true }); }      /* the file goes at once; its pages follow in the background */ if (method === 'PATCH') { if (b.title) d.title = String(b.title).slice(0, 120); await putDoc(K.doc(d.id), d); } return J(docSummary(d, true)); }
 
   // quizzes
   if (path === '/api/quizzes/options') return J({ counts: [10, 20, 30, 50, 100], default_count: 20, difficulty: { easy: 'سهلة', medium: 'متوسطة', hard: 'متقدمة', mixed: 'متنوعة' }, focus: { balanced: 'متوازن', understand_apply: 'فهم وتطبيق', critical: 'تفكير نقدي', recall: 'استرجاع' }, types: Object.fromEntries(E.ORDER.map((c) => [c, { ar: E.QT[c][0], en: c }])), scoring: SCORING });
   if (path === '/api/quizzes/prepare' && method === 'POST') return J(await prepareAnalysis(b, pl));
   if (path === '/api/quizzes/ahead' && method === 'POST') return J(await aheadState(b, pl));
   if ((m = path.match(/^\/api\/explain\/(\w+)\/restore$/)) && method === 'POST') return restoreSlideImages(m[1], init.body && init.body.get ? init.body.get('file') : null);
-  if ((m = path.match(/^\/api\/explain\/(\w+)\/(image|boxes)\/(\d+)$/))) return explainRoute(m[1], m[2], method, { page: +m[3] }, pl);
+  if ((m = path.match(/^\/api\/explain\/(\w+)\/(image|boxes)\/(\d+)$/))) return explainRoute(m[1], m[2], method, { page: +m[3], all: !!qs.get('all'), n: qs.get('n') }, pl);
   if ((m = path.match(/^\/api\/explain\/(\w+)\/partial\/(\d+)$/))) return explainRoute(m[1], 'partial', method, { page: +m[2], level: qs.get('level') }, pl);
-  if ((m = path.match(/^\/api\/explain\/(\w+)(?:\/(slide|ask|progress|prepare))?$/))) return explainRoute(m[1], m[2] || '', method, b, pl);
+  if ((m = path.match(/^\/api\/explain\/(\w+)(?:\/(slide|ask|progress|prepare|pictures))?$/))) return explainRoute(m[1], m[2] || '', method, b, pl);
   if (path === '/api/lab') return J(await labList(pl));
   if ((m = path.match(/^\/api\/lab\/(\w+)\/(station|image)\/(\d+)$/))) return labRoute(m[1], m[2], method, b, pl, +m[3]);
   if ((m = path.match(/^\/api\/lab\/(\w+)(?:\/(make|progress))?$/))) return labRoute(m[1], m[2] || '', method, b, pl);
@@ -1823,5 +1917,5 @@ document.addEventListener('click', async (e) => {
 }, true);
 const setBanner = (p, n = 0) => { const b = document.getElementById('ce-banner'); if (!b) { if (n < 60) setTimeout(() => setBanner(p, n + 1), 50); return; } const t = H.bannerText ? H.bannerText(p) : ''; b.textContent = t; b.style.display = t ? '' : 'none'; };
 platform().then((p) => setBanner(p));
-window.QZ_API = { handle, platform, resetCache: () => forgetAll(), exportData, _sections: lectureSections, _coverage:coverageFor, _annotate:annotateSections, _checkpoint:checkpointer, _source: loadSource, _affilLine: affilLine, _simgClose: async () => { (await simg()).close(); },      /* (tests: the browser closing the pictures' connection, as Safari does while the iPad sleeps) */ _preRead: preRead, _readForAI: readForAI, _deleting: () => [...DELETING, ...GONE] };
+window.QZ_API = { handle, platform, resetCache: () => forgetAll(), exportData, slidePart, _sections: lectureSections, _coverage:coverageFor, _annotate:annotateSections, _checkpoint:checkpointer, _source: loadSource, _affilLine: affilLine, _simgClose: async () => { (await simg()).close(); },      /* (tests: the browser closing the pictures' connection, as Safari does while the iPad sleeps) */ _preRead: preRead, _readForAI: readForAI, _deleting: () => [...DELETING, ...GONE] };
 })();

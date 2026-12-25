@@ -125,10 +125,10 @@ const srv = http.createServer((q, r) => { let f = path.join(dist, decodeURICompo
   assert(ms5 < 3000, '6e) the next slide came in ' + ms5 + ' ms (the batches take 6 s)'); await p5.close();
   console.log(`6e) the next slide showed in ${ms5} ms while the rest of the lecture was still being prepared (6 s a request)`);
   // 6f) the slide pictures kept on this device: one kept the old way (a Blob, which Safari later cannot read back) is shown and rewritten as bytes; one whose
-  //     bytes are gone says so (never silently missing); Claude is sent a picture it can open
+  //     bytes are gone is made again from the lecture's file, and where that is gone too says so (never silently missing); Claude is sent a picture it can open
   const p6 = await ctx.newPage(); p6.on('pageerror', (e) => errs.push(e.message)); await p6.goto('http://localhost:8814/#/files'); await p6.waitForSelector('tbody tr a.fexplain');
   const keys = await p6.evaluate(() => new Promise((ok) => { const r = indexedDB.open('qz-slides', 1); r.onsuccess = () => { const q = r.result.transaction('img').objectStore('img').getAllKeys(); q.onsuccess = () => ok(q.result.map(String)); }; }));
-  const doc = keys[0].split(':')[0]; await p6.goto('http://localhost:8814/#/explain/' + doc); await p6.waitForSelector('.xdot');
+  const doc = keys.find((k) => /^\w+:\d+$/.test(k)).split(':')[0]; await p6.goto('http://localhost:8814/#/explain/' + doc); await p6.waitForSelector('.xdot');
   const dots = await p6.evaluate(() => [...document.querySelectorAll('.xdot')].map((d) => d.textContent.trim()));
   const mine = keys.filter((k) => k.startsWith(doc + ':') && dots.includes(k.split(':')[1])); assert(mine.length >= 2, '6f) slide pictures kept: ' + mine.length);
   const [oldKey, lostKey] = mine;
@@ -139,9 +139,12 @@ const srv = http.createServer((q, r) => { let f = path.join(dist, decodeURICompo
   await p6.click(`.xdot:text-is("${oldKey.split(':')[1]}")`); await p6.waitForFunction(() => { const im = document.querySelector('.ximg img'); return im && im.complete && im.naturalWidth > 0; }, null, { timeout: 15000 });
   const rewritten = await p6.evaluate((k) => new Promise((ok) => { const r = indexedDB.open('qz-slides', 1); r.onsuccess = () => { const q = r.result.transaction('img').objectStore('img').get(k); q.onsuccess = () => ok(!(q.result instanceof Blob) && q.result.buf.byteLength > 0); }; }), oldKey);
   assert(rewritten, '6f) the old entry is kept as bytes now');
-  await p6.click(`.xdot:text-is("${lostKey.split(':')[1]}")`); await p6.waitForSelector('.ximg-lost', { timeout: 15000 });
+  await p6.click(`.xdot:text-is("${lostKey.split(':')[1]}")`); await p6.waitForFunction((n) => { const im = document.querySelector('.ximg img'); return im && im.alt.endsWith(' ' + n) && im.complete && im.naturalWidth > 0; }, lostKey.split(':')[1], { timeout: 15000 });
+  await p6.goto('http://localhost:8814/#/files'); await p6.reload(); await p6.waitForSelector('tbody tr a.fexplain');      // (that slide's explanation is asked with its picture: a reader still at work would tidy the empty record away before the page is opened again)
+  await p6.evaluate(([z, doc]) => new Promise((ok) => { const r = indexedDB.open('qz-slides', 1); r.onsuccess = () => { const t = r.result.transaction('img', 'readwrite'), st = t.objectStore('img'); st.put({ type: 'image/jpeg', buf: new ArrayBuffer(0), pic: true }, z); st.delete('file:' + doc); st.delete('files'); t.oncomplete = () => ok(); }; }), [lostKey, doc]);      // its bytes gone, and the lecture's file
+  await p6.goto('http://localhost:8814/#/explain/' + doc); await p6.waitForSelector('.xdot'); await p6.click(`.xdot:text-is("${lostKey.split(':')[1]}")`); await p6.waitForSelector('.ximg-lost', { timeout: 15000 });
   assert.strictEqual(await p6.locator('.xexp .alert.bad').count(), 0, '6f) no error'); await p6.close();
-  console.log('6f) a slide picture kept the old way is shown and kept as bytes; a picture whose bytes are gone says so; Claude was sent pictures it can open');
+  console.log('6f) a slide picture kept the old way is shown and kept as bytes; a picture whose bytes are gone is made again from the file of the lecture, and says so where that is gone too; Claude was sent pictures it can open');
   // 6h) an English term in brackets inside Arabic: the brackets stay a pair around it («((introspection» was shown); a bracket inside the term stays in it («Ca(2+)»)
   { const r = await p.evaluate(async () => { const m = await import('/js/pages_explain.js'); return ['يميل إلى التأمل ومراجعة النفس (introspection) والتفكير.', 'يدخل الكالسيوم Ca(2+) ثم الترشيح (filtration rate) يرتفع.', 'يدخل Na⁺ والضغط 4-9 mm Hg، وتركيز [H⁺] يرتفع.'].map((t) => { const d = m._mixed(t); return { bdi: [...d.querySelectorAll('bdi')].map((x) => x.textContent), text: d.textContent }; }); });
     assert(['introspection', '(introspection)'].includes(r[0].bdi.join()), '6h) the English run with both its brackets or neither: ' + r[0].bdi); assert(r[0].text.includes('(introspection)'), '6h) the text keeps its pair: ' + r[0].text);
