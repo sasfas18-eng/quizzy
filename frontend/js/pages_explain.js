@@ -172,18 +172,18 @@ export async function explainPage(id) {
   // where its lines are, and the lecture's own cover (its first page's lines). prog(part done, 0..1, and what is being done). null when closed before it was
   // ready. free(): the pictures let go
   async function gather(lv, prog, isClosed) {
-    const n = slides.length, xs = new Array(n).fill(null), imgs = new Array(n).fill(''), bxs = new Array(n).fill(null), figs = new Array(n).fill(false); let done = 0;
+    const n = slides.length, xs = new Array(n).fill(null), imgs = new Array(n).fill(''), bxs = new Array(n).fill(null), figs = new Array(n).fill(false), arts = new Array(n).fill(null), bits = new Array(n).fill(null); let done = 0;
     const step = (what) => { done++; prog(done / (2 * n), what); };
     const lanes = async (task) => { let next = 0; await Promise.all([0, 1, 2].map(async () => { while (next < n && !isClosed()) { const i = next++; await task(i); } })); };
     await lanes(async (i) => { for (let a = 0; a < 2 && !xs[i]; a++) { try { xs[i] = await want(i, lv); } catch (_) { made.delete(keyOf(i, lv)); } } step(`يجهّز الشرح… ${num(Math.min(n, done + 1))} من ${num(n)}`); });
     if (isClosed()) return null;
     await lanes(async (i) => { const p = slides[i].page_no;
       try { const r = await api('GET', `/api/explain/${id}/image/${p}`, undefined, { raw: true }); if (r.ok) imgs[i] = URL.createObjectURL(await r.blob()); } catch (_) { /* that slide has its words */ }
-      try { const b = await api('GET', `/api/explain/${id}/boxes/${p}`); bxs[i] = (b && b.boxes) || []; figs[i] = !!(b && b.pic); } catch (_) { bxs[i] = []; } step('يجهّز صور الشرائح…'); });
+      try { const b = await api('GET', `/api/explain/${id}/boxes/${p}`); bxs[i] = (b && b.boxes) || []; figs[i] = !!(b && b.pic); arts[i] = (b && b.art) || null; bits[i] = (b && b.bits) || null; } catch (_) { bxs[i] = []; } step('يجهّز صور الشرائح…'); });
     const free = () => imgs.forEach((u) => { if (u) URL.revokeObjectURL(u); }); if (isClosed()) { free(); return null; }
     let cover = []; try { cover = ((await api('GET', `/api/explain/${id}/boxes/1`)).boxes || []).map(([t, , y0, , y1]) => [t, y1 - y0]); } catch (_) { /* the file's name is its title */ }
     const pick = (x) => (x ? { idea: x.idea || '', points: (x.points || []).map((q) => ({ ar: q.ar || '', quote: q.quote || '', pic: !!q.pic })), terms: (x.terms || []).map((q) => ({ en: q.en || '', ar: q.ar || '' })), remember: x.remember || [] } : null);
-    return { title: data.title, cover, part: data.kind !== 'pdf', free, slides: slides.map((s, i) => ({ p: s.page_no, img: imgs[i], fig: figs[i], lines: linesOf(s), boxes: bxs[i] || [], x: pick(xs[i]) })) };
+    return { title: data.title, cover, part: data.kind !== 'pdf', free, slides: slides.map((s, i) => ({ p: s.page_no, img: imgs[i], fig: figs[i], art: arts[i], lines: linesOf(s), boxes: bxs[i] || [], bits: bits[i], x: pick(xs[i]) })) };
   }
   const fileName = (ext) => `${String(data.title).replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Lecture'} - شرح.${ext}`;
   // a file to the device: through claude.ai's own save (it asks the viewer) where there is one, else the browser's download. true: saved

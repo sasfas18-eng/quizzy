@@ -311,6 +311,46 @@ async function readSigns(pg, items, fonts) { const SIGN = /[\uF021-\uF0FF]/, BUL
   let y0 = null, ended = true; for (const it of items) { const y = (it.transform || [])[5] || 0, first = ended || y0 == null || Math.abs(y - y0) > 3;
     if (SIGN.test(it.str || '')) { const m = await signs(it.fontName); if (m) it.str = [...it.str].map((ch, k) => { const is = m.get(ch.charCodeAt(0)); return !is || (first && !k && BULLET.test(is)) ? ch : is; }).join(''); }
     if ((it.str || '').trim()) { y0 = y; ended = false; } if (it.hasEOL) ended = true; } }
+/* WHAT A PAGE DRAWS, AND WHERE, from its own drawing commands: every picture's place (0-1 of the page, without what a clip cuts away) with its own fineness (its dots
+ * across a whole slide's width), and every shape's (a box, an arrow, a chart's bar). What shows a slide's figures (explain_fig.js) knows them for certain, where it could
+ * only guess from the slide's dots: measured on lectures made for it, a flow chart of joined boxes was taken for one box of text, a pale drawing was cut short.
+ * { im: [[x0, y0, x1, y1, dots]], sh: [[x0, y0, x1, y1, line ? 0 : 1, how many]] }; a picture the maker of the file cut in strips is one, a drawing of thousands of strokes a few, and one
+ * that another thing hides (the shadow of a box, a logo under a banner) is none */
+const ART_IM = 60, ART_SH = 300;
+function artOf(pg, lib, ops) { const O = lib.OPS, vp = pg.getViewport({ scale: 1 }), W = vp.width, H = vp.height; let m = vp.transform.slice(), clip = [0, 0, W, H], path = null, pend = false, skip = 0, seen = [1, 1], z = 0; const st = [], im = [], sh = [], top = [];
+  const mul = (a) => { m = [m[0] * a[0] + m[2] * a[1], m[1] * a[0] + m[3] * a[1], m[0] * a[2] + m[2] * a[3], m[1] * a[2] + m[3] * a[3], m[0] * a[4] + m[2] * a[5] + m[4], m[1] * a[4] + m[3] * a[5] + m[5]]; };
+  const box = (x0, y0, x1, y1) => { const P = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(([x, y]) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]), X = P.map((p) => p[0]), Y = P.map((p) => p[1]); return [Math.min(...X), Math.min(...Y), Math.max(...X), Math.max(...Y)]; };
+  const cut = (a, b) => [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])], r = (v) => Math.round(v * 10000) / 10000, share = (q) => [r(q[0] / W), r(q[1] / H), r(q[2] / W), r(q[3] / H)];
+  const save = () => st.push([m, clip, seen]), back = () => { if (st.length) [m, clip, seen] = st.pop(); };
+  const drawn = (how) => { if (path && how && !skip) { const q = cut(path.q, clip); if (q[2] >= q[0] && q[3] >= q[1]) { sh.push([...share(q), how === 's' && path.n <= 4 && !path.shut ? 0 : 1, 1]); z++; if (how !== 's' && seen[0] > 0.85) top.push([...share(q), z]); } } if (path && pend) clip = cut(clip, path.q); path = null; pend = false; };
+  const pic = (w) => { if (skip) return; const c = cut(box(0, 0, 1, 1), clip); if (c[2] - c[0] > 0.5 && c[3] - c[1] > 0.5) im.push([...share(c), Math.min(20000, Math.round((w * W) / (Math.hypot(m[0], m[1]) || 1))), ++z]); }, at = (t, f) => { const keep = m; mul(t); f(); m = keep; };
+  ops.fnArray.forEach((f, k) => { const a = ops.argsArray[k];
+    switch (f) {
+      case O.save: save(); break; case O.restore: back(); break; case O.transform: mul(a); break;
+      case O.paintFormXObjectBegin: save(); if (a && a[0] && a[0].length === 6) mul(a[0]); if (a && a[1]) clip = cut(clip, box(a[1][0], a[1][1], a[1][2], a[1][3])); break;
+      case O.beginGroup: save(); if (a && a[0] && a[0].matrix) mul(a[0].matrix); break; case O.paintFormXObjectEnd: case O.endGroup: back(); break;
+      case O.beginAnnotation: skip++; save(); break; case O.endAnnotation: skip--; back(); break;
+      case O.setGState: ((a && a[0]) || []).forEach(([n, v]) => { if (n === 'ca') seen = [v, seen[1]]; if (n === 'CA') seen = [seen[0], v]; }); break;
+      case O.constructPath: { const [x0, x1, y0, y1] = a[2], q = box(x0, y0, x1, y1), shut = a[0].some((x) => x === O.rectangle || x === O.closePath); path = path ? { q: [Math.min(path.q[0], q[0]), Math.min(path.q[1], q[1]), Math.max(path.q[2], q[2]), Math.max(path.q[3], q[3])], n: path.n + a[0].length, shut: path.shut || shut } : { q, n: a[0].length, shut }; break; }
+      case O.clip: case O.eoClip: pend = true; break; case O.endPath: drawn(''); break;
+      case O.fill: case O.eoFill: drawn(seen[0] > 0.02 ? 'f' : ''); break; case O.stroke: drawn(seen[1] > 0.02 ? 's' : ''); break;
+      case O.closeStroke: case O.fillStroke: case O.eoFillStroke: case O.closeFillStroke: case O.closeEOFillStroke: drawn(Math.max(...seen) > 0.02 ? 'b' : ''); break;
+      case O.shadingFill: if (!skip) sh.push([...share(clip), 1, 1]); break;
+      case O.paintImageXObject: pic(a[1]); break; case O.paintInlineImageXObject: pic(a[0].width); break; case O.paintInlineImageXObjectGroup: a[1].forEach((e) => at(e.transform, () => pic(e.w))); break;
+      case O.paintImageXObjectRepeat: for (let i = 0; i < a[3].length; i += 2) at([a[1], 0, 0, a[2], a[3][i], a[3][i + 1]], () => pic(1)); break;
+      case O.paintImageMaskXObject: case O.paintSolidColorImageMask: pic((a[0] && a[0].width) || 1); break; case O.paintImageMaskXObjectGroup: a[0].forEach((e) => at(e.transform, () => pic(e.width))); break;
+      case O.paintImageMaskXObjectRepeat: for (let i = 0; i < a[5].length; i += 2) at([a[1], a[2], a[3], a[4], a[5][i], a[5][i + 1]], () => pic((a[0] && a[0].width) || 1)); break;
+      default: } });
+  const both = (a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])], area = (a) => (a[2] - a[0]) * (a[3] - a[1]), apart = (a, b) => Math.max(a[0] - b[2], b[0] - a[2], a[1] - b[3], b[1] - a[3]);
+  const strip = (a, b) => { const same = (p, q) => Math.abs(a[p] - b[p]) < 0.002 && Math.abs(a[q] - b[q]) < 0.002; return apart(a, b) < 0.003 && (same(0, 2) || same(1, 3)); };
+  const one = (a, b) => [...both(a, b), Math.max(a[4], b[4]), Math.max(a[5], b[5])], largest = (l, n) => (l.length > n ? l.sort((a, b) => area(b) - area(a)).slice(0, n) : l); let I = []; for (const q of im) { const l = I[I.length - 1]; if (l && strip(l, q)) I[I.length - 1] = one(l, q); else I.push(q); }
+  I = largest(I, 400); for (let again = true; again;) { again = false; for (let i = 0; i < I.length; i++) for (let j = I.length - 1; j > i; j--) if (strip(I[i], I[j])) { I[i] = one(I[i], I[j]); I.splice(j, 1); again = true; } }
+  // (hidden: something larger is drawn over most of it after it, or something a little smaller than it, over its middle: it is the shadow of that)
+  const hides = (o, q) => { const c = cut(o, q); if (c[2] <= c[0] || c[3] <= c[1]) return false; const s = area(c) / (area(q) || 1); return (s > 0.6 && area(o) > area(q)) || (s > 0.4 && c[0] - q[0] < 0.025 && q[2] - c[2] < 0.025 && c[1] - q[1] < 0.045 && q[3] - c[3] < 0.045); };
+  const after = largest(top, 200).concat(I.map((q) => [...q.slice(0, 4), q[5]])); I = largest(I.filter((q) => !after.some((o) => o[4] > q[5] && hides(o, q))), ART_IM).map((q) => q.slice(0, 5));
+  // (strokes drawn one after the other, one upon the other, are of one drawing)
+  let S = sh; for (let near = 0.001; S.length > ART_SH && near < 0.2; near *= 2) { const out = []; for (const q of S) { const l = out[out.length - 1]; if (l && area(l) < 0.25 && area(q) < 0.25 && apart(l, q) < near) out[out.length - 1] = [...both(l, q), 1, l[5] + q[5]]; else out.push(q); } S = out; }
+  return { im: I, sh: largest(S, ART_SH) }; }
 async function extractPdf(buf, name) {
   if (!window.pdfjsLib) await loadScript(new URL('pdf.min.js', document.baseURI).href);      // the readers are loaded when a file is uploaded, not on every visit (~400 KB less to download first)
   const lib = window.pdfjsLib; lib.GlobalWorkerOptions.workerSrc = new URL('pdf.worker.min.js', document.baseURI).href;
@@ -349,7 +389,7 @@ async function extractPdf(buf, name) {
         return [l.text.trim().slice(0, 200), r(Math.min(a[0], z[0]) / vp.width), r(Math.min(a[1], z[1]) / vp.height), r(Math.max(a[0], z[0]) / vp.width), r(Math.max(a[1], z[1]) / vp.height), ...bits]; }); } catch (_) { boxes = []; }
     const reordered = byPlace(lines);
     const text = E.reflowLines((reordered || lines).filter((l) => l.text.trim()).map((l) => (l.x0 === Infinity ? { ...l, x0: 0, x1: 0 } : l)));
-    let images = 0, frac = 0; try { const ops = await pg.getOperatorList(); const O = lib.OPS, PAINT = new Set([O.paintImageXObject, O.paintInlineImageXObject, O.paintJpegXObject].filter((x) => x != null));
+    let images = 0, frac = 0, art = null; try { const ops = await pg.getOperatorList(); const O = lib.OPS, PAINT = new Set([O.paintImageXObject, O.paintInlineImageXObject, O.paintJpegXObject].filter((x) => x != null));
       // how much of the page each picture covers (the area of its unit square under the current transform: the product of the transforms' determinants)
       const v = pg.view || [0, 0, 612, 792], area = Math.abs((v[2] - v[0]) * (v[3] - v[1])) || 1; let det = 1; const st = [];
       ops.fnArray.forEach((f, k) => { const a = ops.argsArray[k];
@@ -357,8 +397,8 @@ async function extractPdf(buf, name) {
         else if (f === O.transform && a) det *= (a[0] * a[3] - a[1] * a[2]);
         else if (f === O.paintFormXObjectBegin) { st.push(det); const m = a && a[0]; if (m && m.length === 6) det *= (m[0] * m[3] - m[1] * m[2]); }
         else if (f === O.paintFormXObjectEnd) det = st.length ? st.pop() : 1;
-        else if (PAINT.has(f)) { images++; frac = Math.max(frac, Math.min(1, Math.abs(det) / area)); } }); } catch { /* ignore */ }
-    pages.push(Object.defineProperties({ page_no: i, text: clean(text), image_count: images, fig_frac: Math.round(frac * 1000) / 1000 }, { boxes: { value: boxes }, laid_out: { value: !!reordered } }));      // (boxes: kept with the slide's picture on this device, not in the page's record)
+        else if (PAINT.has(f)) { images++; frac = Math.max(frac, Math.min(1, Math.abs(det) / area)); } }); try { art = artOf(pg, lib, ops); } catch (_) { art = null; } } catch { /* ignore */ }
+    pages.push(Object.defineProperties({ page_no: i, text: clean(text), image_count: images, fig_frac: Math.round(frac * 1000) / 1000 }, { boxes: { value: boxes }, art: { value: art }, laid_out: { value: !!reordered } }));      // (boxes, art: kept with the slide's picture on this device, not in the page's record)
   }
   await ocrScanned(pdf, pages, name);
   // the figure reader sees the whole slide, as the student does (its labels where they point)
@@ -619,11 +659,11 @@ async function simgDo(mode, fn, again = true) { const db = await simg();
   catch (e) { if (again && simgLost(e)) { if (SIMG) { const cur = await SIMG.catch(() => null); if (cur === db) SIMG = null; } return simgDo(mode, fn, false); } throw e; } }
 // kept as BYTES, not as a Blob: Safari (iPhone) keeps a Blob in IndexedDB and later cannot read it back - the slide no longer showed and Claude refused it
 // (image_rejected); an older entry kept as a Blob is read once and rewritten as bytes
-const slideImgPut = async (k, blob, pic, boxes) => { try { const buf = await blob.arrayBuffer(); if (buf.byteLength) await simgDo('readwrite', (st) => st.put({ type: blob.type || 'image/jpeg', buf, pic: pic !== false, ...(boxes && boxes.length ? { boxes, bits: 1 } : {}) }, k)); } catch (_) { /* no room: the text is shown */ } };      // (bits: its lines are kept with their pieces)
+const slideImgPut = async (k, blob, pic, boxes, art) => { try { const buf = await blob.arrayBuffer(); if (buf.byteLength) await simgDo('readwrite', (st) => st.put({ type: blob.type || 'image/jpeg', buf, pic: pic !== false, ...(boxes && boxes.length ? { boxes, bits: 1 } : {}), ...(art ? { art } : {}) }, k)); } catch (_) { /* no room: the text is shown */ } };      // (bits: its lines are kept with their pieces)
 async function slideImgGet(k) { const v = await simgDo('readonly', (st) => st.get(k)).catch(() => null); if (!v) return null;
   let b = null; try { const buf = v instanceof Blob ? await v.arrayBuffer() : v.buf; if (buf && buf.byteLength) b = new Blob([buf], { type: v.type || 'image/jpeg' }); } catch (_) { b = null; }
   if (!b) { simgDo('readwrite', (st) => st.delete(k)).catch(() => {}); return null; }      // its bytes are gone (only a new upload of the file brings the slide back)
-  b.pic = v instanceof Blob || v.pic !== false; b.boxes = (!(v instanceof Blob) && v.boxes) || null; b.bits = v.bits === 1;      // pic: the slide carries a picture (Claude is shown it); a slide of text only is shown to the student, its text is what Claude reads
+  b.pic = v instanceof Blob || v.pic !== false; b.boxes = (!(v instanceof Blob) && v.boxes) || null; b.art = (!(v instanceof Blob) && v.art) || null; b.bits = v.bits === 1;      // pic: the slide carries a picture (Claude is shown it); a slide of text only is shown to the student, its text is what Claude reads
   if (v instanceof Blob) slideImgPut(k, b, true); return b; }
 /** a slide's picture as Claude is shown it: no wider than it was read at (the student's is sharper; what is sent stays as light as it was) */
 async function slideImgAsk(k) { const b = await slideImgGet(k); if (!b || typeof createImageBitmap === 'undefined') return b; try { const bmp = await createImageBitmap(b), w = bmp.width; if (w <= 1600) { bmp.close(); return b; } const c = document.createElement('canvas'); c.width = ASKED; c.height = Math.round(bmp.height * ASKED / w); c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height); bmp.close();
@@ -648,7 +688,7 @@ const SIMGJOBS = new Map(), SIMGBUSY = new Set(), SIMGPEND = new Map();      // 
 async function keepSlideImages(id, pages, kind) { if (typeof indexedDB === 'undefined' || !pages.figureImages) return; askPersist();
   const picOf = (x) => (x.fig_frac || 0) >= FIG_MIN_FRAC || x.fig_mode === 'layout' || !!x.laid_out;      // (laid_out: boxes / a table read by place - Claude takes their arrangement from the picture)
   const keep = async (list) => { for (const p of list) { if (GONE.has(id)) return;
-    try { const [b] = await pages.figureImages(p.page_no, picOf(p)); if (b) await slideImgPut(id + ':' + p.page_no, b, picOf(p), kind === 'pdf' ? p.boxes : null); } catch (_) { /* that slide shows its text */ }
+    try { const [b] = await pages.figureImages(p.page_no, picOf(p)); if (b) await slideImgPut(id + ':' + p.page_no, b, picOf(p), kind === 'pdf' ? p.boxes : null, p.art); } catch (_) { /* that slide shows its text */ }
     const pend = SIMGPEND.get(id); if (pend) pend.delete(p.page_no); } };
   const all = pages.filter((x) => kind === 'pdf' || picOf(x)).slice(0, SLIDE_IMG_MAX);
   SIMGBUSY.add(id); SIMGPEND.set(id, new Map(all.map((x) => [x.page_no, picOf(x)])));
@@ -721,7 +761,7 @@ async function explainRoute(docId, act, method, b, pl) {
   const readyAt = async (lv) => [...new Set((await xcOnce()).filter((x) => x.level === lv && smartX(x.data)).map((x) => x.page))];
   if (!act) { if (typeof indexedDB !== 'undefined') askPersist(); const p0 = await prog(); return J({ id: d.id, title: d.title, kind: d.kind_, slides: slides.map(({ typed, ...x }) => (have.has(x.page_no) ? { ...x, img: true } : x)), restorable: d.kind_ !== 'ppt' && typeof indexedDB !== 'undefined' && !SIMGBUSY.has(docId), progress: p0, ready: await readyAt(p0.level || 'simple'), ai: !!(pl.aiAvailable && llm && E.makeExplain) }); }
   if (act === 'partial' && method === 'GET') return J(XPART.get(docId + '|' + (+b.page) + '|' + (XLEVELS.includes(b.level) ? b.level : 'simple')) || null);
-  if (act === 'boxes' && method === 'GET') { const blob = await slideImgGet(docId + ':' + (+b.page)); return J({ boxes: ((blob && blob.boxes) || []).map((b) => b.slice(0, 5)), pic: !!(blob && blob.pic) }); }      // where each line of the slide is on its picture (pic: the picture is a figure or a table, not only the slide's text)
+  if (act === 'boxes' && method === 'GET') { const blob = await slideImgGet(docId + ':' + (+b.page)); const l = (blob && blob.boxes) || []; return J({ boxes: l.map((b) => b.slice(0, 5)), ...(l.some((b) => b[5]) ? { bits: l.map((b) => b[5] || 0) } : {}), pic: !!(blob && blob.pic), art: (blob && blob.art) || null }); }      // where each line of the slide is on its picture (pic: the picture is a figure or a table, not only the slide's text)
   if (act === 'image' && method === 'GET') { const blob = await slideImgGet(docId + ':' + (+b.page)); return blob ? new Response(blob, { headers: { 'Content-Type': blob.type || 'image/jpeg' } }) : ER(404, 'not_found', 'لا صورة لهذه الشريحة على هذا الجهاز.'); }
   const i = act === 'prepare' ? 0 : slides.findIndex((x) => x.page_no === +b.page); if (i < 0) return ER(404, 'not_found', 'الشريحة غير موجودة.');
   if (!pl.aiAvailable || !llm || !E.makeExplain) return ER(503, 'no_ai', 'الشرح يحتاج Claude: افتح كويزي من داخل claude.ai ووافق على استخدامه.');
