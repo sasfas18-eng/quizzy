@@ -92,13 +92,18 @@ export function parseTitles(text, fallback) {
   });
 }
 
+export const isBeyond = (s, l) => l.parts.some((t) => M.beyond(s, t));
 // A subject as the student edits it. Once its exam is over, what is being set is the next one.
 export function draftOf(book, s, today = '') {
   const lecs = M.lecturesOf(book, s.id); const all = M.lecturesOf(book, s.id, true);
   const usual = lecs.find((l) => !l.done) || all[all.length - 1];
   const mins = usual ? M.lengthOf(usual) : 45;
   const d = { ...blankDraft(s.tone), key: s.id, id: s.id, name: s.name, exam: s.exam, wasExam: s.exam, examAt: s.examAt, mins, wasMins: mins };
-  if (today && s.exam && s.exam <= today) return { ...d, next: true, exam: '', examAt: null, old: all.length, left: all.filter((l) => !l.done).length };
+  if (today && s.exam && s.exam <= today) {
+    // Lectures given since that exam are for the next one already.
+    const old = all.filter((l) => !isBeyond(s, l)); const ahead = all.length - old.length;
+    return { ...d, next: true, exam: '', examAt: null, old: old.length, left: old.filter((l) => !l.done).length, ahead, count: ahead ? 0 : d.count };
+  }
   const later = lecs.filter((l) => !l.done && l.from && l.from > today);
   const each = new Map(); for (const l of later) each.set(l.from, (each.get(l.from) || 0) + 1);
   const was = later.length ? { weekly: true, given: lecs.length - later.length, per: Math.max(...each.values()), dow: dow(later[0].from) } : { weekly: false };
@@ -113,7 +118,7 @@ export function draftProblem(d, today) {
   if (d.exam <= today) return `اختبار ${d.name} لازم يكون بعد اليوم.`;
   if (diff(today, d.exam) > 380) return 'الاختبار أبعد من سنة. اختر تاريخًا أقرب.';
   const n = Math.max(d.count, parseTitles(d.titles, d.mins).length);
-  if (n < 1 && !(d.next && d.scope === 'all' && d.old)) return `كم محاضرة ${d.next ? 'جديدة ' : ''}في ${d.name}؟`;
+  if (n < 1 && !(d.next && (d.ahead || (d.scope === 'all' && d.old)))) return `كم محاضرة ${d.next ? 'جديدة ' : ''}في ${d.name}؟`;
   if (n > 300) return 'الحد 300 محاضرة للمادة الواحدة.';
   return '';
 }
@@ -186,9 +191,10 @@ export function draftChanges(book, d, today, now = Date.now()) {
     });
   }
   // An exam on the new ones only: what was left stays behind the last exam.
-  if (d.next && d.scope !== 'all') for (const l of all) for (const t of l.parts) if (!t.done && t.date >= old.exam) put({ ...t, date: add(old.exam, -1) });
+  if (d.next && d.scope !== 'all') for (const l of all) for (const t of l.parts) if (!t.done && t.date >= old.exam && !M.beyond(old, t)) put({ ...t, date: add(old.exam, -1) });
   // An exam on everything: what was left comes back, and each finished lecture gets a shorter second look.
   if (d.next && d.scope === 'all') for (const l of all) {
+    if (isBeyond(old, l)) continue;
     if (l.done) { const key = `${l.key}*${d.exam}`; put({ ...blank, id: key, lec: key, n: l.n, o: 0, t: null, at: null, from: null, mins: d.again, title: `مراجعة ${l.title || `المحاضرة ${l.n + 1}`}`, again: 1 }); }
     else for (const t of l.parts) if (!t.done) put({ ...t, date: today, at: null });
   }

@@ -53,12 +53,18 @@ export const behind = (book, t) => {
   return day < s.since || (day === s.since && !!t.done && t.done <= (s.setAt || Infinity));
 };
 
+// A lecture given on the day of the exam or after it is not for that exam. It is studied as it comes, and
+// belongs to the next one. The planner knows these as a subject of their own, with a soft end a week later.
+export const beyond = (s, t) => t.kind === 'lec' && !!t.from && !!s?.exam && t.from >= s.exam;
+const NEXT = '+';
+const real = (id) => (id.endsWith(NEXT) ? id.slice(0, -1) : id);
+
 // Undone work whose day has passed. Missed reviews are not chased (the next plan makes them again), nor
 // is anything of a subject whose exam is over.
 export const overdue = (book, today) => tasksOf(book).filter((t) => {
   if (t.done || t.date >= today || t.kind === 'rev' || t.kind === 'fin' || behind(book, t)) return false;
   const s = book.subjects[t.subj];
-  return !(t.kind === 'lec' && s && s.exam && s.exam <= today);
+  return !(t.kind === 'lec' && s && s.exam && s.exam <= today && !beyond(s, t));
 }).sort(taskOrder);
 
 // Everything the planner needs, read from the book.
@@ -67,12 +73,14 @@ export function plannerInput(book, today, minute = minuteOfDay()) {
   const subjects = subjectsOf(book).filter((s) => valid(s.exam)).map((s) => ({ id: s.id, exam: s.exam, buffer: s.buffer ?? p.buffer, final: p.buffer ? (s.final ?? p.final) : 0 }));
   const open = new Map(subjects.filter((s) => s.exam > today).map((s) => [s.id, s]));
   const units = []; const fixed = {}; const learned = new Map(); const reviewed = new Set();
-  const waiting = new Set();
+  const waiting = new Set(); const after = new Map(); const mine = new Map(subjects.map((s) => [s.id, s]));
   for (const t of tasksOf(book)) {
-    if (t.kind === 'lec' && !t.done && open.has(t.subj)) {
+    const next = !t.done && beyond(mine.get(t.subj), t);
+    if (t.kind === 'lec' && !t.done && (next || open.has(t.subj))) {
       if (behind(book, t)) continue;
-      units.push({ id: t.id, lec: t.lec || t.id, subj: t.subj, n: t.n, o: t.o || 0, t: t.t, mins: t.mins, from: t.from, day: t.date, again: t.again });
+      units.push({ id: t.id, lec: t.lec || t.id, subj: next ? t.subj + NEXT : t.subj, n: t.n, o: t.o || 0, t: t.t, mins: t.mins, from: t.from, day: t.date, again: t.again });
       waiting.add(t.lec || t.id);
+      if (next) after.set(t.subj, [after.get(t.subj) || today, t.from].sort()[1]);
     } else if (t.done) {
       if (t.doneOn === today) fixed[today] = (fixed[today] || 0) + t.mins;
       if (t.kind === 'lec' && !t.again && !behind(book, t)) {
@@ -85,6 +93,7 @@ export function plannerInput(book, today, minute = minuteOfDay()) {
   for (const key of waiting) learned.delete(key);
   const finished = new Set(tasksOf(book).filter((t) => t.kind === 'fin' && t.done && !behind(book, t)).map((t) => t.subj));
   for (const s of subjects) if (finished.has(s.id)) s.final = 0;
+  for (const [id, last] of after) subjects.push({ id: id + NEXT, exam: add(last, 8), buffer: 0, final: 0, soft: true });
   return {
     today, subjects, units, fixed, learned: [...learned.values()], reviewed,
     left: Math.max(0, p.dayEnd - minute), prefs: plannerPrefs(book),
@@ -105,16 +114,18 @@ export function planChanges(book, plan, today, only = null) {
       if (old.date !== next.date || old.mins !== next.mins || (old.o || 0) !== next.o || (old.t || null) !== next.t) out.push(['tasks', { ...old, ...next, at: old.date === next.date ? old.at ?? null : null }]);
     } else {
       const base = tasksOf(book).find((t) => (t.lec || t.id) === it.lec) || {};
-      out.push(['tasks', { ...base, x: 0, done: 0, doneOn: null, note: '', at: null, id: it.id, kind: 'lec', lec: it.lec, subj: it.subj, n: it.n, title: base.title || '', from: it.from || null, ...next }]);
+      out.push(['tasks', { ...base, x: 0, done: 0, doneOn: null, note: '', at: null, id: it.id, kind: 'lec', lec: it.lec, subj: real(it.subj), n: it.n, title: base.title || '', from: it.from || null, ...next }]);
     }
   }
-  const planned = new Set(plan.items.map((i) => i.subj));
+  const planned = new Set(plan.items.map((i) => real(i.subj)));
   for (const t of tasksOf(book)) {
     if (t.done || !inPlan(t.subj)) continue;
     // A part that was joined back to its lecture disappears.
     if (t.kind === 'lec' && planned.has(t.subj) && !seen.has(t.id) && t.o > 0 && !plan.unplaced.some((u) => u.id === t.id)) out.push(['tasks', { ...t, x: 1 }]);
     if (t.kind === 'rev' || t.kind === 'fin') out.push(['tasks', { ...t, x: 1 }]);
   }
+  // One that found no day waits on the day it is given.
+  for (const u of plan.unplaced) { const t = book.tasks[u.id]; if (t && !t.x && !t.done && t.from && t.date < t.from) out.push(['tasks', { ...t, date: t.from, at: null }]); }
   const put = (rec) => {
     let id = rec.id;
     while (book.tasks[id]?.done && !book.tasks[id].x) id += '+';
@@ -123,8 +134,9 @@ export function planChanges(book, plan, today, only = null) {
     out.push(['tasks', { x: 0, done: 0, doneOn: null, note: '', at: null, ...rec, id }]);
   };
   for (const r of plan.reviews) {
-    if (!inPlan(r.subj)) continue;
-    put({ id: `rev:${r.subj}:${r.date}`, kind: 'rev', subj: r.subj, date: r.date, mins: r.mins, refs: r.refs, title: '' });
+    const subj = real(r.subj);
+    if (!inPlan(subj)) continue;
+    put({ id: `rev:${subj}:${r.date}`, kind: 'rev', subj, date: r.date, mins: r.mins, refs: r.refs, title: '' });
   }
   for (const f of plan.finals) {
     if (!inPlan(f.subj) || !subjects[f.subj]) continue;
@@ -192,7 +204,7 @@ export function subjectProgress(book, id) {
   const lecs = new Map();
   let mins = 0; let doneMins = 0;
   for (const t of tasksOf(book)) {
-    if (t.subj !== id || t.kind !== 'lec' || behind(book, t)) continue;
+    if (t.subj !== id || t.kind !== 'lec' || behind(book, t) || beyond(book.subjects[id], t)) continue;
     const key = t.lec || t.id;
     lecs.set(key, (lecs.get(key) ?? true) && !!t.done);
     mins += t.mins; if (t.done) doneMins += t.mins;

@@ -136,3 +136,48 @@ test('one subject at a glance: ticking a cut lecture, the first ones studied bef
   b = edit(b, add(T, 40), { exam: add(T, 80), count: 5, mins: 45, scope: 'new' });
   b = M.withChanges(b, A.knownUpTo(b, id, 2, add(T, 41))); assert.equal(M.subjectProgress(b, id).done, 2);
 });
+
+test('lectures given after the exam are not crammed before it, and are ready for the next one', () => {
+  // Four are out, two come every Sunday, and the midterm is five weeks away: some of the twenty come later.
+  const exam = add(T, 32);
+  let b = make({ exam, count: 20, weekly: true, given: 4, per: 2, perSet: true, dow: 0 });
+  const later = lecs(b, (t) => t.from && t.from >= exam); const before = lecs(b, (t) => !later.includes(t));
+  assert.ok(later.length > 0 && before.length > 0);
+  for (const t of before) assert.ok(t.date < exam && (!t.from || t.date >= t.from), `${t.id} on ${t.date}`);
+  for (const t of later) assert.ok(t.date >= t.from, `${t.id} is studied once it is given`);
+  assert.equal(M.subjectProgress(b, one(b).id).total, before.length, 'the exam counts its own lectures only');
+  assert.notEqual(A.outlook(b, T, NOON).peak.date >= exam && A.state(A.outlook(b, T, NOON).peak.ratio), 'crunch');
+  // The same plan without the later ones is as heavy before the exam.
+  const alone = make({ exam, count: before.length, weekly: true, given: 4, per: 2, perSet: true, dow: 0 });
+  const heavy = (book) => Math.max(...M.forecast(book, T, 32).map((d) => d.ratio));
+  assert.ok(Math.abs(heavy(b) - heavy(alone)) < 0.02, `${heavy(b)} and ${heavy(alone)}`);
+  // The exam passes. What came since is chased when missed, and joins the next exam by itself.
+  b = finish(b, before.length, add(exam, -1));
+  const day = add(later[later.length - 1].from, 9);
+  assert.equal(M.overdue(b, day).length, later.length);
+  const d = A.draftOf(b, one(b), day);
+  assert.deepEqual([d.next, d.ahead, d.count, d.old, d.left], [true, later.length, 0, before.length, 0]);
+  const b2 = edit(b, day, { exam: add(day, 30) });
+  assert.equal(M.subjectProgress(b2, one(b2).id).total, later.length);
+  assert.ok(lecs(b2, (t) => !t.done).every((t) => t.date >= day && t.date < add(day, 30)));
+});
+
+test('a rest day on the only day after a lecture is given: it is said, not studied before it exists', () => {
+  const exam = add(T, 9); const last = add(T, 8);
+  const b = make({ exam, count: 5, weekly: true, given: 4, per: 1, perSet: true, dow: dow(last) });
+  const id = lecs(b)[4].id; const at = M.withChanges(b, [['tasks', { ...b.tasks[id], from: last }]]);
+  const r = A.replan(at, T, NOON, { also: [['skips', { id: last, x: 0 }]] });
+  assert.deepEqual(r.plan.unplaced.map((u) => u.id), [id]);
+  assert.equal(r.book.tasks[id].date, last);
+  assert.equal(A.outlook(r.book, T, NOON).news.id, 'lost');
+  const way = A.rescues(r.book, T, NOON).list.find((w) => w.enough);
+  assert.ok(way, 'and there is a way out'); assert.equal(way.res.plan.unplaced.length, 0);
+});
+
+test('a long lecture cut in two keeps both halves when its exam moves before it', () => {
+  let b = make({ exam: add(T, 60), count: 6, mins: 240, weekly: true, given: 1, per: 1, perSet: true, dow: 3 });
+  const total = (book) => lecs(book).reduce((m, t) => m + t.mins, 0); const all = total(b);
+  assert.ok(lecs(b).length > 6, 'cut');
+  b = edit(b, T, { exam: add(T, 20) });
+  assert.equal(total(b), all); assert.equal(M.lecturesOf(b, one(b).id).length, 6);
+});

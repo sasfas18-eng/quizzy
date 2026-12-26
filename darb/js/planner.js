@@ -37,7 +37,7 @@ function buildDays({ today, left = null, subjects, fixed = {}, prefs }) {
   const t0 = num(today);
   const last = Math.max(t0, ...subjects.map((s) => num(s.exam)));
   const count = Math.min(MAX_DAYS, last - t0 + 1);
-  const exams = new Set(subjects.map((s) => s.exam));
+  const exams = new Set(subjects.filter((s) => !s.soft).map((s) => s.exam));
   return Array.from({ length: count }, (_, j) => {
     const date = fromNum(t0 + j);
     const used = fixed[date] || 0;
@@ -275,11 +275,12 @@ function lay(input, prefs, buffers, finals) {
       const floor = floors[lineOf(u)] = Math.max(floors[lineOf(u)] || 0, from);
       // One taught in the last days before the exam takes the days that were kept free for it.
       const end = floor > hi ? deadline(s, days, 0) : hi;
+      if (from > end) { unplaced.push(u); continue; } // no open day is left between the day it is given and the exam
       let lo = Math.min(floor, end);
       while (lo < end && days[lo].cap <= 0) lo++;
       for (const part of splitUnit(u, max)) {
         const day = part.day ? num(part.day) - t0 : undefined;
-        units.push({ ...part, lo, hi: end, day: day >= 0 ? day : undefined, late: from > end });
+        units.push({ ...part, lo, hi: end, day: day >= 0 ? day : undefined });
       }
     }
   }
@@ -407,7 +408,7 @@ export function makePlan(input) {
 // How long can the student wait? The last start date that still avoids a crunch, and what waiting costs.
 export function safeStart(input) {
   const now = makePlan(input);
-  const exams = input.subjects.filter((s) => s.exam > input.today && input.units.some((u) => u.subj === s.id));
+  const exams = input.subjects.filter((s) => !s.soft && s.exam > input.today && input.units.some((u) => u.subj === s.id));
   if (!exams.length) return { days: Infinity, now, date: null };
   if (now.peak > LIMIT + EPS || now.unplaced.length) return { days: -1, now, date: null };
   const first = Math.min(...exams.map((s) => num(s.exam))) - num(input.today);
@@ -427,7 +428,7 @@ export function safeStart(input) {
 // Breathing room before each exam: minutes the student has minus minutes the plan needs until then.
 export function cushions(input, plan) {
   const prefs = { ...DEFAULTS, ...input.prefs };
-  return input.subjects.filter((s) => s.exam > input.today).map((s) => {
+  return input.subjects.filter((s) => !s.soft && s.exam > input.today).map((s) => {
     let have = 0; let need = 0;
     for (const d of plan.days) if (d.date < s.exam) { have += d.cap; need += Math.min(d.load, Math.max(d.cap, d.load)); }
     return { id: s.id, exam: s.exam, have, need, free: have - need, off: prefs.off };

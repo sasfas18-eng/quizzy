@@ -193,10 +193,11 @@ export function createStore({ now = Date.now, schedule = setTimeout, use = null 
     const claude = use || globalThis.claude?.use;
     if (!claude) return;
     setStatus('connecting');
+    const slow = setTimeout(() => { if (!heard) setStatus('offline'); }, 8000);
     let db = null; let user = null;
     try { [db, user] = await Promise.all([claude('db'), claude('user')]); } catch { /* handled below */ }
     const id = await Promise.resolve(user?.id?.()).catch(() => null);
-    if (!db || !id) { setStatus('device'); return; }
+    if (!db || !id) { clearTimeout(slow); setStatus('device'); return; }
     if (id !== who) {
       // A different person on the same browser gets their own copy. Work done before signing in moves over.
       const mine = load(id);
@@ -209,7 +210,6 @@ export function createStore({ now = Date.now, schedule = setTimeout, use = null 
       tell();
     }
     col = db.collection(`data/users/${id}`);
-    const slow = setTimeout(() => { if (!heard) setStatus('offline'); }, 10000);
     col.onSnapshot((snap) => { if (!snap.metadata.fromCache) clearTimeout(slow); hear(snap); }, () => { clearTimeout(slow); col = null; setStatus('device'); });
   }
 

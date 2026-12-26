@@ -9,6 +9,7 @@ import { live, subjectsOf, tasksOn } from './model.js';
 import { MODES, isOn, leftOf, minutesOn, running, spentOn } from './timer.js';
 import { SOUNDS } from './audio.js';
 
+export const WAIT = 'لحظة، أجيب دربك';
 export const clockFace = (ms) => { const s = Math.ceil(ms / 1000); const h = Math.floor(s / 3600); const m = Math.floor(s / 60) % 60; return `${h ? `${h}:` : ''}${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
 const stationsCount = (n) => count(n, 'محطة', 'محطتين', 'محطات', 'محطة');
 const hello = (m) => (m >= 240 && m < 720 ? 'صباح الخير' : 'مساء الخير');
@@ -135,6 +136,8 @@ export function Today() {
   const list = useRef();
   const pick = (d) => { setDay(d); if (innerWidth < 900) list.current?.scrollIntoView({ behavior: calmMotion() ? 'auto' : 'smooth', block: 'start' }); };
   const next = subjectsOf(book).filter((s) => s.exam && s.exam >= today).slice(0, 4);
+  if (app.waiting) return html`<section class="hero calm"><div class="field-bg"><${Khuzama} /></div><div class="hero-in"><div class="words" role="status"><p class="greet">${hello(minute)}</p><h1>${WAIT}</h1><p class="lead">أفتح لك موادك المحفوظة في حسابك.</p></div>
+    <div class="crest-box"><${Crest} days=${week} today=${today} picked=${null} pick=${() => {}} mood="calm" /></div></div></section>`;
   return html`<section class=${`hero ${news.mood}`}>
     <div class="field-bg"><${Khuzama} /></div>
     <div class="hero-in">

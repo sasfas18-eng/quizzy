@@ -2,7 +2,7 @@
 import { html, useMemo } from './vendor/htm-preact.js';
 import { Btn, Icon, Tag, Woven, useApp } from './ui.js';
 import { DAYS, DAYS_SHORT, add, dayMonth, daysCount, dow, duration, lectures, range } from './dates.js';
-import { behind as past, live, realPace, streak, subjectsOf, tasksOf, dayOf } from './model.js';
+import { behind as past, beyond, live, realPace, streak, subjectsOf, tasksOf, dayOf } from './model.js';
 import { replan, subjectOf } from './actions.js';
 
 const brief = (m) => (m < 60 ? `${m} د` : m % 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}` : `${m / 60} س`); // fits over a narrow bar
@@ -26,7 +26,7 @@ export function Stats() {
   const goal = book.prefs.goal; const top = Math.max(goal, ...s.week.map((x) => x.m)) * 1.08;
   const steps = [0, 0.01, 0.35, 0.7, 1]; const heatOf = (m) => { let k = 0; steps.forEach((v, i) => { if (m / goal >= v && m > 0) k = i; }); return k; };
   const track = subjectsOf(book).filter((x) => x.exam && x.exam >= today).map((x) => {
-    const lecs = tasksOf(book).filter((t) => t.subj === x.id && t.kind === 'lec' && !past(book, t)); const total = new Set(lecs.map((t) => t.lec)).size;
+    const lecs = tasksOf(book).filter((t) => t.subj === x.id && t.kind === 'lec' && !past(book, t) && !beyond(x, t)); const total = new Set(lecs.map((t) => t.lec)).size;
     const open = new Set(lecs.filter((t) => !t.done).map((t) => t.lec)); const behind = new Set(lecs.filter((t) => !t.done && t.date < today).map((t) => t.lec)).size;
     const early = new Set(lecs.filter((t) => t.done && t.date > t.doneOn && !open.has(t.lec) && t.date > today).map((t) => t.lec)).size;
     return { x, total, done: total - open.size, behind, early };

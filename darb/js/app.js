@@ -5,10 +5,10 @@ import { Hoopoe, Mark } from './art.js';
 import { createStore } from './store.js';
 import { studyNow, duration, relDay } from './dates.js';
 import { catchUp, dropTask, glance, momentOf, nextAhead, outlook, peakOf, replan, subjectOf, titleOf, toggleLecture, toggleTask, horizon } from './actions.js';
-import { forecast } from './model.js';
+import { KINDS, forecast } from './model.js';
 import { KEEP_FROM, MODES, isOn, isOver, leftOf, newTimer, nextBreak, pause, resume, running, sessionOf } from './timer.js';
 import { chime, playSound, setVolume, stopSound, wake } from './audio.js';
-import { Today, FocusView, clockFace } from './today.js';
+import { Today, FocusView, WAIT, clockFace } from './today.js';
 import { Path } from './path.js';
 import { Cards } from './cards.js';
 import { Forest } from './forest.js';
@@ -41,7 +41,7 @@ function Root() {
   const { book } = store;
   const { today, minute } = clock;
 
-  useEffect(() => store.subscribe(() => redraw((n) => n + 1)), []);
+  useEffect(() => { const again = () => redraw((n) => n + 1); again(); return store.subscribe(again); }, []); // and whatever changed before this ran
   useEffect(() => {
     const tick = () => { const n = studyNow(book.prefs.newDay); setClock((c) => (c.today === n.today && Math.abs(c.minute - n.minute) < 5 ? c : n)); };
     tick();
@@ -78,13 +78,17 @@ function Root() {
   };
 
   // The page answers a tap at once; the hoopoe, who has to ask the planner, follows a moment later.
-  const [deep, setDeep] = useState(() => outlook(book, today, minute));
-  const at = momentOf(today, minute); const current = deep.of === book && deep.at === at;
+  const last = useRef(null);
+  // His welcome never stands over a plan that has just arrived, so there he does not wait.
+  if (!last.current || (last.current.of !== book && last.current.news.id === 'hello')) last.current = outlook(book, today, minute);
+  const deep = last.current; const at = momentOf(today, minute); const current = deep.of === book && deep.at === at;
   useEffect(() => {
     if (current) return undefined;
-    const id = setTimeout(() => setDeep(outlook(book, today, minute)), 120);
+    const id = setTimeout(() => { last.current = outlook(book, today, minute); redraw((n) => n + 1); }, 120);
     return () => clearTimeout(id);
   }, [book, at, current]);
+  // Nothing on this device yet, and the student's account has not answered: say so instead of offering a fresh start.
+  const waiting = store.status === 'connecting' && isEmpty(book);
   const look = current ? deep : { ...deep, ...glance(book, today, minute) };
 
   // ---- timer ----
@@ -130,7 +134,7 @@ function Root() {
   };
 
   const app = {
-    store, book, today, minute, look, route, focus, sound, chosen, kept,
+    store, book, today, minute, look, route, focus, sound, chosen, kept, waiting,
     go: (r) => { location.hash = r; }, open, close, toast, run, undo, choose, start, toggle, finish, hear, setFocus,
     stop: () => finish(true),
     tick: (id) => {
@@ -188,7 +192,7 @@ function Root() {
       </div>
     </div></header>
     ${hasExample(book) && html`<div class="example"><p>هذا مثال للتجربة</p><${Btn} kind="soft" onClick=${app.clear}>امسحه وابدأ بموادي</${Btn}></div>`}
-    <main id="main" tabindex="-1" class=${`page p-${route}`}><${Safe} key=${route}><${Page} /></${Safe}></main>
+    <main id="main" tabindex="-1" class=${`page p-${route}`}><${Safe} key=${route}>${waiting && route !== 'today' ? html`<p class="wait" role="status">${WAIT}</p>` : html`<${Page} />`}</${Safe}></main>
     ${isOn(timer) && !focus && route !== 'today' && html`<${MiniTimer} app=${app} />`}
     ${nav('dock')}
     ${focus && html`<${FocusView} />`}
@@ -208,6 +212,7 @@ function SafeDialog({ children, fail }) {
   useEffect(() => { if (err) { console.error(err); fail(); } }, [err]);
   return err ? null : children;
 }
+const isEmpty = (book) => !KINDS.some((k) => Object.keys(book[k]).length);
 function dueCount(book) { const now = Date.now(); let n = 0; for (const c of Object.values(book.cards)) if (!c.x && c.due <= now) n++; return n; }
 
 function MiniTimer({ app }) {
@@ -222,8 +227,8 @@ function start(seed) {
   if (seed?.builder) kept.builder = seed.builder;
   if (seed?.card) kept.card = seed.card;
   const root = document.getElementById('app'); root.textContent = '';
+  store.connect(); // first, so that the page knows from its first moment that an answer is on its way
   render(html`<${Safe}><${Root} /></${Safe}>`, root);
-  store.connect();
 }
 const hot = globalThis.claude?.hot;
 hot?.snapshot?.(() => kept);

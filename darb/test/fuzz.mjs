@@ -1,0 +1,64 @@
+// node test/fuzz.mjs <seed> <runs>
+// A student who taps at random for weeks: after every tap the plan has to stay whole and the words have to stay sane.
+import * as A from '../js/actions.js';
+import * as M from '../js/model.js';
+import { add, diff } from '../js/dates.js';
+import { exampleChanges, clearExample } from '../js/example.js';
+import { prayerWalls } from '../js/prayers.js';
+const seed0 = +process.argv[2] || 1, runs = +process.argv[3] || 60;
+let s = 1; const rnd = () => { s = (s * 1103515245 + 12345) & 0x7fffffff; return s / 0x7fffffff; };
+const int = (a, b) => a + Math.floor(rnd() * (b - a + 1)); const pick = (l) => l[int(0, l.length - 1)];
+const bad = new Map(); const note = (k, more) => { if (!bad.has(k)) bad.set(k, more); };
+const words = (o) => JSON.stringify(o);
+let steps = 0;
+for (let r = 0; r < runs; r++) {
+  s = (seed0 * 7919 + r * 104729) & 0x7fffffff; let today = add('2027-01-10', int(0, 300)); let minute = int(300, 1500); let clock = 1e12;
+  let book = M.emptyBook(); const trail = []; const undo = [];
+  const put = (changes, prefs) => { const before = book; undo.push(before); const next = M.withChanges(book, changes.map(([k, x]) => [k, { ...x, u: ++clock }])); book = prefs ? { ...next, prefs: M.cleanPrefs({ ...next.prefs, ...prefs, u: ++clock }) } : next; };
+  const draft = () => { const d = A.blankDraft(int(0, 7)); d.name = pick(['الأحياء', 'الفيزياء', 'اللغة', 'القانون', 'Math 101']); d.exam = add(today, int(1, 50)); d.examAt = rnd() < 0.5 ? null : int(480, 900); d.count = int(1, 26); d.mins = pick([20, 45, 60, 90, 150]); if (rnd() < 0.3) { d.weekly = true; d.given = int(0, d.count); d.per = int(1, 4); d.dow = int(0, 6); } return d; };
+  const acts = {
+    subject: () => { const d = draft(); if (A.draftProblem(d, today)) return 'skip'; put(A.replan(book, today, minute, { also: A.draftChanges(book, d, today, clock) }).changes); },
+    edit: () => { const l = M.subjectsOf(book); if (!l.length) return 'skip'; const x = pick(l); const d = A.draftOf(book, x, today); if (rnd() < 0.5) d.exam = add(today, int(1, 60)); if (rnd() < 0.4) d.count = Math.max(1, d.count + int(-3, 4)); if (rnd() < 0.3) d.mins = pick([30, 45, 75]); if (A.draftProblem(d, today)) return 'skip'; put(A.replan(book, today, minute, { also: A.draftChanges(book, d, today, clock) }).changes); },
+    drop: () => { const l = M.subjectsOf(book); if (l.length < 2) return 'skip'; const x = pick(l); put(A.replan(book, today, minute, { also: A.dropSubject(book, x.id) }).changes); },
+    tick: () => { const l = M.tasksOn(book, today); if (!l.length) return 'skip'; put(A.toggleTask(book, pick(l).id, today, ++clock)); },
+    tickAny: () => { const l = M.tasksOf(book); if (!l.length) return 'skip'; put(A.toggleTask(book, pick(l).id, today, ++clock)); },
+    lecture: () => { const l = M.subjectsOf(book); if (!l.length) return 'skip'; const q = M.lecturesOf(book, pick(l).id); if (!q.length) return 'skip'; put(A.toggleLecture(book, pick(q), today, ++clock)); },
+    known: () => { const l = M.subjectsOf(book); if (!l.length) return 'skip'; const x = pick(l); const n = M.lecturesOf(book, x.id).length; put(A.replan(book, today, minute, { also: A.knownUpTo(book, x.id, int(1, n || 1), today, ++clock) }).changes); },
+    names: () => { const l = M.subjectsOf(book); if (!l.length) return 'skip'; const x = pick(l); const t = A.lectureNames(book, x.id).split('\n').map((y, i) => (rnd() < 0.3 ? `${i + 1}. اسم ${i}${rnd() < 0.3 ? ` | ${pick([25, 60, 80])}` : ''}` : y)); if (rnd() < 0.3) t.push('محاضرة زيادة'); put(A.replan(book, today, minute, { also: A.nameLectures(book, x.id, t.join('\n'), today, ++clock) }).changes); },
+    dropTask: () => { const l = M.tasksOf(book); if (!l.length) return 'skip'; put(A.dropTask(book, pick(l).id)); },
+    own: () => put([['tasks', { ...M.cleanRecord('tasks', 'x', { id: 'x', title: 'مهمة', date: today, mins: 30 }), id: M.uid(), title: 'مهمة', date: add(today, int(0, 9)), mins: pick([10, 30, 90, 200]), kind: 'own', subj: '', done: 0, x: 0 }]]),
+    rest: () => { const d = add(today, int(0, 12)); const on = rnd() < 0.7; put(A.replan(book, today, minute, { also: [['skips', { id: d, x: on ? 0 : 1 }]] }).changes); },
+    catchUp: () => put(A.catchUp(book, today, minute).changes),
+    ahead: () => { const t = A.nextAhead(book, today); if (!t) return 'skip'; put([['tasks', { ...t, date: today, at: null }]]); },
+    move: () => { const l = M.tasksOf(book).filter((t) => !t.done); if (!l.length) return 'skip'; put([['tasks', { ...pick(l), date: add(today, int(0, 6)), at: rnd() < 0.3 ? int(300, 1400) : null }]]); },
+    days: () => { const off = [0, 1, 2, 3, 4, 5, 6].filter(() => rnd() < 0.2); const prefs = { off, times: rnd() < 0.7, buffer: int(0, 2) }; const r2 = A.replan(book, today, minute, { keep: false, prefs }); put(r2.changes, prefs); },
+    rescue: () => { const l = A.rescues(book, today, minute); const out = Array.isArray(l) ? l : l?.ways || []; if (!out.length) return 'skip'; const w = pick(out); if (w.changes || w.prefs) put(w.changes || [], w.prefs); },
+    example: () => put(A.replan(book, today, minute, { also: exampleChanges(today, clock) }).changes),
+    clear: () => put(clearExample(book)),
+    undo: () => { if (!undo.length) return 'skip'; book = undo.pop(); },
+    wait: () => { const n = int(1, 4); today = add(today, n); minute = int(300, 1600); },
+    later: () => { minute = Math.min(1679, minute + int(10, 300)); },
+  };
+  const names = ['subject', 'subject', 'edit', 'edit', 'drop', 'tick', 'tick', 'tick', 'tick', 'tickAny', 'lecture', 'lecture', 'known', 'names', 'dropTask', 'own', 'rest', 'rest', 'catchUp', 'catchUp', 'ahead', 'move', 'days', 'rescue', 'example', 'clear', 'undo', 'wait', 'wait', 'wait', 'later'];
+  try {
+    for (let i = 0; i < 40; i++) {
+      const what = i === 0 ? 'subject' : pick(names); trail.push(what); if (acts[what]() === 'skip') { trail.pop(); continue; } steps++;
+      const where = `seed ${seed0} run ${r}: ${trail.slice(-6).join(' > ')} on ${today}`;
+      // whole records, that read back as they are
+      for (const k of M.KINDS) for (const [id, x] of Object.entries(book[k])) { const c = M.cleanRecord(k, id, x); if (!c) { if (!x.x) note(`${k} record would be thrown away`, `${where} ${words(x)}`); } else if (!x.x) for (const f of Object.keys(c)) if (words(c[f]) !== words(x[f]) && x[f] !== undefined) note(`${k}.${f} reads back differently`, `${where} ${words(x[f])} -> ${words(c[f])}`); }
+      if (['subject', 'edit', 'known', 'names', 'catchUp', 'rest', 'days', 'rescue', 'example'].includes(what)) for (const sub of M.subjectsOf(book)) {
+        if (!sub.exam || sub.exam <= today) continue; const every = M.tasksOf(book).filter((t) => t.subj === sub.id && t.kind === 'lec' && !t.done && !M.behind(book, t)); for (const t of every) if (M.beyond(sub, t) && t.date < t.from && t.from > today) note('a later lecture stands before it is given', `${where} ${t.id} ${t.date} from ${t.from}`); const due = every.filter((t) => !M.beyond(sub, t));
+        for (const t of due) { if (t.date >= sub.exam && !(sub.exam === add(today, 0))) { const lost = A.outlook(book, today, minute).next.plan.unplaced.length; if (!lost) note('a lecture stands on or after its exam', `${where} ${t.id} ${t.date} exam ${sub.exam}`); } if (t.from && t.date < t.from && t.date >= today) note('a lecture stands before it is given', `${where} ${t.id} ${t.date} from ${t.from} exam ${sub.exam}`); }
+        const n0 = new Set(every.map((t) => t.lec || t.id)).size; const mins0 = new Map(); for (const t of every) mins0.set(t.lec, (mins0.get(t.lec) || 0) + t.mins); for (const [k, m] of mins0) { const t0 = every.find((t) => t.lec === k); const did = M.tasksOf(book).filter((t) => t.lec === k && t.done).reduce((a, t) => a + t.mins, 0); if (t0.t && m + did !== t0.t) note('a cut lecture lost minutes', `${where} ${k}: ${m}+${did} of ${t0.t}`); } const prog = M.subjectProgress(book, sub.id); if (prog && prog.done > prog.total) note('more done than there is', `${where} ${words(prog)}`);
+      }
+      const o = A.outlook(book, today, minute); const n = o.news; const say = `${n.title} ${n.text} ${(n.act || []).join(' ')}`;
+      if (/undefined|NaN|null|Infinity|\[object/.test(say)) note('odd words in the news', `${where}: ${say}`);
+      if (/-\d/.test(n.title + n.text)) note('a minus in the news', `${where}: ${n.title} ${n.text}`);
+      for (const d of o.week) if (!(d.mins >= 0) || Number.isNaN(d.ratio)) note('a day without a number', `${where} ${words(d)}`);
+      const day = M.tasksOn(book, today).filter((t) => !t.done); const line = A.timeline(day, book.prefs, minute, prayerWalls(book.prefs.city, today)); const at = line.filter((x) => x.at !== null && x.at !== undefined).sort((a, b) => a.at - b.at);
+      for (let j = 1; j < at.length; j++) if (at[j].at < at[j - 1].at + at[j - 1].t.mins && at[j].t.at === null && at[j - 1].t.at === null) note('two stations at one time', `${where} ${at[j - 1].at}+${at[j - 1].t.mins} then ${at[j].at}`);
+      if (i % 5 === 0) { const txt = A.planText(book, today, 7); if (/undefined|NaN|null/.test(txt)) note('odd words in the copied plan', `${where}: ${txt.slice(0, 300)}`); const cal = A.calendarFile(book, today, book.prefs.times, new Date(`${today}T08:00:00`)); const c = typeof cal === 'string' ? cal : cal?.text || ''; if (/undefined|NaN/.test(c)) note('odd words in the calendar', where); if ((c.match(/BEGIN:VEVENT/g) || []).length !== (c.match(/END:VEVENT/g) || []).length) note('a calendar event left open', where); const again = M.cleanBook(JSON.parse(JSON.stringify(book))); if (words(M.subjectsOf(again).map((x) => x.id)) !== words(M.subjectsOf(book).map((x) => x.id)) || M.tasksOf(again).length !== M.tasksOf(book).length) note('a backup loses something', where); }
+    }
+  } catch (e) { note(`crash: ${e.message}`, `seed ${seed0} run ${r}: ${trail.slice(-6).join(' > ')} on ${today}\n${e.stack.split('\n').slice(1, 5).join('\n')}`); }
+}
+console.log(`${steps} taps`); for (const [k, v] of bad) console.log(`NOT OK ${k}\n   ${String(v).slice(0, 700)}`); if (!bad.size) console.log('ALL OK');
