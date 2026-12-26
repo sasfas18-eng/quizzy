@@ -141,6 +141,7 @@ export function Today() {
       <div class="words"><p class="greet">${hello(minute)} يا ${book.prefs.name}، ${dateLine(today, minute)}</p>
         <h1>${news.title}</h1><p class="lead">${news.text}</p>
         <div class="acts">${news.act && html`<${Btn} kind="go lg" onClick=${() => app.act(news.act)}>${news.act[1]}</${Btn}>`}${news.also && html`<${Btn} kind="glass lg" onClick=${() => app.act(news.also)}>${news.also[1]}</${Btn}>`}</div>
+        ${news.id === 'hello' && html`<button type="button" class="more" onClick=${() => app.open('settings', { at: 'data' })}><${Icon} name="upload" size=${18} />انقل بياناتي من موقعي الأول</button>`}
       </div>
       <div class="crest-box"><${Crest} days=${week} today=${today} picked=${day === today ? null : day} pick=${pick} mood=${news.mood} /></div>
     </div>

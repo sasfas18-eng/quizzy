@@ -7,7 +7,7 @@ import * as A from './actions.js';
 import * as M from './model.js';
 import { remedies } from './planner.js';
 import { isOn, spentOn } from './timer.js';
-import { helper, readFile, readyToSave, saveFile } from './files.js';
+import { helper, readFile, readyToSave, saveFile, saved } from './files.js';
 import { clearExample, hasExample } from './example.js';
 import { CITIES } from './prayers.js';
 import { WeekCard, picture, weekOf } from './share.js';
@@ -24,6 +24,13 @@ function Verdict({ res, before, today, extra }) {
   return html`<div class=${`verdict ${lost ? 'crunch' : st}`} role="status"><b>${lost ? 'ما فيه مكان' : STATE_WORD[st]}</b><div>
     <p>${lost ? `${lectures(lost)} ما لقيت لها يومًا قبل الاختبار.` : top ? `أثقل يوم ${relDay(top.date, today)}: ${top.lecs ? `${lectures(top.lecs)}، ` : ''}${duration(top.mins)}.` : 'ما فيه شي يتوزع.'}${before && top && before.mins !== top.mins ? ` كان ${duration(before.mins)}.` : ''}</p>
     ${names.length > 0 && html`<p>شلت يوم المراجعة الفاضي قبل ${names.join(' و')} عشان يخف الضغط.</p>`}${extra}</div></div>`;
+}
+
+// Claude, where the page may ask it to read a photo.
+function useEye(wanted = true) {
+  const [eye, setEye] = useState(null);
+  useEffect(() => { let on = true; if (wanted) helper().then(async (h) => { const l = h && (await h.limits().catch(() => null)); if (on && l?.images) setEye(() => h); }); return () => { on = false; }; }, []);
+  return eye;
 }
 
 // ---- add or change subjects ----------------------------------------------------------------------
@@ -74,8 +81,7 @@ function Builder({ edit = null }) {
   const [drafts, setDrafts] = useState(() => (old ? [A.draftOf(book, old, today)] : kept.builder || [A.blankDraft(M.subjectsOf(book).length)]));
   const [prefs, setPrefs] = useState(null); const [tried, setTried] = useState(false);
   const [paste, setPaste] = useState(null); const [showCap, setShowCap] = useState(false);
-  const [eye, setEye] = useState(null); const [reading, setReading] = useState(false); const [trouble, setTrouble] = useState(''); const photo = useRef();
-  useEffect(() => { let on = true; if (!edit) helper().then(async (h) => { const l = h && (await h.limits().catch(() => null)); if (on && l?.images) setEye(() => h); }); return () => { on = false; }; }, []);
+  const eye = useEye(!edit); const [reading, setReading] = useState(false); const [trouble, setTrouble] = useState(''); const photo = useRef();
   useEffect(() => { if (!edit) kept.builder = drafts.some((d) => d.name || d.exam || d.titles) ? drafts : null; }, [drafts]);
   const merge = (got) => { setDrafts((l) => [...l.filter((d) => d.name || d.exam), ...got]); setPaste(null); };
   const look = async (e) => {
@@ -180,7 +186,6 @@ function Preview() {
 }
 
 // ---- the schedule as text, and the week as a picture ----------------------------------------------
-const saved = (r, ok) => (r === 'ok' ? ok : r === 'none' ? 'التنزيل غير متاح هنا.' : r === 'browser' ? 'تطبيقك ما يقدر يحفظ الملفات. افتح الصفحة من المتصفح ونزّلها.' : r === 'failed' ? 'ما قدرت أنزّل الملف. جرّب مرة ثانية.' : '');
 function Copy() {
   const app = useApp(); const { book, today } = app; const box = useRef();
   const [long, setLong] = useState(false); const [msg, setMsg] = useState('');
@@ -221,6 +226,7 @@ function Subject({ id, at = null }) {
   const lecs = s ? M.lecturesOf(book, id) : []; const done = lecs.filter((l) => l.done); const left = lecs.filter((l) => !l.done);
   const [folded, setFolded] = useState(() => done.length > 3 && !done.some((l) => l.key === at));
   const [known, setKnown] = useState(null); const [names, setNames] = useState(null);
+  const eye = useEye(); const [reading, setReading] = useState(false); const [trouble, setTrouble] = useState(''); const photo = useRef();
   useEffect(() => { if (at) document.getElementById(`l-${at}`)?.scrollIntoView({ block: 'center' }); }, []);
   if (!s) return null;
   const rest = left.reduce((m, l) => m + l.parts.reduce((x, t) => x + (t.done ? 0 : t.mins), 0), 0); const room = app.look.room.find((r) => r.id === id);
@@ -228,6 +234,16 @@ function Subject({ id, at = null }) {
   const spread = (also, text) => { const r = A.replan(book, today, minute, { also }); app.run(r.changes, { label: text[0], text: text[1] }); };
   const know = () => { const n = lecs.slice(0, known).filter((l) => !l.done).length; if (n) spread(A.knownUpTo(book, id, known, today), ['تأشير محاضرات', `أشّرت ${lectures(n)}، ووزّعت الباقي من جديد`]); setKnown(null); };
   const rename = () => { const also = A.nameLectures(book, id, names, today); const plain = also.every(([k, r]) => k === 'tasks' && book.tasks[r.id] && book.tasks[r.id].mins === r.mins && !r.x); if (also.length) { if (plain) app.run(also, { label: 'تسمية المحاضرات', text: 'حفظت الأسماء' }); else spread(also, ['تعديل المحاضرات', 'حفظت الأسماء، ووزّعت من جديد']); } setNames(null); };
+  const look = async (e) => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    setReading(true); setTrouble('');
+    try {
+      const out = await eye.json(`في الصورة خطة مادة أو قائمة محاضراتها. اكتب عناوين المحاضرات بالترتيب كما هي مكتوبة، بدون أرقامها. لا تخمّن شيئًا غير ظاهر.\nأجب بـ JSON فقط بهذا الشكل: {"lectures":["عنوان المحاضرة"]}`, { images: f, cache: false });
+      const got = (Array.isArray(out) ? out : out?.lectures || []).map((x) => M.clean(typeof x === 'string' ? x : x?.title || '')).filter(Boolean).slice(0, 300);
+      if (got.length) setNames(got.map((x, i) => `${i + 1}. ${x}`).join('\n')); else setTrouble('ما لقيت أسماء محاضرات في الصورة. جرّب صورة أوضح.');
+    } catch (err) { setTrouble(aiTrouble(err)); }
+    setReading(false);
+  };
   const when = (l) => {
     if (l.done) return `خلصتها ${relDay(l.parts.reduce((d, t) => { const x = t.doneOn || t.date; return x > d ? x : d; }, ''), today)}`;
     const day = l.parts.filter((t) => !t.done).reduce((d, t) => (!d || t.date < d ? t.date : d), '');
@@ -239,7 +255,8 @@ function Subject({ id, at = null }) {
   return html`<${Dialog} title=${s.name} sub=${s.exam ? `الاختبار ${longDate(s.exam)}${s.exam > today ? `، بعد ${daysCount(diff(today, s.exam))}` : ''}` : null} onClose=${app.close}
     foot=${names !== null ? html`<${Btn} kind="go lg" icon="check" onClick=${rename}>احفظ الأسماء</${Btn}><${Btn} kind="soft lg" onClick=${() => setNames(null)}>رجوع</${Btn}>`
       : html`${first && html`<${Btn} kind="go lg" icon="play" onClick=${() => { app.start('focus', first); app.close(); app.go('today'); }}>ابدأ ${A.titleOf(book, first)}</${Btn}>`}<${Btn} kind="soft lg" icon="sliders-horizontal" onClick=${() => app.open('builder', { edit: id }, ['subject', { id }])}>عدّل المادة</${Btn}>`}>
-    ${names !== null ? html`<${Field} id="l-names" label="أسماء المحاضرات بالترتيب" hint="كل محاضرة بسطر. السطر الزايد يصير محاضرة جديدة. لو مدتها مختلفة اكتبها بعد خط: القلب | 60"><textarea id="l-names" class="names" rows=${Math.min(16, Math.max(8, lecs.length + 1))} value=${names} onInput=${(e) => setNames(e.target.value)}></textarea></${Field}>`
+    ${names !== null ? html`<${Field} id="l-names" label="أسماء المحاضرات بالترتيب" hint="كل محاضرة بسطر. السطر الزايد يصير محاضرة جديدة. لو مدتها مختلفة اكتبها بعد خط: القلب | 60"><textarea id="l-names" class="names" rows=${Math.min(16, Math.max(8, lecs.length + 1))} value=${names} onInput=${(e) => setNames(e.target.value)}></textarea></${Field}>
+        ${eye && html`<div class="acts"><${Btn} kind="soft" icon="image" disabled=${reading} onClick=${() => photo.current.click()}>${reading ? 'أقرأ الصورة' : 'اقرأها من صورة الخطة'}</${Btn}><input ref=${photo} type="file" accept="image/*" class="sr" tabindex="-1" aria-label="صورة خطة المادة" onChange=${look} /></div>`}${trouble && html`<p class="err" role="alert">${trouble}</p>`}`
       : html`<div class="so-far"><${Woven} value=${done.length} max=${lecs.length} label=${`إنجاز ${s.name}`} /><p>${done.length} من ${lectures(lecs.length)}${rest ? `، باقي ${duration(rest)}` : ''}${rest && room ? (room.free >= 0 ? `، وفراغك قبل الاختبار ${duration(room.free)}` : html`، و<b class="bad">ناقصك ${duration(-room.free)}</b>`) : ''}</p></div>
       <div class="acts"><${Btn} kind="soft" icon="pencil" onClick=${() => { setKnown(null); setNames(A.lectureNames(book, id)); }}>اكتب الأسماء</${Btn}>${left.length > 1 && html`<${Btn} kind="soft" icon="check-check" aria-expanded=${known !== null} onClick=${() => setKnown(known === null ? Math.min(lecs.length, done.length + 1) : null)}>خلصت بعضها؟</${Btn}>`}</div>
       ${known !== null && html`<div class="known"><div class="field"><span class="lbl">خلصت أول كم محاضرة؟</span><${Stepper} label="خلصت أول كم محاضرة" value=${known} set=${setKnown} min=${1} max=${lecs.length} /></div><${Btn} kind="pri" onClick=${know}>أشّرها ووزّع الباقي</${Btn}></div>`}

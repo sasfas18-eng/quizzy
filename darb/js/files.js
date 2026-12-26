@@ -15,3 +15,5 @@ export async function saveFile(filename, data, type = 'application/json') {
 }
 export const readFile = (f) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = no; r.readAsText(f); });
 export const helper = () => cap('sample');
+// What to tell the student about a file they asked for.
+export const saved = (r, ok) => (r === 'ok' ? ok : r === 'none' ? 'التنزيل غير متاح هنا.' : r === 'browser' ? 'تطبيقك ما يقدر يحفظ الملفات. افتح الصفحة من المتصفح ونزّلها.' : r === 'failed' ? 'ما قدرت أنزّل الملف. جرّب مرة ثانية.' : '');

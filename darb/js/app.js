@@ -1,7 +1,7 @@
 // The page itself: where the student is, what is open, the running timer, and what each tap does.
-import { html, render, useCallback, useEffect, useRef, useState } from './vendor/htm-preact.js';
-import { App, Btn, Icon, IconBtn, Toasts, useDark, useNow } from './ui.js';
-import { Mark } from './art.js';
+import { html, render, useCallback, useEffect, useErrorBoundary, useRef, useState } from './vendor/htm-preact.js';
+import { App, Btn, Empty, Icon, IconBtn, Toasts, useDark, useNow } from './ui.js';
+import { Hoopoe, Mark } from './art.js';
 import { createStore } from './store.js';
 import { studyNow, duration, relDay } from './dates.js';
 import { catchUp, dropTask, glance, momentOf, nextAhead, outlook, peakOf, replan, subjectOf, titleOf, toggleLecture, toggleTask, horizon } from './actions.js';
@@ -15,6 +15,7 @@ import { Forest } from './forest.js';
 import { Stats } from './stats.js';
 import { DIALOGS } from './dialogs.js';
 import { clearExample, exampleChanges, hasExample } from './example.js';
+import { readyToSave, saveFile, saved } from './files.js';
 
 const store = createStore();
 const ROUTES = [['today', 'اليوم', 'house', Today], ['path', 'الدرب', 'route', Path], ['cards', 'البطاقات', 'layers', Cards], ['forest', 'غابتي', 'trees', Forest], ['stats', 'إحصائياتي', 'chart-no-axes-column', Stats]];
@@ -187,13 +188,25 @@ function Root() {
       </div>
     </div></header>
     ${hasExample(book) && html`<div class="example"><p>هذا مثال للتجربة</p><${Btn} kind="soft" onClick=${app.clear}>امسحه وابدأ بموادي</${Btn}></div>`}
-    <main id="main" tabindex="-1" class=${`page p-${route}`}><${Page} key=${route} /></main>
+    <main id="main" tabindex="-1" class=${`page p-${route}`}><${Safe} key=${route}><${Page} /></${Safe}></main>
     ${isOn(timer) && !focus && route !== 'today' && html`<${MiniTimer} app=${app} />`}
     ${nav('dock')}
     ${focus && html`<${FocusView} />`}
-    ${D && html`<${D} key=${dialog.key} ...${dialog.props} />`}
+    ${D && html`<${SafeDialog} key=${dialog.key} fail=${() => { setDialog(null); toast('صار خطأ في هذه النافذة. بياناتك محفوظة.'); }}><${D} ...${dialog.props} /></${SafeDialog}>`}
     <${Toasts} list=${toasts} drop=${drop} />
   </${App.Provider}>`;
+}
+// If something breaks while a page is drawn, the student still reads words, and can take their data out.
+function Safe({ children }) {
+  const [err, again] = useErrorBoundary(); const [msg, setMsg] = useState('');
+  useEffect(() => { if (err) { console.error(err); readyToSave(); } }, [err]);
+  if (!err) return children;
+  return html`<div role="alert"><${Empty} art=${html`<${Hoopoe} size=${120} asleep />`} level="h1" title="صار خطأ هنا" act=${html`<div class="acts"><${Btn} kind="go lg" icon="refresh-cw" onClick=${() => again()}>جرّب مرة ثانية</${Btn}><${Btn} kind="soft lg" icon="download" onClick=${async () => setMsg(saved(await saveFile('darb-saad.json', JSON.stringify(store.book, null, 1)), 'نزّلت نسخة من كل بياناتك.'))}>نزّل نسخة من بياناتي</${Btn}></div>${msg && html`<p>${msg}</p>`}`}>بياناتك محفوظة. لو تكرر الخطأ، نزّل نسخة منها.</${Empty}></div>`;
+}
+function SafeDialog({ children, fail }) {
+  const [err] = useErrorBoundary();
+  useEffect(() => { if (err) { console.error(err); fail(); } }, [err]);
+  return err ? null : children;
 }
 function dueCount(book) { const now = Date.now(); let n = 0; for (const c of Object.values(book.cards)) if (!c.x && c.due <= now) n++; return n; }
 
@@ -209,7 +222,7 @@ function start(seed) {
   if (seed?.builder) kept.builder = seed.builder;
   if (seed?.card) kept.card = seed.card;
   const root = document.getElementById('app'); root.textContent = '';
-  render(html`<${Root} />`, root);
+  render(html`<${Safe}><${Root} /></${Safe}>`, root);
   store.connect();
 }
 const hot = globalThis.claude?.hot;
