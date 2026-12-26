@@ -1,10 +1,11 @@
 // Where the time went, and whether the plan is being kept.
 import { html, useMemo } from './vendor/htm-preact.js';
 import { Btn, Icon, Tag, Woven, useApp } from './ui.js';
-import { DAYS, DAYS_SHORT, add, dayMonth, daysCount, diff, dow, duration, lectures, range, relDay } from './dates.js';
+import { DAYS, DAYS_SHORT, add, dayMonth, daysCount, dow, duration, lectures, range } from './dates.js';
 import { live, realPace, streak, subjectsOf, tasksOf, dayOf } from './model.js';
 import { replan, subjectOf } from './actions.js';
 
+const brief = (m) => (m < 60 ? `${m} د` : m % 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}` : `${m / 60} س`); // fits over a narrow bar
 const PARTS = [['الفجر والصباح', 4, 12], ['الظهر والعصر', 12, 18], ['المساء', 18, 23], ['آخر الليل', 23, 28]];
 
 export function Stats() {
@@ -40,7 +41,7 @@ export function Stats() {
     ${pace.map((p) => html`<section key=${p.subj} class="pace"><${Icon} name="lightbulb" size=${24} /><div><h2>${subjectOf(book, p.subj).name} تاخذ منك ${p.real} د للمحاضرة</h2><p>مخططها ${p.usual} د. هذا متوسط آخر ${lectures(p.from)} خلصتها بالمؤقت.</p></div><${Btn} kind="pri" onClick=${() => applyPace(p)}>حدّث الباقي (${p.left})</${Btn}></section>`)}
     <div class="stat-grid">
       <section class="panel wide"><div class="sec-head"><div><h2>هذا الأسبوع</h2><p><b class="big-n">${duration(s.now)}</b>${s.before > 0 && html` <span class=${delta >= 0 ? 'up' : 'down'}>${delta >= 0 ? 'أكثر' : 'أقل'} بـ ${duration(Math.abs(delta))} من الأسبوع الماضي</span>`}</p></div></div>
-        <div class="week" role="img" aria-label=${s.week.map((x) => `${DAYS[dow(x.d)]} ${duration(x.m)}`).join('، ')} style=${{ '--goal': `${(goal / top) * 100}%` }}>${s.week.map((x) => html`<span key=${x.d} class=${x.d === today ? 'now' : ''} title=${`${DAYS[dow(x.d)]}: ${duration(x.m)}`}><small>${x.m ? duration(x.m) : ''}</small><i class=${x.m >= goal ? 'met' : ''} style=${{ height: `${(x.m / top) * 100}%` }}></i><b>${DAYS_SHORT[dow(x.d)]}</b></span>`)}</div><p class="muted">الخط المنقّط هدفك: ${duration(goal)} في اليوم</p></section>
+        <div class="week" role="img" aria-label=${s.week.map((x) => `${DAYS[dow(x.d)]} ${duration(x.m)}`).join('، ')} style=${{ '--goal': `${(goal / top) * 100}%` }}>${s.week.map((x) => html`<span key=${x.d} class=${x.d === today ? 'now' : ''} title=${`${DAYS[dow(x.d)]}: ${duration(x.m)}`}><small>${x.m ? brief(x.m) : ''}</small><i class=${x.m >= goal ? 'met' : ''} style=${{ height: `${(x.m / top) * 100}%` }}></i><b>${DAYS_SHORT[dow(x.d)]}</b></span>`)}</div><p class="muted">الخط المنقّط هدفك: ${duration(goal)} في اليوم</p></section>
       <section class="panel nums"><div><b>${run}</b><span>سلسلة أيام المذاكرة</span></div><div><b>${lecDone}</b><span>محاضرات خلصتها هذا الأسبوع</span></div><div><b>${duration(s.avg)}</b><span>متوسط يوم المذاكرة</span></div><p class="muted">أيام راحتك ما تقطع السلسلة.</p></section>
       ${track.length > 0 && html`<section class="panel wide"><h2>ماشي على الدرب؟</h2><ul class="track-list">${track.map(({ x, total, done, behind, early }) => html`<li key=${x.id}><${Tag} s=${x} /><${Woven} value=${done} max=${total} label=${`إنجاز ${x.name}`} /><span>${done} من ${total}</span><b class=${behind ? 'down' : 'up'}>${behind ? `متأخر ${lectures(behind)}` : early ? `سابق بـ ${lectures(early)}` : 'على الموعد'}</b></li>`)}</ul></section>`}
       <section class="panel"><h2>وقتك على المواد</h2>${s.subj.length ? html`<ul class="hbars">${s.subj.slice(0, 7).map(([k, m]) => { const x = subjectOf(book, k); return html`<li key=${k} class=${`t${x ? x.tone : 0}`}><span>${x ? x.name : k || 'تركيز حر'}</span><i><u style=${{ width: `${(m / s.subj[0][1]) * 100}%` }}></u></i><b>${duration(m)}</b></li>`; })}</ul>` : html`<p class="muted">يظهر هنا بعد أول جلسة.</p>`}</section>
@@ -48,4 +49,3 @@ export function Stats() {
       <section class="panel wide"><h2>آخر 6 شهور</h2><div class="heat" role="img" aria-label=${`ذاكرت في ${daysCount(s.heat.filter((x) => x.m).length)} من آخر 6 شهور`}>${s.heat.map((x) => html`<i key=${x.d} class=${`h${heatOf(x.m)} ${x.d > today ? 'later' : ''} ${x.d === today ? 'now' : ''}`} title=${`${dayMonth(x.d)}: ${duration(x.m)}`}></i>`)}</div><div class="heat-key"><span>أقل</span>${[0, 1, 2, 3, 4].map((k) => html`<i class=${`h${k}`}></i>`)}<span>هدف كامل</span></div></section>
     </div>`;
 }
-export { diff, relDay };

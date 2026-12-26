@@ -22,16 +22,36 @@ export function useNow(on, every = 500) {
   return on ? Math.max(now, Date.now()) : Date.now();
 }
 
-let lock = 0;
+// How many windows hold the page still: a dialog can open over the focus view.
+let holds = 0;
+export function useHold() {
+  useEffect(() => {
+    document.documentElement.classList.toggle('locked', ++holds > 0);
+    return () => { document.documentElement.classList.toggle('locked', --holds > 0); };
+  }, []);
+}
+// Night or day, as it looks now: the student's own choice, then Claude's, then the device's.
+export const isDark = () => { const r = document.documentElement; const m = r.dataset.mode; if (m) return m === 'night'; const t = r.dataset.theme; if (t) return t === 'dark'; return matchMedia('(prefers-color-scheme: dark)').matches; };
+export function useDark() {
+  const [dark, setDark] = useState(isDark);
+  useEffect(() => {
+    const on = () => setDark(isDark()); on();
+    const q = matchMedia('(prefers-color-scheme: dark)'); q.addEventListener('change', on);
+    const o = new MutationObserver(on); o.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-mode'] });
+    return () => { q.removeEventListener('change', on); o.disconnect(); };
+  }, []);
+  return dark;
+}
+
 export function Dialog({ title, sub, onClose, children, foot, size = '', busy }) {
   const ref = useRef(); const down = useRef(null);
   useEffect(() => {
     const d = ref.current;
     if (!d.open) d.showModal();
     d.querySelector('h2').focus({ preventScroll: true }); // not the close button: a screen reader starts at the title
-    document.documentElement.classList.toggle('locked', ++lock > 0);
-    return () => { document.documentElement.classList.toggle('locked', --lock > 0); if (d.open) d.close(); };
+    return () => { if (d.open) d.close(); };
   }, []);
+  useHold();
   return html`<dialog ref=${ref} class=${`dlg ${size}`} aria-label=${title} onCancel=${(e) => { if (e.target !== ref.current) return; e.preventDefault(); if (!busy) onClose(); }}
     onPointerDown=${(e) => { down.current = e.target; }} onClick=${(e) => { if (e.target === ref.current && down.current === ref.current && !busy) onClose(); }}>
     <header class="dlg-top"><div><h2 tabindex="-1">${title}</h2>${sub && html`<p>${sub}</p>`}</div><${IconBtn} icon="x" label="إغلاق" onClick=${onClose} /></header>
@@ -125,4 +145,3 @@ export function DayStrip({ days, today, value, set, add = 0, label = 'اختر �
 }
 
 export const Toasts = ({ list, drop }) => html`<div class="toasts" role="status" aria-live="polite">${list.map((t) => html`<div key=${t.id} class="toast"><span>${t.text}</span>${t.act && html`<button type="button" onClick=${() => { t.act[1](); drop(t.id); }}>${t.act[0]}</button>`}<${IconBtn} icon="x" size=${18} label="إخفاء" onClick=${() => drop(t.id)} /></div>`)}</div>`;
-export { html };

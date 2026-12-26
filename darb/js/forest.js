@@ -1,8 +1,8 @@
 // The forest: one tree for each finished session.
 import { html, useMemo, useState } from './vendor/htm-preact.js';
-import { Btn, Empty, Icon, Segment, useApp } from './ui.js';
+import { Btn, Segment, useApp } from './ui.js';
 import { TREES, Tree } from './art.js';
-import { add, clock, diff, dow, duration, iso, longDate, minuteOfDay, relDay, sessionsCount, treesCount } from './dates.js';
+import { add, clock, dow, duration, minuteOfDay, relDay, sessionsCount, treesCount } from './dates.js';
 import { live } from './model.js';
 
 const spot = (id, i, n) => { // steady places: the same tree always stands in the same spot
@@ -32,4 +32,3 @@ export function Forest() {
     <section class="log"><h2>سجل الجلسات</h2>${list.length ? html`<ul>${list.slice(0, more).map((s) => html`<li key=${s.id}><button type="button" onClick=${() => app.open('finished', { id: s.id, review: true })}><${Tree} kind=${s.tree} sapling=${!!s.part} size=${42} /><span><strong>${s.title || 'تركيز حر'}</strong><small>${relDay(s.date, today)}، ${clock(minuteOfDay(new Date(s.at)))}${s.label ? `، ${s.label}` : ''}${s.part ? '، توقفت قبل النهاية' : ''}</small>${s.note && html`<em>${s.note}</em>`}</span><b>${duration(s.mins)}</b></button></li>`)}</ul>${list.length > more && html`<${Btn} kind="soft" icon="chevron-down" onClick=${() => setMore(more + 40)}>أظهر أكثر</${Btn}>`}`
       : html`<p class="muted">ما فيه جلسات في هذه المدة.</p>`}</section>`;
 }
-export { Empty, Icon, diff, iso, longDate };

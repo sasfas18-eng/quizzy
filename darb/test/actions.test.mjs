@@ -29,7 +29,7 @@ test('the hoopoe: what it says in each situation', () => {
   assert.match(say(easy).text, /آخر يوم آمن/);
   assert.equal(say(book(draft('أ', 5, 16))).id, 'full');
   assert.equal(say(book(draft('أ', 3, 30))).id, 'tight');
-  assert.match(say(book(draft('أ', 3, 30))).text, /زد .* في اليوم/);
+  assert.equal(say(book(draft('أ', 3, 30))).act[0], 'rescue');
   const missed = say(easy, add(T, 5));
   assert.equal(missed.id, 'late'); assert.equal(missed.act[0], 'catch');
   // one day made heavy by hand

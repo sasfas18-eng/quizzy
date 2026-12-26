@@ -50,7 +50,9 @@ function buildDays({ today, left = null, subjects, fixed = {}, prefs }) {
   });
 }
 
-const ratio = (d, extra = 0) => (d.cap > 0 ? (d.load + extra) / d.cap : d.load + extra > 0 ? Infinity : 0);
+// A closed day (rest, or an evening with no time left) is a problem only if the plan itself puts work on it;
+// what the student placed or finished there is their own business.
+const ratio = (d, extra = 0) => (d.cap > 0 ? (d.load + extra) / d.cap : d.load + extra > d.base ? Infinity : 0);
 
 // The last usable day for a new lecture of this subject; `buffer` usable days are kept free before the exam.
 function deadline(subject, days, buffer) {

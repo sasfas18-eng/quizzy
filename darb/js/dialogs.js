@@ -1,13 +1,14 @@
 // Every window that opens over the page.
 import { html, useEffect, useMemo, useRef, useState } from './vendor/htm-preact.js';
 import { Btn, CapEditor, DayStrip, Dialog, Field, Icon, IconBtn, LoadBars, STATE_WORD, Segment, Stepper, Switch, Tag, capWords, useApp } from './ui.js';
-import { Hoopoe, Tree } from './art.js';
-import { DAYS, add, clock, dayMonth, daysCount, diff, duration, iso, lectures, longDate, parseClock, relDay, valid, cardsCount, sessionsCount, tasksCount } from './dates.js';
+import { Hoopoe, TREES, Tree } from './art.js';
+import { DAYS, clock, diff, duration, lectures, longDate, parseClock, relDay, valid, cardsCount, sessionsCount, tasksCount } from './dates.js';
 import * as A from './actions.js';
 import * as M from './model.js';
 import { remedies } from './planner.js';
 import { isOn, spentOn } from './timer.js';
 import { helper, readFile, readyToSave, saveFile } from './files.js';
+import { clearExample, hasExample } from './example.js';
 
 // What to tell the student when Claude could not answer.
 const aiTrouble = (e) => (['not_granted', 'sampling_disabled', 'not_declared', 'capability_disabled', 'capability_removed', 'images_unavailable'].includes(e?.code) ? 'Claude غير متاح في هذه الصفحة. اكتبها بنفسك.'
@@ -19,7 +20,7 @@ function Verdict({ res, before, today, extra }) {
   const names = res.plan.dropped.map((id) => A.subjectOf(res.book, id)?.name).filter(Boolean);
   const lost = new Set(res.plan.unplaced.map((u) => u.lec)).size;
   return html`<div class=${`verdict ${lost ? 'crunch' : st}`} role="status"><b>${lost ? 'ما فيه مكان' : STATE_WORD[st]}</b><div>
-    <p>${lost ? `${lectures(lost)} ما لقيت لها يومًا قبل الاختبار.` : top ? `أثقل يوم ${relDay(top.date, today)}: ${top.lecs ? `${lectures(top.lecs)}، ` : ''}${duration(top.mins)}.` : 'ما فيه شي يتوزع.'}${before ? ` كان ${duration(before.mins)}.` : ''}</p>
+    <p>${lost ? `${lectures(lost)} ما لقيت لها يومًا قبل الاختبار.` : top ? `أثقل يوم ${relDay(top.date, today)}: ${top.lecs ? `${lectures(top.lecs)}، ` : ''}${duration(top.mins)}.` : 'ما فيه شي يتوزع.'}${before && top && before.mins !== top.mins ? ` كان ${duration(before.mins)}.` : ''}</p>
     ${names.length > 0 && html`<p>شلت يوم المراجعة الفاضي قبل ${names.join(' و')} عشان يخف الضغط.</p>`}${extra}</div></div>`;
 }
 
@@ -33,14 +34,15 @@ function Draft({ d, set, drop, today, only, wrong }) {
       ${!only && html`<${IconBtn} icon="trash-2" label=${`شيل ${d.name || 'المادة'}`} onClick=${drop} />`}</div>
     <div class="draft-grid">
       <${Field} id=${`${id}-exam`} label="موعد الاختبار"><input id=${`${id}-exam`} type="date" min=${today} value=${d.exam} onInput=${(e) => up({ exam: e.target.value })} /></${Field}>
-      <div class="field"><span class="lbl">عدد المحاضرات</span><${Stepper} label="عدد المحاضرات" value=${d.count} set=${(count) => up({ count })} min=${d.id ? Math.max(1, d.done) : 1} max=${300} /></div>
+      <div class="field"><span class="lbl">عدد المحاضرات</span><${Stepper} label="عدد المحاضرات" value=${d.count} set=${(count) => up({ count, touched: true })} min=${d.id ? Math.max(1, d.done) : 1} max=${300} /></div>
       <div class="field"><span class="lbl">وقت المحاضرة</span><${Stepper} label="دقائق المحاضرة" value=${d.mins} set=${(mins) => up({ mins })} min=${5} max=${600} step=${5} unit="د" /></div>
     </div>
-    <button type="button" class="more" aria-expanded=${more} onClick=${() => setMore(!more)}><${Icon} name="chevron-down" size=${18} />${d.examAt !== null ? `الساعة ${clock(d.examAt)}` : 'الساعة'}${d.id ? '، وأسماء محاضرات جديدة' : '، أسماء المحاضرات، ومحاضرات ما نزلت'}</button>
+    <button type="button" class="more" aria-expanded=${more} onClick=${() => setMore(!more)}><${Icon} name="chevron-down" size=${18} />${d.examAt !== null ? `الساعة ${clock(d.examAt)}` : 'الساعة'}${d.id ? '، وأسماء محاضرات جديدة' : '، أسماء المحاضرات، واللي خلصته منها'}</button>
     ${more && html`<div class="draft-more">
       <${Field} id=${`${id}-at`} label="ساعة الاختبار (اختياري)"><input id=${`${id}-at`} type="time" value=${d.examAt === null ? '' : clock(d.examAt)} onInput=${(e) => up({ examAt: parseClock(e.target.value) })} /></${Field}>
-      <${Field} id=${`${id}-titles`} label=${d.id ? 'أضف محاضرات بأسمائها' : 'أسماء المحاضرات (اختياري)'} hint="كل محاضرة بسطر. لو مدتها مختلفة اكتبها بعد خط: القلب | 60"><textarea id=${`${id}-titles`} rows="4" value=${d.titles} onInput=${(e) => { const titles = e.target.value; const n = A.parseTitles(titles, d.mins).length; up({ titles, count: d.id ? d.count : Math.max(n, n ? Math.min(d.count, Math.max(n, d.typed || 0)) : d.count) }); }}></textarea></${Field}>
-      ${!d.id && html`<${Switch} id=${`${id}-w`} label="محاضرات تنزل كل أسبوع" hint="ما أحط محاضرة قبل يوم نزولها" on=${d.weekly} set=${(weekly) => up({ weekly })} />
+      <${Field} id=${`${id}-titles`} label=${d.id ? 'أضف محاضرات بأسمائها' : 'أسماء المحاضرات (اختياري)'} hint="كل محاضرة بسطر. لو مدتها مختلفة اكتبها بعد خط: القلب | 60"><textarea id=${`${id}-titles`} rows="4" value=${d.titles} onInput=${(e) => { const titles = e.target.value; const n = A.parseTitles(titles, d.mins).length; up({ titles, count: d.id || !n ? d.count : d.touched ? Math.max(n, d.count) : n }); }}></textarea></${Field}>
+      ${!d.id && html`<div class="field"><span class="lbl">خلصت منها من قبل</span><${Stepper} label="محاضرات خلصتها من قبل" value=${Math.min(d.before, d.count)} set=${(before) => up({ before })} min=${0} max=${d.count} /></div>
+      <${Switch} id=${`${id}-w`} label="محاضرات تنزل كل أسبوع" hint="ما أحط محاضرة قبل يوم نزولها" on=${d.weekly} set=${(weekly) => up({ weekly })} />
       ${d.weekly && html`<div class="draft-grid"><div class="field"><span class="lbl">نزل منها للحين</span><${Stepper} label="نزل منها للحين" value=${d.given} set=${(given) => up({ given })} min=${0} max=${d.count} /></div><div class="field"><span class="lbl">ينزل كل أسبوع</span><${Stepper} label="ينزل كل أسبوع" value=${d.per} set=${(per) => up({ per })} min=${1} max=${20} /></div>
         <${Field} id=${`${id}-dow`} label="يوم نزولها"><select id=${`${id}-dow`} value=${d.dow} onChange=${(e) => up({ dow: +e.target.value })}>${DAYS.map((n, i) => html`<option value=${i}>${n}</option>`)}</select></${Field}></div>`}`}
     </div>`}
@@ -70,7 +72,8 @@ function Builder({ edit = null }) {
   };
   const problems = drafts.map((d) => A.draftProblem(d, today));
   const ready = drafts.filter((d, i) => !problems[i]);
-  const res = useMemo(() => (ready.length ? A.replan(book, today, minute, { also: ready.flatMap((d) => A.draftChanges(book, d, today)), prefs }) : null), [drafts, prefs]);
+  const demo = !old && hasExample(book); // the example makes room for the student's own subjects
+  const res = useMemo(() => (ready.length ? A.replan(book, today, minute, { also: [...(demo ? clearExample(book) : []), ...ready.flatMap((d) => A.draftChanges(book, d, today))], prefs }) : null), [drafts, prefs]);
   const p = { ...book.prefs, ...prefs };
   const fix = res && remedies(res.input, res.plan);
   const save = () => {
@@ -80,13 +83,14 @@ function Builder({ edit = null }) {
     kept.builder = null;
     const n = res.plan.items.length; const top = A.peakOf(M.forecast(res.book, today, span(res.book, today)));
     app.run(res.changes, { prefs, label: old ? `تعديل ${old.name}` : drafts.length > 1 ? 'إضافة المواد' : `إضافة ${drafts[0].name}`, text: `${old ? 'عدّلتها' : 'رسمت لك الدرب'}${n && top ? `. أثقل يوم ${relDay(top.date, today)}: ${duration(top.mins)}` : ''}` });
+    if (isOn(app.store.book.timer) && !A.subjectOf(app.store.book, app.store.book.timer.subj)) app.store.apply([], { timer: null });
     app.close(); if (!old) app.go('path');
   };
   const days = res && M.forecast(res.book, today, span(res.book, today));
   const peak = days && A.peakOf(days); const pst = peak ? A.state(peak.ratio) : 'calm';
   const foot = res?.plan.unplaced.length ? ['crunch', 'ما فيه مكان', 'لبعض المحاضرات'] : [pst, STATE_WORD[pst], peak ? `أثقل يوم ${relDay(peak.date, today)}: ${duration(peak.mins)}` : ''];
   const more = fix && html`<div class="chips fix">${fix.extra > 0 && html`<button type="button" class="chip" onClick=${() => setPrefs({ off: p.off, cap: p.cap.map((c) => Math.min(720, c + Math.ceil(fix.extra / 15) * 15)) })}>زد ${duration(Math.ceil(fix.extra / 15) * 15)} في اليوم</button>`}${fix.shorter && fix.shorter < fix.usual && html`<button type="button" class="chip" onClick=${() => setDrafts(drafts.map((d) => ({ ...d, mins: Math.min(d.mins, fix.shorter) })))}>خلّ المحاضرة ${fix.shorter} د</button>`}</div>`;
-  return html`<${Dialog} size="wide" title=${old ? old.name : 'ارسم دربك'} sub=${old ? null : 'كل مادة لها موعدها، وأوزّعها كلها مع بعض بأخف شكل'} onClose=${app.close}
+  return html`<${Dialog} size="wide" title=${old ? old.name : 'ارسم دربك'} sub=${demo ? 'مواد المثال تنمسح أول ما تعتمد موادك' : !old ? 'كل مادة لها موعدها، وأوزّعها كلها مع بعض بأخف شكل' : old.exam && old.exam < today ? 'اختبارها انتهى. حدّد الموعد الجاي وزد عدد المحاضرات الجديدة' : null} onClose=${app.close}
     foot=${html`${days && html`<p class=${`foot-say ${foot[0]}`}><b>${foot[1]}</b> ${foot[2]}</p>`}<${Btn} kind="go lg" icon=${old ? 'check' : 'route'} onClick=${save}>${old ? 'احفظ ووزّع' : 'اعتمد الدرب'}</${Btn}>${old && html`<${Btn} kind="danger" icon="trash-2" onClick=${() => { const c = A.dropSubject(book, old.id); const r = A.replan(book, today, minute, { also: c }); app.run(r.changes, { label: `حذف ${old.name}`, text: `حذفت ${old.name} ومحاضراتها` }); app.close(); }}>احذف المادة</${Btn}>`}`}>
     <div class="builder"><div class="build-form">
       ${!old && html`<div class="paste">${paste === null ? html`<div class="acts"><${Btn} kind="soft" icon="copy" onClick=${() => setPaste('')}>عندي جدول، بألصقه</${Btn}>${eye && html`<${Btn} kind="soft" icon="image" disabled=${reading} onClick=${() => photo.current.click()}>${reading ? 'أقرأ الصورة' : 'صورة الجدول'}</${Btn}><input ref=${photo} type="file" accept="image/*" class="sr" tabindex="-1" aria-label="صورة جدول الاختبارات" onChange=${look} />`}</div>${eye && html`<small class="muted">Claude يقرأ الصورة ويعبّي المواد، وأنت تراجعها. تُحسب من استخدامك.</small>`}${trouble && html`<p class="err" role="alert">${trouble}</p>`}` : html`<${Field} id="paste" label="الصق جدول اختباراتك" hint="كل مادة بسطر: التشريح 10/1 12 محاضرة"><textarea id="paste" rows="4" value=${paste} onInput=${(e) => setPaste(e.target.value)}></textarea></${Field}>
@@ -119,8 +123,25 @@ function Days() {
       <div class="field"><span class="lbl">كيف أوزّع؟</span><${Segment} label="طريقة التوزيع" value=${f.pace} set=${(pace) => up({ pace })} options=${[['light', 'أخف يوم ممكن'], ['early', 'أخلص بدري']]} /></div>
       <div class="field"><span class="lbl">أيام فاضية للمراجعة قبل كل اختبار</span><${Stepper} label="أيام المراجعة قبل الاختبار" value=${f.buffer} set=${(buffer) => up({ buffer })} min=${0} max=${5} /></div>
       <${Switch} id="spaced" label="مراجعات قصيرة تلقائية" hint="بعد يومين وبعد أسبوع من كل محاضرة، في الوقت الفاضي فقط" on=${f.spaced} set=${(spaced) => up({ spaced })} />
-      <div class="draft-grid"><${Field} id="ds" label="تبدأ المذاكرة"><input id="ds" type="time" value=${clock(f.dayStart)} onInput=${(e) => { const v = parseClock(e.target.value); if (v !== null) up({ dayStart: v }); }} /></${Field}><${Field} id="de" label="تنام"><input id="de" type="time" value=${clock(f.dayEnd % 1440)} onInput=${(e) => { const v = parseClock(e.target.value); if (v !== null) up({ dayEnd: v < 300 ? 1440 : v }); }} /></${Field}><div class="field"><span class="lbl">فاصل بين المحطات</span><${Stepper} label="دقائق الفاصل" value=${f.pause} set=${(pause) => up({ pause })} max=${60} step=${5} unit="د" /></div></div>
+      <div class="draft-grid"><${Field} id="ds" label="تبدأ المذاكرة"><input id="ds" type="time" value=${clock(f.dayStart)} onInput=${(e) => { const v = parseClock(e.target.value); if (v !== null) up({ dayStart: v }); }} /></${Field}><${Field} id="de" label="تنام"><input id="de" type="time" value=${clock(f.dayEnd % 1440)} onInput=${(e) => { const v = parseClock(e.target.value); if (v !== null) up({ dayEnd: v <= 720 ? 1440 + Math.min(v, book.prefs.newDay) : v }); }} /></${Field}><div class="field"><span class="lbl">فاصل بين المحطات</span><${Stepper} label="دقائق الفاصل" value=${f.pause} set=${(pause) => up({ pause })} max=${60} step=${5} unit="د" /></div></div>
     </div><div class="build-view" aria-live="polite">${any ? html`<${Verdict} res=${res} today=${today} before=${A.peakOf(before)} /><${LoadBars} days=${days} before=${before} today=${today} tall=${170} /><p class="muted">الظل الباهت توزيعك الحالي.</p>` : html`<div class="build-wait"><${Hoopoe} size=${110} /><p>ما عندك محاضرات للتوزيع. احفظ أيامك وأستخدمها مع أول مادة تضيفها.</p></div>`}</div></div>
+  </${Dialog}>`;
+}
+
+// ---- when the days are not enough ----------------------------------------------------------------
+function Rescue() {
+  const app = useApp(); const { book, today, minute } = app;
+  const { now, list } = useMemo(() => A.rescues(book, today, minute), [book, today]);
+  const [id, setId] = useState(list[0]?.id); const it = list.find((x) => x.id === id);
+  const show = it ? it.res : now; const n = Math.max(span(now.book, today), span(show.book, today));
+  const before = M.forecast(now.book, today, n); const days = M.forecast(show.book, today, n);
+  const top = (r) => A.peakOf(M.forecast(r.book, today, n));
+  const said = (r) => { const lost = new Set(r.plan.unplaced.map((u) => u.lec)).size; const t = top(r); return lost ? `باقي ${lectures(lost)} بدون يوم` : t ? `أثقل يوم ${duration(t.mins)}، ${STATE_WORD[A.state(t.ratio)]}` : ''; };
+  if (!list.length) return html`<${Dialog} title="خطة إنقاذ" onClose=${app.close} foot=${html`<${Btn} kind="go lg" onClick=${() => app.open('days')}>أيامي وطاقتي</${Btn}>`}><p>${now.plan.unplaced.length || A.state(now.plan.peak) === 'crunch' ? 'جرّبت الزيادة وتقصير المحاضرات وما كفت. قلّل عدد المحاضرات أو قدّم اللي تقدر عليه.' : 'ما تحتاجها. محاضراتك داخل طاقتك.'}</p></${Dialog}>`;
+  return html`<${Dialog} size="wide" title="خطة إنقاذ" sub="أيامك ما تكفي حتى مع أخف توزيع. اختر حل وشوف نتيجته قبل ما تعتمده" onClose=${app.close}
+    foot=${html`<${Btn} kind="go lg" icon="check" onClick=${() => { app.run(it.res.changes, { prefs: it.prefs, label: 'خطة الإنقاذ', text: `اعتمدتها. ${said(it.res)}` }); app.close(); }}>اعتمد هذا الحل</${Btn}><${Btn} kind="soft" icon="sliders-horizontal" onClick=${() => app.open('days')}>أعدّل بنفسي</${Btn}>`}>
+    <div class="builder"><fieldset class="ways"><legend class="sr">الحلول</legend>${list.map((x) => html`<label key=${x.id} class=${x.id === id ? 'on' : ''} for=${`way-${x.id}`}><input id=${`way-${x.id}`} type="radio" name="way" checked=${x.id === id} onChange=${() => setId(x.id)} /><span><strong>${x.title}</strong><small>${said(x.res)}${x.enough ? '' : '، يخفف وما يكفي'}</small></span></label>`)}</fieldset>
+      <div class="build-view" aria-live="polite"><${Verdict} res=${show} today=${today} before=${top(now)} /><${LoadBars} days=${days} before=${before} today=${today} tall=${170} /><p class="muted">الظل الباهت أيامك بدون هذا الحل.</p></div></div>
   </${Dialog}>`;
 }
 
@@ -180,21 +201,20 @@ function Finished({ id, rest = 'short', review = false }) {
   const task = s ? book.tasks[s.task] : null; const [tick, setTick] = useState(false);
   if (!s || s.x) return null;
   const open = M.tasksOn(book, today).filter((t) => !t.done && !(tick && t.id === s.task)); const next = open.find((t) => t.id !== s.task) || null;
+  const total = M.live(book.sessions).filter((x) => !x.part).length; const opened = !review && !s.part && TREES.findIndex((x) => x.at > 0 && x.at === total);
   const save = () => { const c = []; if (note !== s.note) c.push(['sessions', { ...s, note }]); if (c.length) app.store.apply(c); if (tick && task && !task.done) app.store.apply(A.toggleTask(app.store.book, task.id, today)); };
   const leave = (then) => { save(); app.close(); then?.(); };
   return html`<${Dialog} title=${review ? s.title || 'تركيز حر' : 'زرعت شجرة'} sub=${review ? `${longDate(s.date)}، ${duration(s.mins)}` : `${duration(s.mins)} من التركيز${s.title ? ` على ${s.title}` : ''}`} onClose=${() => leave()}
     foot=${review ? html`<${Btn} kind="go lg" icon="check" onClick=${() => leave()}>احفظ</${Btn}><${Btn} kind="danger" icon="trash-2" onClick=${() => { app.run([['sessions', { ...s, x: 1 }]], { label: 'حذف الجلسة', text: 'حذفت الجلسة وشجرتها' }); app.close(); }}>احذف الجلسة</${Btn}>`
       : html`<${Btn} kind="go lg" icon="coffee" onClick=${() => leave(() => { if (!isOn(app.store.book.timer)) app.start(rest); })}>${isOn(book.timer) ? 'كمّل الاستراحة' : `استراحة ${book.prefs[rest]} د`}</${Btn}>${next && html`<${Btn} kind="soft lg" icon="play" onClick=${() => leave(() => app.start('focus', next))}>المحطة الجاية</${Btn}>`}`}>
     ${!review && html`<div class="planted-one"><${Tree} kind=${s.tree} size=${150} /></div>`}
+    ${opened > 0 && html`<div class="opened"><${Tree} kind=${opened} size=${64} /><div><strong>انفتحت لك شجرة: ${TREES[opened].name}</strong><p>وصلت ${sessionsCount(total)}.</p></div><${Btn} kind="soft" icon="sprout" disabled=${book.prefs.tree === opened} onClick=${() => app.store.apply([], { prefs: { tree: opened } })}>${book.prefs.tree === opened ? 'تنزرع المرة الجاية' : 'ازرعها المرة الجاية'}</${Btn}></div>`}
     ${!review && task && !task.done && html`<${Switch} id="f-tick" label=${`خلصت ${A.titleOf(book, task)}`} hint="أشّرها وتتقدم على الدرب" on=${tick} set=${setTick} />`}
     <${Field} id="f-note" label=${review ? 'ملاحظتي' : 'وش أهم شي ثبت معك؟ (اختياري)'}><textarea id="f-note" rows="3" maxlength="4000" value=${note} onInput=${(e) => setNote(e.target.value)}></textarea></${Field}>
   </${Dialog}>`;
 }
 
 // ---- cards --------------------------------------------------------------------------------------
-export function parseCards(text) {
-  return String(text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => { const m = l.match(/^(.+?)\s*(?:\||\t|::|؟\s*[-–:]\s*)\s*(.+)$/); if (!m) return null; const q = /؟\s*[-–:]/.test(l) && !l.includes('|') && !l.includes('::') ? `${m[1].replace(/؟$/, '')}؟` : m[1]; return { q: M.clean(q, 600), a: M.clean(m[2], 3000) }; }).filter((c) => c && c.q && c.a);
-}
 function Card({ id = null, subj = '', task = '', text = '' }) {
   const app = useApp(); const { book, kept } = app; const c = id ? book.cards[id] : null; const subjects = M.subjectsOf(book);
   const [f, setF] = useState(() => (c ? { q: c.q, a: c.a, subj: c.subj } : { q: '', a: '', ...(text ? {} : kept.card), subj: subj || kept.card?.subj || '' }));
@@ -203,7 +223,7 @@ function Card({ id = null, subj = '', task = '', text = '' }) {
   useEffect(() => { if (!c) kept.card = f.q || f.a ? f : null; }, [f]);
   const up = (o) => setF({ ...f, ...o });
   const make = (list) => list.map(({ q, a }) => ['cards', { id: M.uid(), q, a, subj: f.subj, task, due: Date.now(), level: 0, seen: 0, x: 0 }]);
-  const many = parseCards(bulk);
+  const many = A.parseCards(bulk);
   const add = (list) => { app.run(make(list), { label: `إضافة ${cardsCount(list.length)}`, text: `أضفت ${cardsCount(list.length)}` }); setAdded(added + list.length); };
   const ask = async () => {
     setBusy(true); setFail('');
@@ -258,7 +278,7 @@ function Settings({ at = null }) {
       setMsg('');
     } catch { setLoad(null); setMsg('هذا الملف ما هو نسخة من سعّد. اختر ملف JSON نزّلته من الموقع.'); }
   };
-  const take = () => { if (load.old) store.apply(load.changes, { prefs: Object.fromEntries(Object.entries(load.prefs).filter(([, v]) => v !== undefined && v !== '')) }, 'نقل البيانات'); else store.replace(load.raw); setLoad(null); app.toast('نقلت بياناتك', ['تراجع', app.undo], 12000); app.close(); };
+  const take = () => { const demo = hasExample(book) ? clearExample(book) : []; if (demo.length && !load.old) store.apply(demo); if (load.old) store.apply([...demo, ...load.changes], { prefs: Object.fromEntries(Object.entries(load.prefs).filter(([, v]) => v !== undefined && v !== '')) }, 'نقل البيانات'); else store.replace(load.raw); setLoad(null); app.toast('نقلت بياناتك', ['تراجع', app.undo], 12000); app.close(); };
   const wipe = () => { const all = M.KINDS.flatMap((k) => M.live(book[k]).map((r) => [k, { ...r, x: 1 }])); store.apply(all, { timer: null }, 'حذف كل البيانات'); app.close(); app.toast('حذفت كل بياناتك', ['تراجع', app.undo], 15000); };
   return html`<${Dialog} title="الإعدادات" onClose=${() => { if (name.trim() && name !== p.name) set({ name: M.clean(name, 30) }); app.close(); }}>
     <section class="set"><h3>أنت</h3><${Field} id="s-name" label="اسمك"><input id="s-name" maxlength="30" value=${name} onInput=${(e) => setName(e.target.value)} /></${Field}>
@@ -266,7 +286,8 @@ function Settings({ at = null }) {
       <${Btn} kind="soft" icon="sliders-horizontal" onClick=${() => app.open('days')}>أيامي وطاقتي</${Btn}></section>
     <section class="set"><h3>المؤقت</h3><div class="draft-grid"><div class="field"><span class="lbl">التركيز</span><${Stepper} label="دقائق التركيز" value=${p.focus} set=${(focus) => set({ focus })} min=${1} max=${180} step=${5} unit="د" /></div><div class="field"><span class="lbl">استراحة قصيرة</span><${Stepper} label="دقائق الاستراحة القصيرة" value=${p.short} set=${(short) => set({ short })} min=${1} max=${60} unit="د" /></div><div class="field"><span class="lbl">استراحة طويلة</span><${Stepper} label="دقائق الاستراحة الطويلة" value=${p.long} set=${(long) => set({ long })} min=${1} max=${60} step=${5} unit="د" /></div></div>
       <${Switch} id="s-chime" label="رنّة عند النهاية" on=${p.chime} set=${(chime) => set({ chime })} /><${Switch} id="s-auto" label="ابدأ الاستراحة تلقائيًا" on=${p.autoBreak} set=${(autoBreak) => set({ autoBreak })} /></section>
-    <section class="set"><h3>التوزيع</h3><${Switch} id="s-catch" label="وزّع اللي فاتني تلقائيًا" hint="مع أول فتحة في اليوم الجديد، وتقدر تتراجع" on=${p.autoCatch} set=${(autoCatch) => set({ autoCatch })} /></section>
+    <section class="set"><h3>التوزيع</h3><${Switch} id="s-catch" label="وزّع اللي فاتني تلقائيًا" hint="مع أول فتحة في اليوم الجديد، وتقدر تتراجع" on=${p.autoCatch} set=${(autoCatch) => set({ autoCatch })} />
+      <div class="field"><span class="lbl">متى يبدأ يومك الجديد؟</span><${Segment} label="بداية اليوم الجديد" value=${p.newDay} set=${(newDay) => set({ newDay })} options=${[[0, '12 ليلًا'], [240, '4 الفجر']]} /><small>لو تذاكر بعد 12، تبقى محطاتك محسوبة على نفس الليلة.</small></div></section>
     <section class="set"><h3>المظهر</h3><${Segment} label="المظهر" value=${p.mode} set=${(mode) => set({ mode })} options=${[['auto', 'حسب الجهاز'], ['day', 'نهاري'], ['night', 'ليلي']]} /><${Segment} label="منظر المؤقت" value=${p.scene === 'night' ? 'night' : 'lake'} set=${(scene) => set({ scene })} options=${[['lake', 'البحيرة'], ['night', 'البحيرة ليلًا']]} /></section>
     <section class="set" ref=${data}><h3>بياناتك</h3><p>${STATUS[store.status]}</p>
       <div class="acts"><${Btn} kind="soft" icon="download" onClick=${async () => say(await saveFile(`darb-saad-${today}.json`, JSON.stringify(book, null, 1)), 'نزّلت نسخة من كل بياناتك.')}>نزّل نسخة</${Btn}><${Btn} kind="soft" icon="upload" onClick=${() => file.current.click()}>استرجع نسخة أو انقل من موقعك الأول</${Btn}><${Btn} kind="soft" icon="calendar-plus" onClick=${async () => say(await saveFile('darb-saad.ics', A.calendarFile(book, today, p.times), 'text/calendar'), 'نزّلت ملف التقويم. افتحه وتنضاف محاضراتك لتقويمك.')}>ملف للتقويم</${Btn}></div>
@@ -276,5 +297,4 @@ function Settings({ at = null }) {
       ${sure ? html`<div class="verdict crunch"><b>متأكد؟</b><div><p>تنحذف موادك ومهامك وغابتك وبطاقاتك من كل أجهزتك.</p><div class="acts"><${Btn} kind="danger" onClick=${wipe}>احذف كل شي</${Btn}><${Btn} kind="soft" onClick=${() => setSure(false)}>لا، خلّها</${Btn}></div></div></div>` : html`<${Btn} kind="quiet danger" icon="trash-2" onClick=${() => setSure(true)}>احذف كل بياناتي</${Btn}>`}</section>
   </${Dialog}>`;
 }
-export const DIALOGS = { builder: Builder, days: Days, preview: Preview, task: Task, finished: Finished, card: Card, notes: Notes, settings: Settings };
-export { add, dayMonth, daysCount, iso };
+export const DIALOGS = { builder: Builder, days: Days, rescue: Rescue, preview: Preview, task: Task, finished: Finished, card: Card, notes: Notes, settings: Settings };

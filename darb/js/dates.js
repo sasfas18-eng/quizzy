@@ -12,6 +12,12 @@ export const dow = (s) => new Date(num(s) * DAY).getUTCDay(); // 0 = Sunday
 export const valid = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || '') && fromNum(num(s)) === s;
 export const range = (s, n) => Array.from({ length: Math.max(0, n) }, (_, i) => add(s, i));
 export const minuteOfDay = (d = new Date()) => d.getHours() * 60 + d.getMinutes();
+// The student's day ends when they sleep, not at midnight: until `newDay` minutes past midnight it is still
+// yesterday, and its minutes go on counting past 1440.
+export function studyNow(newDay = 0, d = new Date()) {
+  const m = minuteOfDay(d);
+  return m < newDay ? { today: add(iso(d), -1), minute: m + 1440 } : { today: iso(d), minute: m };
+}
 export const clock = (m) => `${p2(Math.floor(m / 60) % 24)}:${p2(m % 60)}`;
 export const parseClock = (s) => (/^\d\d:\d\d$/.test(s || '') ? +s.slice(0, 2) * 60 + +s.slice(3) : null);
 
@@ -21,6 +27,14 @@ export const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', '
 export const dayName = (s) => DAYS[dow(s)];
 export const dayMonth = (s) => `${+s.slice(8)} ${MONTHS[+s.slice(5, 7) - 1]}`;
 export const longDate = (s) => `${dayName(s)} ${dayMonth(s)}`;
+// The Hijri day as well, where the browser knows the Umm al-Qura calendar.
+let hijriWords;
+export function hijri(s) {
+  try {
+    hijriWords = hijriWords || new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura-nu-latn', { day: 'numeric', month: 'long', timeZone: 'UTC' });
+    return hijriWords.resolvedOptions().calendar === 'islamic-umalqura' ? hijriWords.format(new Date(num(s) * DAY)) : '';
+  } catch { return ''; }
+}
 
 // Arabic counting: 1 / 2 / 3-10 / 11+. `one` and `two` carry the noun alone.
 export function count(n, one, two, few, many = one) {

@@ -1,9 +1,9 @@
 // The page itself: where the student is, what is open, the running timer, and what each tap does.
 import { html, render, useCallback, useEffect, useRef, useState } from './vendor/htm-preact.js';
-import { App, Btn, Dialog, Icon, IconBtn, Toasts, useNow } from './ui.js';
+import { App, Btn, Icon, IconBtn, Toasts, useDark, useNow } from './ui.js';
 import { Mark } from './art.js';
 import { createStore } from './store.js';
-import { iso, minuteOfDay, duration, relDay } from './dates.js';
+import { studyNow, duration, relDay } from './dates.js';
 import { catchUp, dropTask, nextAhead, outlook, peakOf, replan, subjectOf, titleOf, toggleTask, horizon } from './actions.js';
 import { forecast } from './model.js';
 import { KEEP_FROM, MODES, isOn, isOver, leftOf, newTimer, nextBreak, pause, resume, running, sessionOf } from './timer.js';
@@ -14,6 +14,7 @@ import { Cards } from './cards.js';
 import { Forest } from './forest.js';
 import { Stats } from './stats.js';
 import { DIALOGS } from './dialogs.js';
+import { clearExample, exampleChanges, hasExample } from './example.js';
 
 const store = createStore();
 const ROUTES = [['today', 'اليوم', 'house', Today], ['path', 'الدرب', 'route', Path], ['cards', 'البطاقات', 'layers', Cards], ['forest', 'غابتي', 'trees', Forest], ['stats', 'إحصائياتي', 'chart-no-axes-column', Stats]];
@@ -27,7 +28,7 @@ const SYNC = {
 
 function Root() {
   const [, redraw] = useState(0);
-  const [clock, setClock] = useState(() => ({ today: iso(), minute: minuteOfDay() }));
+  const [clock, setClock] = useState(() => studyNow(store.book.prefs.newDay));
   const [route, setRoute] = useState(readRoute);
   const [dialog, setDialog] = useState(null);
   const [toasts, setToasts] = useState([]);
@@ -40,12 +41,13 @@ function Root() {
 
   useEffect(() => store.subscribe(() => redraw((n) => n + 1)), []);
   useEffect(() => {
-    const tick = () => { const t = iso(); const m = minuteOfDay(); setClock((c) => (c.today === t && Math.abs(c.minute - m) < 5 ? c : { today: t, minute: m })); };
+    const tick = () => { const n = studyNow(book.prefs.newDay); setClock((c) => (c.today === n.today && Math.abs(c.minute - n.minute) < 5 ? c : n)); };
+    tick();
     const id = setInterval(tick, 20000);
     const seen = () => { if (!document.hidden) tick(); };
     document.addEventListener('visibilitychange', seen);
     return () => { clearInterval(id); document.removeEventListener('visibilitychange', seen); };
-  }, []);
+  }, [book.prefs.newDay]);
   useEffect(() => {
     const on = () => { setRoute(readRoute()); scrollTo(0, 0); };
     addEventListener('hashchange', on);
@@ -78,7 +80,7 @@ function Root() {
     const now = Date.now(); const t = store.book.timer;
     if (!isOn(t)) return;
     const task = store.book.tasks[t.task];
-    const ses = sessionOf(t, now, { title: task ? titleOf(store.book, task) : t.title, label: subjectOf(store.book, t.subj)?.name || '' });
+    const ses = sessionOf(t, now, { title: task ? titleOf(store.book, task) : t.title, label: subjectOf(store.book, t.subj)?.name || '', newDay: store.book.prefs.newDay });
     const keep = ses && (!ses.part || ses.mins >= KEEP_FROM);
     const b = nextBreak(keep ? { ...store.book, sessions: { ...store.book.sessions, [ses.id]: ses } } : store.book, today);
     const auto = !early && t.mode === 'focus' && store.book.prefs.autoBreak && now - t.until < 6e4;
@@ -92,7 +94,7 @@ function Root() {
   const start = (mode, task = null) => {
     wake();
     if (isOn(store.book.timer) && store.book.timer.mode === 'focus') {
-      const old = store.book.timer; const ses = sessionOf(old, Date.now(), { title: store.book.tasks[old.task] ? titleOf(store.book, store.book.tasks[old.task]) : '', label: subjectOf(store.book, old.subj)?.name || '' });
+      const old = store.book.timer; const ses = sessionOf(old, Date.now(), { title: store.book.tasks[old.task] ? titleOf(store.book, store.book.tasks[old.task]) : '', label: subjectOf(store.book, old.subj)?.name || '', newDay: store.book.prefs.newDay });
       if (ses && ses.mins >= KEEP_FROM) { store.apply([['sessions', ses]]); toast(`انحفظت ${duration(ses.mins)} من الجلسة السابقة`, null, 4000); }
     }
     store.apply([], { timer: newTimer(store.book, mode, Date.now(), { task }) });
@@ -131,6 +133,8 @@ function Root() {
       run(r.changes, { label: 'التوزيع الجديد', text: top ? `وزّعتها. أثقل يوم الآن ${relDay(top.date, today)}: ${duration(top.mins)}` : 'نقلتها لليوم' });
     },
     ahead: () => { const t = nextAhead(book, today); if (t) run([['tasks', { ...t, date: today, at: null }]], { label: 'تقديم محاضرة', text: `جبت لك ${titleOf(book, t)}` }); },
+    example: () => { run(replan(book, today, minute, { also: exampleChanges(today, Date.now()) }).changes, { label: 'المثال', text: 'هذا مثال لطالب بنص الترم. جرّب براحتك.' }); },
+    clear: () => { if (isOn(timer) && timer.subj.startsWith('demo:')) store.apply([], { timer: null }); run(clearExample(book), { label: 'مسح المثال', text: 'مسحت المثال' }); open('builder'); },
     restDay: (date, on) => {
       const also = [['skips', { id: date, x: on ? 0 : 1 }]];
       const r = replan(book, today, minute, { also });
@@ -138,9 +142,9 @@ function Root() {
       run(r.changes, { label: on ? `راحة ${relDay(date, today)}` : `فتح ${relDay(date, today)}`, text: `${on ? `${relDay(date, today)} صار راحة` : `رجع ${relDay(date, today)} للمذاكرة`}${top ? `. أثقل يوم: ${duration(top.mins)}` : ''}` });
     },
   };
-  app.act = ([what]) => ({
-    build: () => open('builder'), adjust: () => open('days'), catch: app.catchUp, ahead: app.ahead,
-    preview: () => open('preview'), cards: () => app.go('cards'), notes: () => open('notes', { subj: look.week[0].exams[0]?.id }),
+  app.act = ([what, , id]) => ({
+    build: () => open('builder'), example: app.example, next: () => open('builder', { edit: id }), rescue: () => open('rescue'), adjust: () => open('days'), catch: app.catchUp, ahead: app.ahead,
+    preview: () => open('preview'), cards: () => app.go('cards'), notes: () => open('notes', { subj: id }),
   }[what]?.());
 
   // Finished lectures of a past day that nobody ticked: spread again on their own, if the student asked for that.
@@ -150,6 +154,7 @@ function Root() {
     caught.current = today; app.catchUp();
   }, [book, today, store.status]);
 
+  const dark = useDark();
   const Page = ROUTES.find((r) => r[0] === route)[3];
   const D = dialog && DIALOGS[dialog.name];
   const [icon, words] = SYNC[store.status];
@@ -163,10 +168,13 @@ function Root() {
       ${nav('tabs')}
       <div class="top-end">
         <button type="button" class=${`sync ${store.status}`} aria-label=${words} title=${words} onClick=${() => open('settings', { at: 'data' })}><${Icon} name=${icon} size=${18} /><span>${words}</span></button>
-        <${IconBtn} icon=${book.prefs.mode === 'night' ? 'sun' : 'moon'} label=${book.prefs.mode === 'night' ? 'الوضع النهاري' : 'الوضع الليلي'} onClick=${() => store.apply([], { prefs: { mode: book.prefs.mode === 'night' ? 'day' : 'night' } })} />
+        <claude-comment hidden><${IconBtn} icon="message-circle" label="تعليق على الصفحة" /></claude-comment>
+        <claude-share hidden><${IconBtn} icon="share-2" label="مشاركة" /></claude-share>
+        <${IconBtn} icon=${dark ? 'sun' : 'moon'} label=${dark ? 'الوضع النهاري' : 'الوضع الليلي'} onClick=${() => store.apply([], { prefs: { mode: dark ? 'day' : 'night' } })} />
         <${IconBtn} icon="settings" label="الإعدادات" onClick=${() => open('settings')} />
       </div>
     </div></header>
+    ${hasExample(book) && html`<div class="example"><p>هذا مثال للتجربة</p><${Btn} kind="soft" onClick=${app.clear}>امسحه وابدأ بموادي</${Btn}></div>`}
     <main id="main" tabindex="-1" class=${`page p-${route}`}><${Page} key=${route} /></main>
     ${isOn(timer) && !focus && route !== 'today' && html`<${MiniTimer} app=${app} />`}
     ${nav('dock')}
@@ -195,4 +203,3 @@ function start(seed) {
 const hot = globalThis.claude?.hot;
 hot?.snapshot?.(() => kept);
 if (hot?.ready) hot.ready(start); else start(hot?.data);
-export { Btn, Dialog };

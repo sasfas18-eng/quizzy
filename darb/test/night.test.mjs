@@ -1,0 +1,134 @@
+// The student's day, pasted text, the example, and what happens once an exam has passed.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { add, studyNow } from '../js/dates.js';
+import * as M from '../js/model.js';
+import * as A from '../js/actions.js';
+import { sessionOf } from '../js/timer.js';
+import { clearExample, exampleChanges, hasExample } from '../js/example.js';
+import { makePlan } from '../js/planner.js';
+
+const TODAY = '2026-12-26';
+const book = (changes = [], prefs = {}) => {
+  const b = M.withChanges(M.emptyBook(), changes.map(([k, r]) => [k, M.cleanRecord(k, r.id, r)]));
+  return { ...b, prefs: M.cleanPrefs({ ...b.prefs, ...prefs }) };
+};
+const draft = (o) => ({ ...A.blankDraft(0), ...o });
+
+test('until 4 am it is still last night', () => {
+  assert.deepEqual(studyNow(240, new Date(2026, 11, 27, 1, 30)), { today: TODAY, minute: 1530 });
+  assert.deepEqual(studyNow(240, new Date(2026, 11, 27, 4, 0)), { today: '2026-12-27', minute: 240 });
+  assert.deepEqual(studyNow(0, new Date(2026, 11, 27, 0, 0)), { today: '2026-12-27', minute: 0 });
+  assert.equal(studyNow(240, new Date(2027, 0, 1, 2, 0)).today, '2026-12-31');
+});
+
+test('a session after midnight belongs to the night it was studied in', () => {
+  const end = new Date(2026, 11, 27, 1, 0).getTime();
+  const t = { id: 'a', mode: 'focus', length: 25, left: 25 * 6e4, until: end, task: '', subj: '', tree: 0 };
+  assert.equal(sessionOf(t, end + 1000, { newDay: 240 }).date, TODAY);
+  assert.equal(sessionOf(t, end + 1000).date, '2026-12-27');
+});
+
+test('someone who studies until 2 am still has room today at midnight', () => {
+  const late = M.cleanPrefs({ dayEnd: 1560, newDay: 240 });
+  assert.equal(late.dayEnd, 1560);
+  const b = book([], late);
+  assert.equal(M.plannerInput(b, TODAY, 1445).left, 115);
+  assert.equal(M.plannerInput(book(), TODAY, 1445).left, 0);
+});
+
+test('a station after midnight lands on the right day of the calendar file', () => {
+  const b = book([['tasks', { id: 'x', kind: 'own', title: 'قراءة', date: TODAY, mins: 60, done: 0 }], ['tasks', { id: 'y', kind: 'own', title: 'حل', date: TODAY, mins: 60, done: 0 }]], { dayStart: 1410, dayEnd: 1560, pause: 0 });
+  const file = A.calendarFile(b, TODAY, true, new Date(Date.UTC(2026, 11, 26)));
+  assert.match(file, /DTSTART:20261226T233000/);
+  assert.match(file, /DTSTART:20261227T003000/);
+});
+
+test('a pasted timetable is read in the forms students write it', () => {
+  const got = A.parseSchedule('التشريح 10/1 12 محاضرة\nاختبار الفسيولوجيا يوم الثلاثاء 12 يناير 2027 الساعة 9:30 ص\nالكيمياء الحيوية | 2027-01-15 | 1:00 م | 8 محاضرات | 50 دقيقة\nالأدوية ١٨/١/٢٠٢٧\n\nكلام بدون تاريخ', TODAY);
+  assert.deepEqual(got.map((d) => [d.name, d.exam, d.examAt, d.count, d.mins]), [
+    ['التشريح', '2027-01-10', null, 12, 45],
+    ['الفسيولوجيا', '2027-01-12', 570, 10, 45],
+    ['الكيمياء الحيوية', '2027-01-15', 780, 8, 50],
+    ['الأدوية', '2027-01-18', null, 10, 45],
+  ]);
+});
+
+test('pasted cards: a bar, a tab, two colons or a question mark and a dash', () => {
+  assert.deepEqual(A.parseCards('المول | 6.02\nوش الذرة؟ - أصغر جزء\nA::B\nx\ty\nبدون جواب\n | \n'), [{ q: 'المول', a: '6.02' }, { q: 'وش الذرة؟', a: 'أصغر جزء' }, { q: 'A', a: 'B' }, { q: 'x', a: 'y' }]);
+});
+
+test('a subject whose exam has passed can be renamed, or given its next exam', () => {
+  const b = book([['subjects', { id: 's', name: 'التشريح', exam: add(TODAY, -3) }], ['tasks', { id: 's:0', lec: 's:0', kind: 'lec', subj: 's', n: 0, date: add(TODAY, -5), mins: 45, done: 1, doneOn: add(TODAY, -5) }]]);
+  const d = A.draftOf(b, b.subjects.s);
+  assert.equal(A.draftProblem({ ...d, name: 'التشريح 1' }, TODAY), '');
+  assert.match(A.draftProblem({ ...d, exam: add(TODAY, -1) }, TODAY), /بعد اليوم/);
+  const next = { ...d, exam: add(TODAY, 20), count: 6 };
+  assert.equal(A.draftProblem(next, TODAY), '');
+  const r = A.replan(b, TODAY, 600, { also: A.draftChanges(b, next, TODAY) });
+  assert.equal(r.plan.items.length, 5);
+  assert.equal(M.subjectProgress(r.book, 's').done, 1);
+});
+
+test('lectures studied before a subject was added are done, and weigh on no day ahead', () => {
+  const d = draft({ name: 'الإحصاء', exam: add(TODAY, 10), count: 10, before: 4 });
+  const r = A.replan(M.emptyBook(), TODAY, 600, { also: A.draftChanges(M.emptyBook(), d, TODAY) });
+  assert.deepEqual(M.subjectProgress(r.book, `s${d.key}`), { total: 10, done: 4, mins: 450, doneMins: 180 });
+  assert.equal(r.plan.items.length, 6);
+  assert.equal(Math.min(...r.plan.items.map((i) => i.n)), 4);
+  assert.equal(M.forecast(r.book, TODAY, 7)[0].doneMins, 0);
+  const early = r.plan.reviews.flatMap((x) => x.refs).filter((x) => +x.lec.split(':')[1] < 4);
+  assert.equal(early.length, 0, 'no review for what was learned long ago');
+});
+
+test('the example shows a working term and leaves nothing behind', () => {
+  const now = new Date(2026, 11, 26, 18, 0).getTime();
+  const r = A.replan(M.emptyBook(), TODAY, 1080, { also: exampleChanges(TODAY, now) });
+  assert.ok(hasExample(r.book));
+  assert.equal(M.subjectsOf(r.book).length, 3);
+  assert.equal(M.overdue(r.book, TODAY).length, 0);
+  assert.equal(r.plan.unplaced.length, 0);
+  assert.ok(r.plan.peak <= 1.05, `the example is no crunch: ${r.plan.peak}`);
+  assert.ok(M.streak(r.book, TODAY) >= 2);
+  const mine = ['tasks', { id: 'mine', kind: 'own', title: 'لي', date: TODAY, mins: 20, done: 0 }];
+  const both = M.withChanges(r.book, [[mine[0], M.cleanRecord('tasks', 'mine', mine[1])]]);
+  const after = M.withChanges(both, clearExample(both));
+  assert.ok(!hasExample(after));
+  assert.deepEqual(M.tasksOf(after).map((t) => t.id), ['mine']);
+  assert.equal(M.live(after.sessions).length + M.live(after.cards).length + M.subjectsOf(after).length, 0);
+});
+
+test('the example is fine on every day of the week and at any hour', () => {
+  for (let k = 0; k < 7; k++) for (const minute of [30, 600, 1200, 1500]) {
+    const today = add(TODAY, k);
+    const r = A.replan(M.emptyBook(), today, minute, { also: exampleChanges(today, new Date(2026, 11, 26 + k, Math.floor(minute / 60) % 24, 0).getTime()) });
+    assert.equal(r.plan.unplaced.length, 0);
+    assert.ok(r.plan.peak <= 1.35, `${today} ${minute}: ${r.plan.peak}`);
+  }
+});
+
+test('free days before exams are given up together, then handed back wherever they cost nothing', () => {
+  const units = (subj, n) => Array.from({ length: n }, (_, i) => ({ id: `${subj}${i}`, lec: `${subj}${i}`, subj, n: i, o: 0, mins: 45 }));
+  const cap = [180, 180, 180, 180, 180, 180, 180];
+  const tight = makePlan({ today: TODAY, subjects: [{ id: 'a', exam: add(TODAY, 4), buffer: 1, final: 0 }, { id: 'b', exam: add(TODAY, 14), buffer: 1, final: 0 }], units: [...units('a', 16), ...units('b', 8)], prefs: { cap, spaced: false } });
+  assert.deepEqual(tight.dropped, ['a'], 'only the subject that needs its day loses it');
+  assert.ok(tight.peak <= 1.05);
+});
+
+test('the day after an exam the hoopoe asks for the next one', () => {
+  const b = book([['subjects', { id: 's', name: 'التشريح', exam: add(TODAY, -1) }], ['subjects', { id: 'z', name: 'الأدوية', exam: add(TODAY, 20) }], ['tasks', { id: 'z:0', lec: 'z:0', kind: 'lec', subj: 'z', n: 0, date: TODAY, mins: 45, done: 0 }]]);
+  const { news } = A.outlook(b, TODAY, 600);
+  assert.equal(news.id, 'crossed');
+  assert.deepEqual([news.act[0], news.act[2]], ['next', 's']);
+});
+
+test('a small task on a rest day, or work finished late at night, raises no alarm', () => {
+  const lec = (n) => ['tasks', { id: `s:${n}`, lec: `s:${n}`, kind: 'lec', subj: 's', n, date: add(TODAY, n + 1), mins: 45, done: 0 }];
+  const b = book([['subjects', { id: 's', name: 'التشريح', exam: add(TODAY, 12) }], lec(0), lec(1), lec(2),
+    ['tasks', { id: 'o', kind: 'own', title: 'اتصال', date: add(TODAY, 6), mins: 20, done: 0 }], ['tasks', { id: 'd', kind: 'own', title: 'حل', date: TODAY, mins: 60, done: 1, doneOn: TODAY }]], { off: [5] });
+  assert.equal(M.forecast(b, TODAY, 7)[6].off, true);
+  const night = A.outlook(b, TODAY, 1420);
+  assert.equal(night.news.mood, 'done', 'today is finished, and nothing ahead is a crunch');
+  assert.ok(night.wait.days > 1, `there is time to wait: ${night.wait.days}`);
+  assert.ok(night.next.plan.peak < 1);
+});

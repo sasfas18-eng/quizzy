@@ -1,9 +1,9 @@
 // The road: every day until the last exam, with its stations, rest pools and exam gates.
 import { html, useRef, useState } from './vendor/htm-preact.js';
-import { Btn, Empty, Icon, IconBtn, LoadBars, STATE_WORD, Tag, Woven, capWords, loadWords, useApp } from './ui.js';
+import { Btn, Empty, Icon, LoadBars, STATE_WORD, Tag, Woven, capWords, loadWords, useApp } from './ui.js';
 import { Gate, Hoopoe, Oasis, calmMotion } from './art.js';
-import { clock, dayMonth, dayName, daysCount, diff, duration, lectures, longDate, relDay } from './dates.js';
-import { partOf, state, subjectOf, titleOf } from './actions.js';
+import { clock, dayMonth, daysCount, diff, duration, lectures, longDate, relDay } from './dates.js';
+import { partOf, reviewed, state, subjectOf, titleOf } from './actions.js';
 import { subjectProgress, subjectsOf, tasksOn } from './model.js';
 
 const BEND = [30, 58]; // where the track crosses from one day to the next
@@ -18,19 +18,20 @@ function Chip({ t }) {
   const app = useApp(); const s = subjectOf(app.book, t.subj);
   return html`<li><button type="button" class=${`chip-st t${s ? s.tone : 0} ${t.done ? 'done' : ''} ${t.kind}`} onClick=${() => app.open('task', { id: t.id })}>
     ${t.done ? html`<${Icon} name="check" size=${16} />` : t.kind === 'rev' ? html`<${Icon} name="repeat" size=${15} />` : t.kind === 'fin' ? html`<${Icon} name="target" size=${15} />` : ''}
-    <span><b>${s && t.kind !== 'own' ? s.name : ''}</b> ${titleOf(app.book, t)}${partOf(app.book, t) ? `، ${partOf(app.book, t)}` : ''}</span><small>${duration(t.mins)}</small></button></li>`;
+    <span>${t.kind === 'rev' && s ? html`مراجعة <b>${s.name}</b> ${reviewed(app.book, t).join('، ')}` : t.kind === 'fin' && s ? html`المراجعة الختامية <b>${s.name}</b>` : html`<b>${s && t.kind !== 'own' ? s.name : ''}</b> ${titleOf(app.book, t)}${partOf(app.book, t) ? `، ${partOf(app.book, t)}` : ''}`}</span><small>${duration(t.mins)}</small></button></li>`;
 }
 
 function Day({ d, i, last }) {
   const app = useApp(); const { today } = app;
+  const skip = app.book.skips[d.date]; const skipped = !!skip && !skip.x;
   const tasks = tasksOn(app.book, d.date); const st = state(d.ratio); const rest = d.off && !tasks.length;
   return html`<li class=${`road-day ${rest ? 'rest' : st} ${d.exams.length ? 'exam' : ''}`} id=${`d-${d.date}`}>
     <div class="rail"><${Track} i=${i} last=${last} /><span class="node" style=${{ insetInlineStart: `${88 - BEND[i % 2] - 30}px` }}>${d.exams.length ? html`<${Gate} size=${62} open=${d.date === today} />` : rest ? html`<${Oasis} size=${54} />` : html`<i class=${`post ${st}`}>${+d.date.slice(8)}</i>`}</span></div>
     <div class="road-body">
       <div class="road-head"><div><h3>${d.exams.length ? `اختبار ${d.exams.map((s) => s.name).join(' و')}` : relDay(d.date, today)}</h3>
         <p>${[d.exams.length ? longDate(d.date) : diff(today, d.date) < 7 ? dayMonth(d.date) : '', d.exams.length && d.exams[0].examAt !== null ? `الساعة ${clock(d.exams[0].examAt)}` : '', d.mins ? loadWords(d) : ''].filter(Boolean).join('، ')}</p></div>
-        ${d.mins > 0 && html`<span class=${`state ${st}`}>${STATE_WORD[st]}</span>`}
-        ${!d.exams.length && html`<button type="button" class="rest-btn" aria-pressed=${!!(app.book.skips[d.date] && !app.book.skips[d.date].x)} onClick=${() => app.restDay(d.date, !(app.book.skips[d.date] && !app.book.skips[d.date].x))}>${app.book.skips[d.date] && !app.book.skips[d.date].x ? 'افتح اليوم' : d.off ? '' : 'خلّه راحة'}</button>`}
+        ${d.mins > 0 && st !== 'calm' && html`<span class=${`state ${st}`}>${STATE_WORD[st]}</span>`}
+        ${!d.exams.length && (skipped || !d.off) && html`<button type="button" class="rest-btn" aria-label=${`${skipped ? 'افتح' : 'خلّ'} ${relDay(d.date, today)} ${skipped ? 'للمذاكرة' : 'راحة'}`} title=${skipped ? 'افتح اليوم' : 'خلّه راحة'} onClick=${() => app.restDay(d.date, !skipped)}><${Icon} name=${skipped ? 'undo-2' : 'tent-tree'} size=${19} /><span>${skipped ? 'افتح اليوم' : 'خلّه راحة'}</span></button>`}
       </div>
       ${tasks.length > 0 && html`<ul class="chips-st">${tasks.map((t) => html`<${Chip} key=${t.id} t=${t} />`)}</ul>`}
       ${rest && html`<p class="rest-say">واحة. ما عليك شي هنا.</p>`}
@@ -67,4 +68,3 @@ export function Path() {
     ${shown.length < end && html`<div class="acts center"><${Btn} kind="soft" icon="chevron-down" onClick=${() => setMore(true)}>كمّل الدرب (${daysCount(end - shown.length)})</${Btn}></div>`}
     ${over.length > 0 && html`<section class="passed"><h2>بوابات عبرتها</h2><ul>${over.map((s) => { const p = subjectProgress(book, s.id); return html`<li key=${s.id}><button type="button" onClick=${() => app.open('builder', { edit: s.id })}><${Tag} s=${s} /><span>${longDate(s.exam)}</span><span>${p.done} من ${lectures(p.total)}</span></button></li>`; })}</ul></section>`}`;
 }
-export { dayName, IconBtn };
