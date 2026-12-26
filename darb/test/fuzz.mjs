@@ -27,6 +27,8 @@ for (let r = 0; r < runs; r++) {
     names: () => { const l = M.subjectsOf(book); if (!l.length) return 'skip'; const x = pick(l); const t = A.lectureNames(book, x.id).split('\n').map((y, i) => (rnd() < 0.3 ? `${i + 1}. اسم ${i}${rnd() < 0.3 ? ` | ${pick([25, 60, 80])}` : ''}` : y)); if (rnd() < 0.3) t.push('محاضرة زيادة'); put(A.replan(book, today, minute, { also: A.nameLectures(book, x.id, t.join('\n'), today, ++clock) }).changes); },
     dropTask: () => { const l = M.tasksOf(book); if (!l.length) return 'skip'; put(A.dropTask(book, pick(l).id)); },
     own: () => put([['tasks', { ...M.cleanRecord('tasks', 'x', { id: 'x', title: 'مهمة', date: today, mins: 30 }), id: M.uid(), title: 'مهمة', date: add(today, int(0, 9)), mins: pick([10, 30, 90, 200]), kind: 'own', subj: '', done: 0, x: 0 }]]),
+    series: () => { const rec = { ...M.cleanRecord('tasks', 'x', { id: 'x', title: 'ورد', date: today, mins: 30 }), id: M.uid(), date: add(today, int(0, 3)), mins: pick([15, 45]), kind: 'own', subj: '', done: 0, x: 0 }; put(A.replan(book, today, minute, { also: A.repeatTask(rec, pick([1, 7]), int(2, 12), book.prefs.off) }).changes); },
+    editSeries: () => { const l = M.tasksOf(book).filter((t) => t.rep && !t.done); if (!l.length) return 'skip'; const t = pick(l); if (rnd() < 0.3) put(A.seriesFrom(book, t).map((x) => ['tasks', { ...x, x: 1 }])); else put(A.replan(book, today, minute, { also: A.editSeries(book, t, { ...t, mins: pick([20, 60]), date: add(t.date, int(0, 2)) }) }).changes); },
     rest: () => { const d = add(today, int(0, 12)); const on = rnd() < 0.7; put(A.replan(book, today, minute, { also: [['skips', { id: d, x: on ? 0 : 1 }]] }).changes); },
     catchUp: () => put(A.catchUp(book, today, minute).changes),
     ahead: () => { const t = A.nextAhead(book, today); if (!t) return 'skip'; put([['tasks', { ...t, date: today, at: null }]]); },
@@ -39,7 +41,7 @@ for (let r = 0; r < runs; r++) {
     wait: () => { const n = int(1, 4); today = add(today, n); minute = int(300, 1600); },
     later: () => { minute = Math.min(1679, minute + int(10, 300)); },
   };
-  const names = ['subject', 'subject', 'edit', 'edit', 'drop', 'tick', 'tick', 'tick', 'tick', 'tickAny', 'lecture', 'lecture', 'known', 'names', 'dropTask', 'own', 'rest', 'rest', 'catchUp', 'catchUp', 'ahead', 'move', 'days', 'rescue', 'example', 'clear', 'undo', 'wait', 'wait', 'wait', 'later'];
+  const names = ['subject', 'subject', 'edit', 'edit', 'drop', 'tick', 'tick', 'tick', 'tick', 'tickAny', 'lecture', 'lecture', 'known', 'names', 'dropTask', 'own', 'series', 'editSeries', 'rest', 'rest', 'catchUp', 'catchUp', 'ahead', 'move', 'days', 'rescue', 'example', 'clear', 'undo', 'wait', 'wait', 'wait', 'later'];
   try {
     for (let i = 0; i < 40; i++) {
       const what = i === 0 ? 'subject' : pick(names); trail.push(what); if (acts[what]() === 'skip') { trail.pop(); continue; } steps++;

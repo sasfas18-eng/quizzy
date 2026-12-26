@@ -27,7 +27,7 @@ export function Station({ t, at = null, late = false }) {
     <button type="button" class="stone" aria-pressed=${!!t.done} aria-label=${`${t.done ? 'ألغِ إنجاز' : 'خلصت'}${t.kind === 'lec' && t.title ? ` المحاضرة ${t.n + 1}` : ''}: ${title}`} onClick=${() => app.tick(t.id)}>${t.done ? html`<${Icon} name="check" size=${20} />` : mark ? html`<${Icon} name=${mark} size=${17} />` : t.kind === 'lec' ? html`<b>${t.n + 1}</b>` : ''}</button>
     <button type="button" class="station-main" onClick=${() => app.open('task', { id: t.id })}>
       <strong>${title}</strong>
-      <span class="meta">${at !== null && !t.done && html`<b class="at">${hourWords(at)}</b>`}${s && html`<${Tag} s=${s} />`}<span>${duration(t.mins)}</span>${part && html`<span>${part}</span>`}${late && html`<span class="was">كانت ${relDay(t.date, today)}</span>`}${spent > 0 && html`<span>ذاكرت ${duration(spent)}</span>`}${t.note && html`<${Icon} name="notebook-pen" size=${15} />`}</span>
+      <span class="meta">${at !== null && !t.done && html`<b class="at">${hourWords(at)}</b>`}${s && html`<${Tag} s=${s} />`}<span>${duration(t.mins)}</span>${t.rep && html`<span>${t.rep[0] === 'w' ? 'كل أسبوع' : 'كل يوم'}</span>`}${part && html`<span>${part}</span>`}${late && html`<span class="was">كانت ${relDay(t.date, today)}</span>`}${spent > 0 && html`<span>ذاكرت ${duration(spent)}</span>`}${t.note && html`<${Icon} name="notebook-pen" size=${15} />`}</span>
     </button>
     ${!t.done && html`<${IconBtn} icon=${on && running(book.timer) ? 'pause' : 'play'} kind="go" label=${on ? (running(book.timer) ? 'إيقاف مؤقت' : 'كمّل التركيز') : `ابدأ التركيز على ${title}`} onClick=${() => (on ? app.toggle() : app.start('focus', t))} />`}
   </li>`;

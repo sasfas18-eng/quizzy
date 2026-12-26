@@ -129,3 +129,22 @@ test('the timer: pause, resume, finish, and early stop', () => {
   const four = put(b, [1, 2, 3, 4].map((i) => ['sessions', { id: `${i}`, date: T, at: i, mins: 25 }]));
   assert.equal(nextBreak(four, T), 'long'); assert.equal(nextBreak(b, T), 'short');
 });
+
+test('a task that comes again: each time stands alone, and the lectures move around it', () => {
+  const day = '2027-01-10'; // a Sunday
+  assert.deepEqual(A.repeatDates(day, 7, 3), ['2027-01-10', '2027-01-17', '2027-01-24']);
+  assert.deepEqual(A.repeatDates(day, 1, 6, [5]), ['2027-01-10', '2027-01-11', '2027-01-12', '2027-01-13', '2027-01-14', '2027-01-16'], 'rest days are left out');
+  let b = A.replan(M.emptyBook(), day, 600, { also: A.draftChanges(M.emptyBook(), { ...A.blankDraft(0), name: 'الإحصاء', exam: '2027-02-10', count: 12 }, day) }).book;
+  const rec = { id: 'quiz', kind: 'own', title: 'كويز', subj: '', date: day, mins: 60, done: 0, doneOn: null, x: 0, at: null, note: 'مهم' };
+  b = A.replan(b, day, 600, { also: A.repeatTask(rec, 7, 4) }).book;
+  const mine = () => M.tasksOf(b).filter((t) => t.rep).sort((x, y) => x.date.localeCompare(y.date));
+  assert.deepEqual(mine().map((t) => t.date), ['2027-01-10', '2027-01-17', '2027-01-24', '2027-01-31']);
+  assert.equal(M.cleanBook(JSON.parse(JSON.stringify(b))).tasks.quiz.rep, b.tasks.quiz.rep, 'a backup keeps the series');
+  // The second one and those after it move to Monday and get longer; the first stays.
+  const second = mine()[1];
+  b = M.withChanges(b, A.editSeries(b, second, { ...second, date: '2027-01-18', mins: 90 }));
+  assert.deepEqual(mine().map((t) => [t.date, t.mins]), [['2027-01-10', 60], ['2027-01-18', 90], ['2027-01-25', 90], ['2027-02-01', 90]]);
+  // A finished one is history: it does not go with the rest.
+  b = M.withChanges(b, A.toggleTask(b, mine()[2].id, '2027-01-25'));
+  assert.deepEqual(A.seriesFrom(b, mine()[1]).map((t) => t.date).sort(), ['2027-01-18', '2027-02-01']);
+});

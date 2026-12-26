@@ -75,6 +75,22 @@ export function dropTask(book, id) {
   if (t.kind === 'lec') return M.tasksOf(book).filter((x) => x.kind === 'lec' && (x.lec || x.id) === (t.lec || t.id)).map((x) => ['tasks', { ...x, x: 1 }]);
   return [['tasks', { ...t, x: 1 }]];
 }
+// A task that comes again, every study day or on the same day every week. Each time is a task of its own.
+export function repeatDates(first, every, times, off = []) {
+  const rest = every === 1 && off.length < 7 ? off : []; const out = [];
+  for (let d = first, i = 0; out.length < times && i < 600; d = add(d, every), i++) if (d === first || !rest.includes(dow(d))) out.push(d);
+  return out;
+}
+export function repeatTask(rec, every, times, off = []) {
+  const rep = `${every === 7 ? 'w' : 'd'}${M.uid()}`;
+  return repeatDates(rec.date, every, times, off).map((date, i) => ['tasks', { ...rec, id: i ? M.uid() : rec.id, date, rep }]);
+}
+// This one and those of its series still to come.
+export const seriesFrom = (book, t) => (t.rep ? M.tasksOf(book).filter((x) => x.rep === t.rep && (x.id === t.id || (!x.done && x.date >= t.date))) : [t]);
+export function editSeries(book, t, to) {
+  const shift = t.rep[0] === 'w' ? diff(t.date, to.date) : 0; // a weekly one moved to another day takes the others along
+  return seriesFrom(book, t).map((x) => ['tasks', x.id === t.id ? { ...x, ...to } : { ...x, title: to.title, subj: to.subj, mins: to.mins, at: to.at, date: add(x.date, shift) }]);
+}
 // The next lecture waiting on a later day, for a student who finished early.
 export function nextAhead(book, today) {
   return M.tasksOf(book).filter((t) => t.kind === 'lec' && !t.done && t.date > today && (!t.from || t.from <= today)).sort(M.taskOrder)[0] || null;
@@ -328,6 +344,9 @@ export function outlook(book, today, minute) {
 }
 
 const load = (d) => (d.lecs ? `${lectures(d.lecs)} (${duration(d.mins)})` : duration(d.mins));
+// In a sentence, the rest of a day is named too when it is a good part of it: «محاضرة ومهام ثانية (2 س 35 د)».
+export const others = (d) => (d.lecs && d.mins - d.lecMins >= 40 ? ' ومهام ثانية' : '');
+const loads = (d) => (d.lecs ? `${lectures(d.lecs)}${others(d)} (${duration(d.mins)})` : duration(d.mins));
 const verdict = (r) => ({ calm: 'سالك', full: 'مضغوط بس يمشي', crunch: 'فوق طاقتك' }[state(r)]);
 
 // One piece of news: the most useful thing to know right now.
@@ -352,7 +371,7 @@ function news(book, today, o) {
     const lecs = o.late.filter((t) => t.kind === 'lec'); const own = o.late.length - lecs.length;
     const what = lecs.length ? lectures(new Set(lecs.map((t) => t.lec)).size) : tasksCount(own);
     const top = o.nextPeak;
-    return { id: 'late', mood: top && state(top.ratio) === 'crunch' ? 'crunch' : 'full', title: `فاتتك ${what}`, text: lecs.length && top ? `لو أوزّعها على أيامك الجاية، يصير أثقل يوم ${relDay(top.date, today)}: ${load(top)}، ${verdict(top.ratio)}.` : 'أنقلها لليوم وتكمل من هنا.', act: ['catch', lecs.length ? 'وزّعها' : 'انقلها لليوم'], also: ['preview', 'شوف التوزيع أول'] };
+    return { id: 'late', mood: top && state(top.ratio) === 'crunch' ? 'crunch' : 'full', title: `فاتتك ${what}`, text: lecs.length && top ? `لو أوزّعها على أيامك الجاية، يصير أثقل يوم ${relDay(top.date, today)}: ${loads(top)}، ${verdict(top.ratio)}.` : 'أنقلها لليوم وتكمل من هنا.', act: ['catch', lecs.length ? 'وزّعها' : 'انقلها لليوم'], also: ['preview', 'شوف التوزيع أول'] };
   }
   if (examToday.length) {
     const s = examToday[0];
@@ -363,7 +382,7 @@ function news(book, today, o) {
     const top = heavy.reduce((a, b) => (b.ratio > a.ratio ? b : a));
     const after = o.nextPeak;
     if (after && after.ratio < top.ratio - 0.04 && o.next.changes.length) {
-      return { id: 'crunch', mood: 'crunch', day: top.date, title: `زحمة ${relDay(top.date, today)}: ${load(top)}`, text: `أقدر أخفّفها: يصير أثقل يوم عندك ${load(after)}، ${verdict(after.ratio)}.`, act: ['catch', 'خفّفها'], also: ['preview', 'شوف التوزيع أول'] };
+      return { id: 'crunch', mood: 'crunch', day: top.date, title: `زحمة ${relDay(top.date, today)}: ${load(top)}`, text: `أقدر أخفّفها: يصير أثقل يوم عندك ${loads(after)}، ${verdict(after.ratio)}.`, act: ['catch', 'خفّفها'], also: ['preview', 'شوف التوزيع أول'] };
     }
     const own = after && (o.input.fixed[after.date] || 0) > after.cap; // the student's own tasks fill the day, not the lectures
     return { id: 'tight', mood: 'crunch', day: top.date, title: `زحمة ${relDay(top.date, today)}: ${load(top)}`, text: own ? 'مهامك في هذا اليوم أكثر من وقته. انقل شيئًا منها ليوم ثاني.' : 'وزّعتها بأخف شكل ممكن وباقي أكثر من طاقتك. جهّزت لك حلول، وتشوف نتيجة كل حل قبل ما تختار.', act: own ? ['adjust', 'عدّل وقتي'] : ['rescue', 'شوف الحلول'], also: own ? null : ['adjust', 'عدّل أيامي'] };
@@ -374,7 +393,7 @@ function news(book, today, o) {
   if (todayTasks.length && !open.length) {
     const t = o.week[1];
     const ahead = nextAhead(book, today);
-    return { id: 'done', mood: 'done', title: 'خلّصت محطات اليوم', text: t && t.open ? `بكرة ${load(t)}. ارتاح، أو خذ محطة منها الآن.` : 'ارتاح، بكرة فاضي.', act: ahead ? ['ahead', 'خذ محطة زيادة'] : null };
+    return { id: 'done', mood: 'done', title: 'خلّصت محطات اليوم', text: t && t.open ? `بكرة ${loads(t)}. ارتاح، أو خذ محطة منها الآن.` : 'ارتاح، بكرة فاضي.', act: ahead ? ['ahead', 'خذ محطة زيادة'] : null };
   }
   if (!o.input.units.length) {
     const left = planned.filter((s) => s.exam > today);
@@ -383,8 +402,8 @@ function news(book, today, o) {
   }
   const top = o.peak; const w = o.wait;
   const slack = !w || w.days === Infinity ? '' : w.days >= 1 ? ` لو تأخرت، آخر يوم آمن تكمل فيه ${relDay(w.date, today)}.` : ' لا تأجّل اليوم: تأجيله يسوي لك زنقة.';
-  if (top && state(top.ratio) === 'full') return { id: 'full', mood: 'full', title: 'دربك مضغوط بس يمشي', text: `أثقل يوم قدّامك ${relDay(top.date, today)}: ${load(top)}.${slack}` };
-  return { id: 'calm', mood: 'calm', title: 'دربك سالك', text: `${top ? `أثقل يوم قدّامك ${relDay(top.date, today)}: ${load(top)}.` : ''}${slack}`.trim() };
+  if (top && state(top.ratio) === 'full') return { id: 'full', mood: 'full', title: 'دربك مضغوط بس يمشي', text: `أثقل يوم قدّامك ${relDay(top.date, today)}: ${loads(top)}.${slack}` };
+  return { id: 'calm', mood: 'calm', title: 'دربك سالك', text: `${top ? `أثقل يوم قدّامك ${relDay(top.date, today)}: ${loads(top)}.` : ''}${slack}`.trim() };
 }
 
 // ---- calendar export ----------------------------------------------------------------------------

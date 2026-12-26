@@ -2,7 +2,7 @@
 import { html, useEffect, useMemo, useRef, useState } from './vendor/htm-preact.js';
 import { Btn, CapEditor, DayStrip, Dialog, Field, Icon, IconBtn, LoadBars, STATE_WORD, Segment, Stepper, Switch, Tag, Woven, capWords, useApp, useLater } from './ui.js';
 import { Hoopoe, TREES, Tree } from './art.js';
-import { DAYS, clock, daysCount, diff, duration, hourWords, lectures, longDate, parseClock, relDay, valid, cardsCount, sessionsCount, tasksCount } from './dates.js';
+import { DAYS, clock, count, daysCount, diff, duration, hourWords, lectures, longDate, parseClock, relDay, valid, cardsCount, sessionsCount, tasksCount } from './dates.js';
 import * as A from './actions.js';
 import * as M from './model.js';
 import { remedies } from './planner.js';
@@ -15,6 +15,7 @@ import { WeekCard, picture, weekOf } from './share.js';
 // What to tell the student when Claude could not answer.
 const aiTrouble = (e) => (['not_granted', 'sampling_disabled', 'not_declared', 'capability_disabled', 'capability_removed', 'images_unavailable'].includes(e?.code) ? 'Claude غير متاح في هذه الصفحة. اكتبها بنفسك.'
   : e?.code === 'rate_limited' ? 'وصلت حد الاستخدام الآن. جرّب بعد شوي.' : e?.code === 'image_rejected' ? 'ما قدرت أفتح هذه الصورة. جرّب صورة ثانية.' : 'ما ضبطت هذه المرة. جرّب مرة ثانية، أو اكتبها بنفسك.');
+const timesCount = (n) => count(n, 'مرة وحدة', 'مرتين', 'مرات', 'مرة');
 const span = (book, today) => Math.max(7, A.horizon(book, today));
 function Verdict({ res, before, today, extra }) {
   const days = M.forecast(res.book, today, span(res.book, today)); const top = A.peakOf(days);
@@ -22,7 +23,7 @@ function Verdict({ res, before, today, extra }) {
   const names = res.plan.dropped.map((id) => A.subjectOf(res.book, id)?.name).filter(Boolean);
   const lost = new Set(res.plan.unplaced.map((u) => u.lec)).size;
   return html`<div class=${`verdict ${lost ? 'crunch' : st}`} role="status"><b>${lost ? 'ما فيه مكان' : STATE_WORD[st]}</b><div>
-    <p>${lost ? `${lectures(lost)} ما لقيت لها يومًا قبل الاختبار.` : top ? `أثقل يوم ${relDay(top.date, today)}: ${top.lecs ? `${lectures(top.lecs)}، ` : ''}${duration(top.mins)}.` : 'ما فيه شي يتوزع.'}${before && top && before.mins !== top.mins ? ` كان ${duration(before.mins)}.` : ''}</p>
+    <p>${lost ? `${lectures(lost)} ما لقيت لها يومًا قبل الاختبار.` : top ? `أثقل يوم ${relDay(top.date, today)}: ${top.lecs ? `${lectures(top.lecs)}${A.others(top)}، ` : ''}${duration(top.mins)}.` : 'ما فيه شي يتوزع.'}${before && top && before.mins !== top.mins ? ` كان ${duration(before.mins)}.` : ''}</p>
     ${names.length > 0 && html`<p>شلت يوم المراجعة الفاضي قبل ${names.join(' و')} عشان يخف الضغط.</p>`}${extra}</div></div>`;
 }
 
@@ -271,6 +272,7 @@ function Subject({ id, at = null }) {
 function Task({ id = null, date = null }) {
   const app = useApp(); const { book, today } = app; const t = id ? book.tasks[id] : null;
   const [f, setF] = useState(() => (t ? { title: t.title, subj: t.subj, mins: t.mins, date: t.date, at: t.at, note: t.note } : { title: '', subj: '', mins: 30, date: date && date >= today ? date : today, at: null, note: '' }));
+  const [every, setEvery] = useState(0); const [asked, setAsked] = useState(null); const [all, setAll] = useState(false); // how often it comes, how many times, and whether an edit is for the whole series
   const [wrong, setWrong] = useState(false); const [other, setOther] = useState(false);
   if (id && (!t || t.x)) return null;
   const kind = t?.kind || 'own'; const made = kind === 'rev' || kind === 'fin'; const s = A.subjectOf(book, t ? t.subj : f.subj);
@@ -278,21 +280,30 @@ function Task({ id = null, date = null }) {
   const far = kind === 'lec' && s?.exam > today ? diff(today, s.exam) : Math.max(21, Math.min(90, A.horizon(book, today)));
   const days = M.forecast(book, today, Math.max(1, far)).filter((d) => !t?.from || d.date >= t.from);
   const subjects = M.subjectsOf(book); const spent = t ? spentOn(book, t.id) : 0;
+  const end = A.lastExam(book, today); const until = end > f.date ? Math.floor(diff(f.date, end) / (every || 1)) + (every === 7 ? 1 : 0) : every === 7 ? 8 : 14; // until the last exam, if there is one
+  const times = asked ?? Math.max(2, Math.min(every === 7 ? 30 : 60, until)); const dates = every ? A.repeatDates(f.date, every, times, book.prefs.off) : [];
   const save = () => {
     if (kind === 'own' && !f.title.trim()) { setWrong(true); document.getElementById('t-title').focus(); return; }
     const rec = t ? { ...t, ...f, title: M.clean(f.title) } : { id: M.uid(), kind: 'own', done: 0, doneOn: null, x: 0, ...f, title: M.clean(f.title) };
     if (made) { rec.title = ''; }
+    if (every || all) {
+      const also = every ? A.repeatTask(rec, every, times, book.prefs.off) : A.editSeries(book, t, rec); const r = A.replan(book, today, app.minute, { also }); const n = timesCount(also.length);
+      app.run(r.changes, { label: every ? 'إضافة مهمة متكررة' : 'تعديل المهام المتكررة', text: `${every ? 'أضفتها' : 'عدّلتها'} ${n}${r.moved ? '، ووزّعت محاضراتك حولها' : ''}` }); app.close(); return;
+    }
     const day = days.find((d) => d.date === rec.date); const moved = !t || t.date !== rec.date || t.mins !== rec.mins;
     const heavy = moved && day && day.cap && (day.mins + (t && t.date === rec.date ? rec.mins - t.mins : rec.mins)) / day.cap > 1.001;
     app.run([['tasks', rec]], { label: t ? 'تعديل المهمة' : 'إضافة مهمة', text: heavy ? `${t ? 'حفظتها' : 'أضفتها'}، بس ${relDay(rec.date, today)} صار فوق طاقتك` : t ? (moved ? `صارت ${relDay(rec.date, today)}` : 'حفظت التعديل') : `أضفتها ${relDay(rec.date, today)}` });
     app.close();
   };
   return html`<${Dialog} title=${t ? A.titleOf(book, t) : 'مهمة جديدة'} sub=${t && s ? `${s.name}${s.exam ? `، الاختبار ${longDate(s.exam)}` : ''}` : null} onClose=${app.close}
-    foot=${html`<${Btn} kind="go lg" icon="check" onClick=${save}>احفظ</${Btn}>${t && html`<${Btn} kind="soft" icon=${t.done ? 'undo-2' : 'check-check'} onClick=${() => { app.tick(t.id); app.close(); }}>${t.done ? 'ما خلصتها' : 'خلصتها'}</${Btn}>${!made && html`<${Btn} kind="danger" icon="trash-2" onClick=${() => { app.remove(t.id); app.close(); }}>احذف</${Btn}>`}`}`}>
+    foot=${html`<${Btn} kind="go lg" icon="check" onClick=${save}>احفظ</${Btn}>${t && html`<${Btn} kind="soft" icon=${t.done ? 'undo-2' : 'check-check'} onClick=${() => { app.tick(t.id); app.close(); }}>${t.done ? 'ما خلصتها' : 'خلصتها'}</${Btn}>${!made && html`<${Btn} kind="danger" icon="trash-2" onClick=${() => { if (all) { const l = A.seriesFrom(book, t); app.run(l.map((x) => ['tasks', { ...x, x: 1 }]), { label: 'حذف مهمة متكررة', text: `حذفتها ${timesCount(l.length)}` }); } else app.remove(t.id); app.close(); }}>احذف</${Btn}>`}`}`}>
+    ${t?.rep && !t.done && A.seriesFrom(book, t).length > 1 && html`<div class="field"><span class="lbl">تتكرر ${t.rep[0] === 'w' ? 'كل أسبوع' : 'كل يوم'}. تعديلك على وش؟</span><${Segment} label="التعديل على" value=${all} set=${setAll} options=${[[false, 'هذه فقط'], [true, 'هذه واللي بعدها']]} /></div>`}
     ${!made && html`<${Field} id="t-title" label=${kind === 'lec' ? 'اسم المحاضرة (اختياري)' : 'المهمة'} error=${wrong && !f.title.trim() ? 'اكتب اسم المهمة.' : ''}><input id="t-title" maxlength="180" value=${f.title} placeholder=${kind === 'lec' ? `المحاضرة ${t.n + 1}` : 'مثال: حل واجب الإحصاء'} onInput=${(e) => up({ title: e.target.value })} /></${Field}>`}
     ${kind === 'own' && subjects.length > 0 && html`<div class="field"><span class="lbl">المادة</span><div class="chips" role="group" aria-label="المادة"><button type="button" class="chip" aria-pressed=${!f.subj} onClick=${() => up({ subj: '' })}>بدون</button>${subjects.map((x) => html`<button key=${x.id} type="button" class="chip" aria-pressed=${f.subj === x.id} onClick=${() => up({ subj: x.id })}>${x.name}</button>`)}</div></div>`}
     ${t?.done ? html`<p class="muted">خلصتها ${relDay(t.doneOn || t.date, today)}${spent ? `، بعد ${duration(spent)} من التركيز` : ''}.</p>` : html`<div class="field"><span class="lbl">أي يوم؟${valid(f.date) ? ` ${longDate(f.date)}` : ''}</span><${DayStrip} days=${days} today=${today} value=${f.date} add=${t && t.date >= today ? 0 : f.mins} set=${(d) => up({ date: d })} />
       ${kind === 'own' && html`<button type="button" class="more" aria-expanded=${other} onClick=${() => setOther(!other)}><${Icon} name="chevron-down" size=${18} />تاريخ أبعد</button>${other && html`<input type="date" id="t-date" aria-label="تاريخ آخر" min=${today} value=${f.date} onInput=${(e) => { if (valid(e.target.value)) up({ date: e.target.value }); }} />`}`}</div>
+      ${!t && html`<div class="field"><span class="lbl">تتكرر؟</span><${Segment} label="تكرار المهمة" value=${every} set=${(v) => { setEvery(v); setAsked(null); }} options=${[[0, 'مرة وحدة'], [1, 'كل يوم'], [7, 'كل أسبوع']]} /></div>
+        ${every > 0 && html`<div class="field"><span class="lbl">كم مرة؟</span><${Stepper} label="كم مرة تتكرر" value=${times} set=${setAsked} min=${2} max=${every === 7 ? 52 : 120} /></div><p class="muted">آخر مرة ${longDate(dates[dates.length - 1])}${every === 1 && book.prefs.off.length && book.prefs.off.length < 7 ? '، ما عدا أيام راحتك' : ''}.</p>`}`}
       ${made && html`<p class="muted">هذه مراجعة أحطها لك تلقائيًا، ومكانها ممكن يتغير مع إعادة التوزيع.</p>`}`}
     <div class="draft-grid two"><div class="field"><span class="lbl">المدة</span><${Stepper} label="دقائق المهمة" value=${f.mins} set=${(mins) => up({ mins })} min=${5} max=${600} step=${5} unit="د" /></div>
       <${Field} id="t-at" label="الساعة (اختياري)"><input id="t-at" type="time" value=${f.at === null ? '' : clock(f.at)} onInput=${(e) => up({ at: parseClock(e.target.value) })} /></${Field}></div>

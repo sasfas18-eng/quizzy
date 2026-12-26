@@ -168,7 +168,7 @@ export function forecast(book, today, n = 7, minute = null) {
     const date = add(today, i);
     let cap = capacityOf(date, prefs);
     if (cap && exams.has(date)) cap = Math.round(cap * (1 - prefs.examDay));
-    return { date, cap, mins: 0, lecs: 0, tasks: 0, open: 0, doneMins: 0, exams: exams.get(date) || [], off: capacityOf(date, prefs) === 0 };
+    return { date, cap, mins: 0, lecs: 0, lecMins: 0, tasks: 0, open: 0, doneMins: 0, exams: exams.get(date) || [], off: capacityOf(date, prefs) === 0 };
   });
   const lecs = days.map(() => new Set());
   for (const t of tasksOf(book)) {
@@ -176,7 +176,7 @@ export function forecast(book, today, n = 7, minute = null) {
     if (i < 0 || i >= n) continue;
     const d = days[i];
     d.mins += t.mins; d.tasks++;
-    if (t.kind === 'lec') lecs[i].add(t.lec || t.id);
+    if (t.kind === 'lec') { lecs[i].add(t.lec || t.id); d.lecMins += t.mins; }
     if (t.done) d.doneMins += t.mins; else d.open++;
   }
   days.forEach((d, i) => { d.lecs = lecs[i].size; d.ratio = d.mins / (d.cap || REST_ROOM); });
@@ -290,6 +290,7 @@ export function cleanRecord(kind, id, r) {
     if (!valid(r.date)) return null;
     const t = { ...base, kind: ['lec', 'rev', 'fin', 'own'].includes(r.kind) ? r.kind : 'own', subj: str(r.subj, 90), title: str(r.title, 180), date: r.date, mins: int(r.mins, 1, 600, 30), done: r.done ? int(r.done, 0, 9e15, 1) : 0, doneOn: valid(r.doneOn) ? r.doneOn : r.done ? r.date : null, note: str(r.note, 4000), at: r.at === null || r.at === undefined ? null : int(r.at, 0, 1439, null) };
     if (t.kind === 'lec') Object.assign(t, { lec: str(r.lec, 90) || id, n: int(r.n, 0, 1e5, 0), o: int(r.o, 0, 6000, 0), t: r.t ? int(r.t, 1, 6000, null) : null, from: valid(r.from) ? r.from : null, ...(r.again ? { again: 1 } : {}) });
+    if (t.kind === 'own' && /^[wd]./.test(r.rep || '')) t.rep = str(r.rep, 40); // one of a series: weekly or daily
     if (t.kind === 'rev') t.refs = Array.isArray(r.refs) ? r.refs.slice(0, 60).filter((x) => x && typeof x.lec === 'string').map((x) => ({ lec: x.lec.slice(0, 90), stage: int(x.stage, 0, 9, 0) })) : [];
     if (r.pos !== undefined && r.pos !== null) t.pos = int(r.pos, -1e6, 1e6, 0);
     return t;
