@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { add, studyNow } from '../js/dates.js';
 import * as M from '../js/model.js';
 import * as A from '../js/actions.js';
-import { sessionOf } from '../js/timer.js';
+import { dayNow, newTimer, pause, sessionOf } from '../js/timer.js';
 import { clearExample, exampleChanges, hasExample } from '../js/example.js';
 import { makePlan } from '../js/planner.js';
 
@@ -131,4 +131,16 @@ test('a small task on a rest day, or work finished late at night, raises no alar
   assert.equal(night.news.mood, 'done', 'today is finished, and nothing ahead is a crunch');
   assert.ok(night.wait.days > 1, `there is time to wait: ${night.wait.days}`);
   assert.ok(night.next.plan.peak < 1);
+});
+
+test('a focus session that runs past 4 am keeps its day open, and is counted for it', () => {
+  const at = (h, m) => +new Date(2026, 11, 27, h, m); const b = { ...M.emptyBook(), prefs: { ...M.PREFS, newDay: 240 } };
+  const t = newTimer(b, 'focus', at(3, 50), { length: 25 });
+  assert.deepEqual(dayNow(b.prefs, t, at(3, 55)), { today: '2026-12-26', minute: 1675 });
+  assert.deepEqual(dayNow(b.prefs, t, at(4, 5)), { today: '2026-12-26', minute: 1685 }, 'still the same night');
+  assert.deepEqual(dayNow(b.prefs, t, at(4, 15)), { today: '2026-12-27', minute: 255 }, 'over: the new day begins');
+  assert.equal(sessionOf(t, at(4, 16), { newDay: 240 }).date, '2026-12-26');
+  assert.deepEqual(dayNow(b.prefs, pause(t, at(3, 58)), at(4, 5)), { today: '2026-12-27', minute: 245 }, 'a paused one holds nothing');
+  assert.deepEqual(dayNow(b.prefs, newTimer(b, 'short', at(3, 58)), at(4, 1)), { today: '2026-12-27', minute: 241 }, 'nor does a break');
+  assert.deepEqual(dayNow(b.prefs, null, at(4, 1)), { today: '2026-12-27', minute: 241 });
 });

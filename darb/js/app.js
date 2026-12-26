@@ -3,10 +3,10 @@ import { html, render, useCallback, useEffect, useErrorBoundary, useRef, useStat
 import { App, Btn, Empty, Icon, IconBtn, Toasts, useDark, useNow } from './ui.js';
 import { Hoopoe, Mark } from './art.js';
 import { createStore } from './store.js';
-import { studyNow, duration, relDay } from './dates.js';
+import { duration, relDay } from './dates.js';
 import { catchUp, dropTask, glance, momentOf, nextAhead, outlook, peakOf, replan, subjectOf, titleOf, toggleLecture, toggleTask, horizon } from './actions.js';
 import { KINDS, forecast } from './model.js';
-import { KEEP_FROM, MODES, isOn, isOver, leftOf, newTimer, nextBreak, pause, resume, running, sessionOf } from './timer.js';
+import { KEEP_FROM, MODES, dayNow, isOn, isOver, leftOf, newTimer, nextBreak, pause, resume, running, sessionOf } from './timer.js';
 import { chime, playSound, setVolume, stopSound, wake } from './audio.js';
 import { Today, FocusView, WAIT, clockFace } from './today.js';
 import { Path } from './path.js';
@@ -31,7 +31,7 @@ const SYNC = {
 
 function Root() {
   const [, redraw] = useState(0);
-  const [clock, setClock] = useState(() => studyNow(store.book.prefs.newDay));
+  const [clock, setClock] = useState(() => dayNow(store.book.prefs, store.book.timer));
   const [route, setRoute] = useState(readRoute);
   const [dialog, setDialog] = useState(null);
   const [toasts, setToasts] = useState([]);
@@ -44,13 +44,13 @@ function Root() {
 
   useEffect(() => { const again = () => redraw((n) => n + 1); again(); return store.subscribe(again); }, []); // and whatever changed before this ran
   useEffect(() => {
-    const tick = () => { const n = studyNow(book.prefs.newDay); setClock((c) => (c.today === n.today && Math.abs(c.minute - n.minute) < 5 ? c : n)); };
+    const tick = () => { const n = dayNow(store.book.prefs, store.book.timer); setClock((c) => (c.today === n.today && Math.abs(c.minute - n.minute) < 5 ? c : n)); };
     tick();
     const id = setInterval(tick, 20000);
     const seen = () => { if (!document.hidden) tick(); };
     document.addEventListener('visibilitychange', seen);
     return () => { clearInterval(id); document.removeEventListener('visibilitychange', seen); };
-  }, [book.prefs.newDay]);
+  }, [book.prefs.newDay, book.timer?.until]);
   useEffect(() => {
     const on = () => { setRoute(readRoute()); scrollTo(0, 0); };
     addEventListener('hashchange', on);
