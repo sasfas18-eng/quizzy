@@ -2,7 +2,7 @@
 import { html, useRef, useState } from './vendor/htm-preact.js';
 import { Btn, Empty, Icon, LoadBars, STATE_WORD, Tag, Woven, capWords, loadWords, useApp } from './ui.js';
 import { Gate, Hoopoe, Oasis, calmMotion } from './art.js';
-import { clock, dayMonth, daysCount, diff, duration, lectures, longDate, relDay } from './dates.js';
+import { dayMonth, daysCount, diff, duration, hourWords, lectures, longDate, relDay } from './dates.js';
 import { partOf, reviewed, state, subjectOf, titleOf } from './actions.js';
 import { subjectProgress, subjectsOf, tasksOn } from './model.js';
 
@@ -29,7 +29,7 @@ function Day({ d, i, last }) {
     <div class="rail"><${Track} i=${i} last=${last} /><span class="node" style=${{ insetInlineStart: `${88 - BEND[i % 2] - 30}px` }}>${d.exams.length ? html`<${Gate} size=${62} open=${d.date === today} />` : rest ? html`<${Oasis} size=${54} />` : html`<i class=${`post ${st}`}>${+d.date.slice(8)}</i>`}</span></div>
     <div class="road-body">
       <div class="road-head"><div><h3>${d.exams.length ? `اختبار ${d.exams.map((s) => s.name).join(' و')}` : relDay(d.date, today)}</h3>
-        <p>${[d.exams.length ? longDate(d.date) : diff(today, d.date) < 7 ? dayMonth(d.date) : '', d.exams.length && d.exams[0].examAt !== null ? `الساعة ${clock(d.exams[0].examAt)}` : '', d.mins ? loadWords(d) : ''].filter(Boolean).join('، ')}</p></div>
+        <p>${[d.exams.length ? longDate(d.date) : diff(today, d.date) < 7 ? dayMonth(d.date) : '', d.exams.length && d.exams[0].examAt !== null ? `الساعة ${hourWords(d.exams[0].examAt)}` : '', d.mins ? loadWords(d) : ''].filter(Boolean).join('، ')}</p></div>
         ${d.mins > 0 && st !== 'calm' && html`<span class=${`state ${st}`}>${STATE_WORD[st]}</span>`}
         ${!d.exams.length && (skipped || !d.off) && html`<button type="button" class="rest-btn" aria-label=${`${skipped ? 'افتح' : 'خلّ'} ${relDay(d.date, today)} ${skipped ? 'للمذاكرة' : 'راحة'}`} title=${skipped ? 'افتح اليوم' : 'خلّه راحة'} onClick=${() => app.restDay(d.date, !skipped)}><${Icon} name=${skipped ? 'undo-2' : 'tent-tree'} size=${19} /><span>${skipped ? 'افتح اليوم' : 'خلّه راحة'}</span></button>`}
       </div>
@@ -54,7 +54,7 @@ export function Path() {
     return html`<div class="page-head"><h1>الدرب</h1></div><${Empty} art=${html`<${Hoopoe} size=${132} />`} level="h2" title="ما فيه درب للحين" act=${html`<div class="acts"><${Btn} kind="go lg" icon="route" onClick=${() => app.open('builder')}>وزّع محاضراتي</${Btn}></div>`}>اكتب موادك ومواعيد اختباراتها وعدد محاضراتها. أوزّعها كلها مع بعض، بحيث ما يصير فيه يوم زنقة.</${Empty}>`;
   }
   return html`<div class="page-head"><div><h1>الدرب</h1><p>${ahead.length ? `${daysCount(diff(today, ahead[ahead.length - 1].exam))} إلى آخر بوابة` : 'خلصت كل البوابات'}</p></div>
-      <div class="acts"><${Btn} kind="pri" icon="plus" onClick=${() => app.open('builder')}>أضف مادة</${Btn}><${Btn} kind="soft" icon="sliders-horizontal" onClick=${() => app.open('days')}>أيامي وطاقتي</${Btn}><${Btn} kind="soft" icon="refresh-cw" onClick=${() => app.open('preview')}>أعد التوزيع</${Btn}></div></div>
+      <div class="acts"><${Btn} kind="pri" icon="plus" onClick=${() => app.open('builder')}>أضف مادة</${Btn}><${Btn} kind="soft" icon="sliders-horizontal" onClick=${() => app.open('days')}>أيامي وطاقتي</${Btn}><${Btn} kind="soft" icon="refresh-cw" onClick=${() => app.open('preview')}>أعد التوزيع</${Btn}><${Btn} kind="soft" icon="copy" onClick=${() => app.open('copy')}>انسخ الجدول</${Btn}></div></div>
     <ul class="subjects">${ahead.map((s) => {
       const p = subjectProgress(book, s.id); const r = room.get(s.id); const n = diff(today, s.exam);
       return html`<li key=${s.id} class=${`subject t${s.tone}`}><button type="button" onClick=${() => app.open('builder', { edit: s.id })}>

@@ -2,7 +2,8 @@
 import { html, useEffect, useRef, useState } from './vendor/htm-preact.js';
 import { Btn, Empty, Icon, IconBtn, STATE_WORD, Segment, Tag, Woven, useApp, useDark, useHold, useNow } from './ui.js';
 import { Crest, Gate, Khuzama, Oasis, TREES, Tree, calmMotion } from './art.js';
-import { add, clock, count, dayMonth, dayName, daysCount, diff, duration, hijri, longDate, relDay } from './dates.js';
+import { add, count, dayMonth, dayName, daysCount, diff, duration, hijri, hourWords, longDate, relDay } from './dates.js';
+import { prayerWalls, prayers } from './prayers.js';
 import { partOf, state, subjectOf, timeline, titleOf } from './actions.js';
 import { live, subjectsOf, tasksOn } from './model.js';
 import { MODES, isOn, leftOf, minutesOn, running, spentOn } from './timer.js';
@@ -25,7 +26,7 @@ export function Station({ t, at = null, late = false }) {
     <button type="button" class="stone" aria-pressed=${!!t.done} aria-label=${`${t.done ? 'ألغِ إنجاز' : 'خلصت'}: ${title}`} onClick=${() => app.tick(t.id)}>${t.done ? html`<${Icon} name="check" size=${20} />` : mark ? html`<${Icon} name=${mark} size=${17} />` : t.kind === 'lec' ? html`<b>${t.n + 1}</b>` : ''}</button>
     <button type="button" class="station-main" onClick=${() => app.open('task', { id: t.id })}>
       <strong>${title}</strong>
-      <span class="meta">${at !== null && !t.done && html`<b class="at">${clock(at)}</b>`}${s && html`<${Tag} s=${s} />`}<span>${duration(t.mins)}</span>${part && html`<span>${part}</span>`}${late && html`<span class="was">كانت ${relDay(t.date, today)}</span>`}${spent > 0 && html`<span>ذاكرت ${duration(spent)}</span>`}${t.note && html`<${Icon} name="notebook-pen" size=${15} />`}</span>
+      <span class="meta">${at !== null && !t.done && html`<b class="at">${hourWords(at)}</b>`}${s && html`<${Tag} s=${s} />`}<span>${duration(t.mins)}</span>${part && html`<span>${part}</span>`}${late && html`<span class="was">كانت ${relDay(t.date, today)}</span>`}${spent > 0 && html`<span>ذاكرت ${duration(spent)}</span>`}${t.note && html`<${Icon} name="notebook-pen" size=${15} />`}</span>
     </button>
     ${!t.done && html`<${IconBtn} icon=${on && running(book.timer) ? 'pause' : 'play'} kind="go" label=${on ? (running(book.timer) ? 'إيقاف مؤقت' : 'كمّل التركيز') : `ابدأ التركيز على ${title}`} onClick=${() => (on ? app.toggle() : app.start('focus', t))} />`}
   </li>`;
@@ -37,8 +38,13 @@ export function DayStations({ date, head = true }) {
   const open = tasks.filter((t) => !t.done); const done = tasks.filter((t) => t.done);
   const info = look.all[diff(today, date)] || null;
   const exams = subjectsOf(book).filter((s) => s.exam === date);
-  const times = book.prefs.times && date >= today ? new Map(timeline(open, book.prefs, date === today ? Math.ceil(app.minute / 5) * 5 : null).map((x) => [x.t.id, x.at])) : null;
+  const times = book.prefs.times && date >= today ? new Map(timeline(open, book.prefs, date === today ? Math.ceil(app.minute / 5) * 5 : null, prayerWalls(book.prefs.city, date)).map((x) => [x.t.id, x.at])) : null;
   if (times) open.sort((a, b) => (times.get(a.id) ?? 9999) - (times.get(b.id) ?? 9999));
+  // With times shown, the prayers stand between the stations they part.
+  const timed = times ? open.filter((t) => times.get(t.id) !== null && times.get(t.id) !== undefined) : [];
+  const calls = timed.length ? prayers(book.prefs.city, date).filter(([, at]) => at >= times.get(timed[0].id) - 40 && at <= times.get(timed[timed.length - 1].id) + timed[timed.length - 1].mins + 10) : [];
+  const rows = [...open.map((t) => ({ t, at: times ? times.get(t.id) ?? 9999 : 0 })), ...calls.map(([name, at]) => ({ name, at }))];
+  if (calls.length) rows.sort((a, b) => a.at - b.at);
   const total = tasks.reduce((m, t) => m + t.mins, 0); const got = done.reduce((m, t) => m + t.mins, 0);
   const late = date === today ? look.late : [];
   return html`<section class="day-list" aria-labelledby="day-h">
@@ -49,8 +55,8 @@ export function DayStations({ date, head = true }) {
     ${late.length > 0 && html`<div class="late"><div class="late-head"><h3>فاتتك من قبل</h3><${Btn} kind="soft" icon="split" onClick=${app.catchUp}>وزّعها على أيامي</${Btn}></div>
       <p>إذا خلصت شيئًا منها ونسيت تأشّره، أشّره الآن قبل التوزيع.</p>
       <ul class="stations">${late.slice(0, 12).map((t) => html`<${Station} key=${t.id} t=${t} late />`)}</ul>${late.length > 12 && html`<p>و${late.length - 12} غيرها.</p>`}</div>`}
-    <ul class="stations">${open.map((t) => html`<${Station} key=${t.id} t=${t} at=${times ? times.get(t.id) : t.at} />`)}${done.map((t) => html`<${Station} key=${t.id} t=${t} />`)}</ul>
-    ${exams.map((s) => html`<div key=${s.id} class="end gate-end"><${Gate} size=${64} open /><div><h3>اختبار ${s.name}</h3><p>${s.examAt !== null ? `الساعة ${clock(s.examAt)}` : 'بوابة اليوم'}</p></div></div>`)}
+    <ul class="stations">${rows.map(({ t, name, at }) => (t ? html`<${Station} key=${t.id} t=${t} at=${times ? times.get(t.id) ?? null : t.at} />` : html`<li key=${name} class="call"><span>${name}</span><b>${hourWords(at)}</b></li>`))}${done.map((t) => html`<${Station} key=${t.id} t=${t} />`)}</ul>
+    ${exams.map((s) => html`<div key=${s.id} class="end gate-end"><${Gate} size=${64} open /><div><h3>اختبار ${s.name}</h3><p>${s.examAt !== null ? `الساعة ${hourWords(s.examAt)}` : 'بوابة اليوم'}</p></div></div>`)}
     ${tasks.length > 0 && !open.length && !exams.length && html`<div class="end"><${Oasis} size=${60} /><div><h3>وصلت الواحة</h3><p>${date === today ? 'خلصت كل محطات اليوم. ارتاح.' : 'هذا اليوم خالص.'}</p></div>${date === today && look.news.act?.[0] === 'ahead' && html`<${Btn} kind="soft" icon="plus" onClick=${app.ahead}>خذ محطة زيادة</${Btn}>`}</div>`}
     ${!tasks.length && !late.length && !exams.length && html`<${Empty} art=${html`<${Oasis} size=${88} />`} title=${info?.off ? 'يوم راحة' : 'ما فيه محطات'} act=${html`<div class="acts">${subjectsOf(book).some((s) => s.exam) ? '' : html`<${Btn} kind="pri" icon="route" onClick=${() => app.open('builder')}>وزّع محاضراتي</${Btn}>`}<${Btn} kind="soft" icon="plus" onClick=${() => app.open('task', { date })}>أضف مهمة</${Btn}></div>`}>${date === today ? 'يومك فاضي. أضف مهمة، أو وزّع محاضراتك على أيامك.' : 'تقدر تنقل له محطة من يوم مزدحم.'}</${Empty}>`}
   </section>`;

@@ -2,6 +2,7 @@
 // Two copies of a book can always be merged: the newer record wins. No conflict question is needed.
 import { add, diff, dow, iso, num, valid, minuteOfDay } from './dates.js';
 import { makePlan, capacityOf, DEFAULTS } from './planner.js';
+import { CITIES } from './prayers.js';
 
 export const KINDS = ['subjects', 'tasks', 'sessions', 'cards', 'skips'];
 export const TONES = 8;
@@ -9,7 +10,7 @@ export const PREFS = {
   name: 'سعد', focus: 25, short: 5, long: 15, goal: 120, tree: 0, chime: true, autoBreak: false,
   cap: [...DEFAULTS.cap], off: [], examDay: 0.5, pace: 'light', split: 90, spaced: true,
   buffer: 1, final: 60, dayStart: 17 * 60, dayEnd: 23 * 60 + 30, pause: 10, times: false,
-  mode: 'auto', scene: 'lake', autoCatch: false, newDay: 240, u: 0,
+  mode: 'auto', scene: 'lake', autoCatch: false, newDay: 240, city: '', u: 0,
 };
 export const emptyBook = () => ({
   v: 1, prefs: { ...PREFS, cap: [...PREFS.cap], off: [] }, timer: null,
@@ -273,6 +274,7 @@ export function cleanPrefs(p) {
   o.off = Array.isArray(p.off) ? [...new Set(p.off.map((d) => int(d, 0, 6, 0)))].slice(0, 6) : [];
   if (Number.isFinite(+p.examDay)) o.examDay = Math.min(1, Math.max(0, +p.examDay));
   if (['light', 'early'].includes(p.pace)) o.pace = p.pace;
+  if (CITIES.some((c) => c[0] === p.city)) o.city = p.city;
   if (['auto', 'day', 'night'].includes(p.mode)) o.mode = p.mode;
   if (['lake', 'night', 'khuzama'].includes(p.scene)) o.scene = p.scene;
   return o;

@@ -124,6 +124,8 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;bor
 .station-main strong{font-weight:650;font-size:1.06rem;line-height:1.45;overflow-wrap:anywhere}
 .station.done strong{color:var(--muted);font-weight:500}
 .meta{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;color:var(--muted);font-size:.9375rem}.meta .at{color:var(--ink)}.was{color:var(--crunch)}
+.call{display:flex;align-items:center;gap:10px;margin-inline-start:58px;padding:4px 0;color:var(--muted);font-size:.9375rem}.call b{font-weight:600}.call:after{content:"";flex:1;border-top:1.5px dotted var(--line)}
+.plan-text{line-height:1.7}.week-pic{color-scheme:light}.week-pic svg{display:block;width:min(100%,420px);height:auto;margin-inline:auto;border-radius:var(--r)}
 .station.on{background:var(--apricot-soft);border-radius:18px;padding-inline:10px;margin-inline:-10px}
 .station.on:before{display:none}
 .end{display:flex;align-items:center;gap:16px;padding:18px;border-radius:var(--r);background:var(--field)}.end h3{font-size:1.15rem}.end p{color:var(--muted)}.end .btn{margin-inline-start:auto}

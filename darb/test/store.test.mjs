@@ -8,7 +8,7 @@ function server() {
   const deep = (a, b) => { for (const [k, v] of Object.entries(b)) a[k] = v && typeof v === 'object' && !Array.isArray(v) && a[k] && typeof a[k] === 'object' && !Array.isArray(a[k]) ? deep(a[k], v) : clone(v); return a; };
   const snap = () => ({ metadata: { fromCache: false }, docs: [...docs].map(([id, d]) => ({ id, exists: true, data: () => clone(d) })) });
   const send = () => { for (const l of listeners) queueMicrotask(() => l(snap())); };
-  const guard = (body) => { if (state.down) throw Object.assign(new Error('down'), { code: 'unavailable' }); if (JSON.stringify(body).includes('undefined')) throw new Error('undefined'); state.writes++; };
+  const guard = (body) => { if (state.closed || (state.max && JSON.stringify(body).length > state.max)) throw Object.assign(new Error('refused'), { code: 'invalid_argument' }); if (state.down) throw Object.assign(new Error('down'), { code: 'unavailable' }); if (JSON.stringify(body).includes('undefined')) throw new Error('undefined'); state.writes++; };
   const col = {
     doc: (id) => ({
       async set(b) { guard(b); docs.set(id, clone(b)); send(); },
@@ -87,4 +87,31 @@ test('a record always lives in the same document, and records spread out', () =>
   assert.equal(shardOf('tasks', 'abc'), shardOf('tasks', 'abc'));
   const used = new Set(Array.from({ length: 400 }, (_, i) => shardOf('tasks', `A:${i}`)));
   assert.equal(used.size, 16);
+});
+
+test('one document the account refuses does not stop the others', async () => {
+  const s = server(); s.state.max = 3000;
+  const a = createStore({ use: s.use, schedule: fast }); await a.connect(); await wait();
+  a.apply([task('big', { note: 'ن'.repeat(3500) }), task('b'), task('c'), ['subjects', { id: 's1', name: 'التشريح', exam: '2027-02-01' }]]); await wait(30);
+  assert.equal(a.status, 'full');
+  assert.ok(s.docs.get('subjects').items.s1 && s.docs.get(shardOf('tasks', 'b')).items.b);
+  a.apply([task('big', { note: 'قصيرة' })]); await wait(30);
+  assert.equal(a.status, 'synced', 'goes up once it is small enough');
+  assert.equal(s.docs.get(shardOf('tasks', 'big')).items.big.note, 'قصيرة');
+});
+
+test('a document removed from the account behind our back is written again whole', async () => {
+  const s = server();
+  const a = createStore({ use: s.use, schedule: fast }); await a.connect(); await wait();
+  a.apply([task('a')]); await wait(20);
+  s.docs.delete(shardOf('tasks', 'a'));
+  a.apply([task('a', { title: 'بعد' })]); await wait(20);
+  assert.equal(a.status, 'synced'); assert.equal(s.docs.get(shardOf('tasks', 'a')).items.a.title, 'بعد');
+});
+
+test('someone who may only look keeps their own copy on the device', async () => {
+  const s = server(); s.state.closed = true;
+  const a = createStore({ use: s.use, schedule: fast }); await a.connect(); await wait();
+  a.apply([task('a')]); await wait(20);
+  assert.equal(a.status, 'device'); assert.ok(a.book.tasks.a);
 });

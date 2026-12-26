@@ -28,6 +28,7 @@ export function createStore({ now = Date.now, schedule = setTimeout, use = null 
   let col = null;
   let heard = false; // the account's own copy has been read at least once
   const exists = new Set();
+  let wrote = false; // the account has taken at least one change from this page
   const dirty = new Map(); // document id -> Set of record ids, or true for prefs and timer
   const subs = new Set();
   let undo = [];
@@ -127,26 +128,31 @@ export function createStore({ now = Date.now, schedule = setTimeout, use = null 
     if (!dirty.size) { setStatus('synced'); return; }
     busy = true;
     setStatus('saving');
+    const refused = new Map(); // documents the account will not take as they are, such as one that has grown too big
     try {
       while (dirty.size && col) {
         const [doc, ids] = dirty.entries().next().value;
         dirty.delete(doc);
         try {
           // `update` merges record by record, so another device's records in the same document stay.
-          if (exists.has(doc)) await col.doc(doc).update(patchFor(doc, ids));
+          if (exists.has(doc)) await col.doc(doc).update(patchFor(doc, ids)).catch((e) => { if (e?.code !== 'invalid_argument') throw e; return col.doc(doc).set(payload(doc)); });
           else { await col.doc(doc).set(payload(doc)); exists.add(doc); }
+          wrote = true;
         } catch (e) {
+          if (e?.code === 'invalid_argument') { refused.set(doc, ids); continue; }
           const again = dirty.get(doc);
           dirty.set(doc, ids === true || again === true ? true : new Set([...ids, ...(again || [])]));
           throw e;
         }
       }
       retry = 0;
-      setStatus('synced');
+      for (const [doc, ids] of refused) if (!dirty.has(doc)) dirty.set(doc, ids); // tried again with the next change
+      if (refused.size && !wrote) { col = null; setStatus('device'); } else setStatus(refused.size ? 'full' : 'synced'); // nothing taken at all: this person may only look
     } catch (e) {
+      for (const [doc, ids] of refused) if (!dirty.has(doc)) dirty.set(doc, ids);
       const code = e?.code;
       if (code === 'quota_exceeded') setStatus('full');
-      else if (['revoked', 'not_granted', 'capability_disabled', 'capability_removed', 'invalid_argument'].includes(code)) { col = null; setStatus('device'); } else {
+      else if (['revoked', 'not_granted', 'capability_disabled', 'capability_removed'].includes(code)) { col = null; setStatus('device'); } else {
         setStatus('offline');
         retry = Math.min(retry + 1, 6);
         push(1500 * 2 ** retry);

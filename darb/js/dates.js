@@ -19,6 +19,8 @@ export function studyNow(newDay = 0, d = new Date()) {
   return m < newDay ? { today: add(iso(d), -1), minute: m + 1440 } : { today: iso(d), minute: m };
 }
 export const clock = (m) => `${p2(Math.floor(m / 60) % 24)}:${p2(m % 60)}`;
+// How people here say it: 5:30 م
+export const hourWords = (m) => `${Math.floor(m / 60) % 12 || 12}:${p2(m % 60)} ${Math.floor(m / 60) % 24 < 12 ? 'ص' : 'م'}`;
 export const parseClock = (s) => (/^\d\d:\d\d$/.test(s || '') ? +s.slice(0, 2) * 60 + +s.slice(3) : null);
 
 export const DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];

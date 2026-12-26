@@ -9,7 +9,7 @@ export async function saveFile(filename, data, type = 'application/json') {
     if (!dl) return 'none';
     try { await dl.save({ filename, data }); return 'ok'; } catch (e) { return e?.code === 'declined' ? 'cancelled' : e?.code === 'host_unavailable' ? 'browser' : 'failed'; }
   }
-  const url = URL.createObjectURL(new Blob([data], { type: `${type};charset=utf-8` }));
+  const url = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type: `${type};charset=utf-8` }));
   const a = document.createElement('a'); a.href = url; a.download = filename; a.click(); setTimeout(() => URL.revokeObjectURL(url), 4000);
   return 'ok';
 }

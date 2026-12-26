@@ -37,7 +37,7 @@ export function Stats() {
     const r = replan(book, today, minute, { also });
     app.run(r.changes, { label: 'تحديث مدة المحاضرات', text: `صارت محاضرات ${subjectOf(book, p.subj).name} ${p.real} د، ووزّعتها من جديد` });
   };
-  return html`<div class="page-head"><div><h1>إحصائياتي</h1><p>${s.all ? `ذاكرت ${duration(s.all)} من يوم بدأت` : 'تبدأ الأرقام مع أول جلسة تركيز'}</p></div></div>
+  return html`<div class="page-head"><div><h1>إحصائياتي</h1><p>${s.all ? `ذاكرت ${duration(s.all)} من يوم بدأت` : 'تبدأ الأرقام مع أول جلسة تركيز'}</p></div>${s.all > 0 && html`<div class="acts"><${Btn} kind="soft" icon="image" onClick=${() => app.open('week')}>صورة أسبوعي</${Btn}></div>`}</div>
     ${pace.map((p) => html`<section key=${p.subj} class="pace"><${Icon} name="lightbulb" size=${24} /><div><h2>${subjectOf(book, p.subj).name} تاخذ منك ${p.real} د للمحاضرة</h2><p>مخططها ${p.usual} د. هذا متوسط آخر ${lectures(p.from)} خلصتها بالمؤقت.</p></div><${Btn} kind="pri" onClick=${() => applyPace(p)}>حدّث الباقي (${p.left})</${Btn}></section>`)}
     <div class="stat-grid">
       <section class="panel wide"><div class="sec-head"><div><h2>هذا الأسبوع</h2><p><b class="big-n">${duration(s.now)}</b>${s.before > 0 && html` <span class=${delta >= 0 ? 'up' : 'down'}>${delta >= 0 ? 'أكثر' : 'أقل'} بـ ${duration(Math.abs(delta))} من الأسبوع الماضي</span>`}</p></div></div>

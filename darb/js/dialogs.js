@@ -2,13 +2,15 @@
 import { html, useEffect, useMemo, useRef, useState } from './vendor/htm-preact.js';
 import { Btn, CapEditor, DayStrip, Dialog, Field, Icon, IconBtn, LoadBars, STATE_WORD, Segment, Stepper, Switch, Tag, capWords, useApp } from './ui.js';
 import { Hoopoe, TREES, Tree } from './art.js';
-import { DAYS, clock, diff, duration, lectures, longDate, parseClock, relDay, valid, cardsCount, sessionsCount, tasksCount } from './dates.js';
+import { DAYS, clock, diff, duration, hourWords, lectures, longDate, parseClock, relDay, valid, cardsCount, sessionsCount, tasksCount } from './dates.js';
 import * as A from './actions.js';
 import * as M from './model.js';
 import { remedies } from './planner.js';
 import { isOn, spentOn } from './timer.js';
 import { helper, readFile, readyToSave, saveFile } from './files.js';
 import { clearExample, hasExample } from './example.js';
+import { CITIES } from './prayers.js';
+import { WeekCard, picture, weekOf } from './share.js';
 
 // What to tell the student when Claude could not answer.
 const aiTrouble = (e) => (['not_granted', 'sampling_disabled', 'not_declared', 'capability_disabled', 'capability_removed', 'images_unavailable'].includes(e?.code) ? 'Claude غير متاح في هذه الصفحة. اكتبها بنفسك.'
@@ -37,7 +39,7 @@ function Draft({ d, set, drop, today, only, wrong }) {
       <div class="field"><span class="lbl">عدد المحاضرات</span><${Stepper} label="عدد المحاضرات" value=${d.count} set=${(count) => up({ count, touched: true })} min=${d.id ? Math.max(1, d.done) : 1} max=${300} /></div>
       <div class="field"><span class="lbl">وقت المحاضرة</span><${Stepper} label="دقائق المحاضرة" value=${d.mins} set=${(mins) => up({ mins })} min=${5} max=${600} step=${5} unit="د" /></div>
     </div>
-    <button type="button" class="more" aria-expanded=${more} onClick=${() => setMore(!more)}><${Icon} name="chevron-down" size=${18} />${d.examAt !== null ? `الساعة ${clock(d.examAt)}` : 'الساعة'}${d.id ? '، وأسماء محاضرات جديدة' : '، أسماء المحاضرات، واللي خلصته منها'}</button>
+    <button type="button" class="more" aria-expanded=${more} onClick=${() => setMore(!more)}><${Icon} name="chevron-down" size=${18} />${d.examAt !== null ? `الساعة ${hourWords(d.examAt)}` : 'الساعة'}${d.id ? '، وأسماء محاضرات جديدة' : '، أسماء المحاضرات، واللي خلصته منها'}</button>
     ${more && html`<div class="draft-more">
       <${Field} id=${`${id}-at`} label="ساعة الاختبار (اختياري)"><input id=${`${id}-at`} type="time" value=${d.examAt === null ? '' : clock(d.examAt)} onInput=${(e) => up({ examAt: parseClock(e.target.value) })} /></${Field}>
       <${Field} id=${`${id}-titles`} label=${d.id ? 'أضف محاضرات بأسمائها' : 'أسماء المحاضرات (اختياري)'} hint="كل محاضرة بسطر. لو مدتها مختلفة اكتبها بعد خط: القلب | 60"><textarea id=${`${id}-titles`} rows="4" value=${d.titles} onInput=${(e) => { const titles = e.target.value; const n = A.parseTitles(titles, d.mins).length; up({ titles, count: d.id || !n ? d.count : d.touched ? Math.max(n, d.count) : n }); }}></textarea></${Field}>
@@ -108,7 +110,7 @@ function Builder({ edit = null }) {
 // ---- days and capacity --------------------------------------------------------------------------
 function Days() {
   const app = useApp(); const { book, today, minute } = app;
-  const [f, setF] = useState(() => { const { cap, off, buffer, pace, spaced, examDay, dayStart, dayEnd, pause, split } = book.prefs; return { cap, off, buffer, pace, spaced, examDay, dayStart, dayEnd, pause, split }; });
+  const [f, setF] = useState(() => { const { cap, off, buffer, pace, spaced, examDay, dayStart, dayEnd, pause, split, city } = book.prefs; return { cap, off, buffer, pace, spaced, examDay, dayStart, dayEnd, pause, split, city }; });
   const [skips, setSkips] = useState(() => M.skipsOf(book).filter((d) => d >= today).sort()); const [day, setDay] = useState('');
   const was = M.skipsOf(book);
   const also = [...skips.filter((d) => !was.includes(d)).map((d) => ['skips', { id: d, x: 0 }]), ...was.filter((d) => d >= today && !skips.includes(d)).map((d) => ['skips', { id: d, x: 1 }])];
@@ -124,6 +126,7 @@ function Days() {
       <div class="field"><span class="lbl">أيام فاضية للمراجعة قبل كل اختبار</span><${Stepper} label="أيام المراجعة قبل الاختبار" value=${f.buffer} set=${(buffer) => up({ buffer })} min=${0} max=${5} /></div>
       <${Switch} id="spaced" label="مراجعات قصيرة تلقائية" hint="بعد يومين وبعد أسبوع من كل محاضرة، في الوقت الفاضي فقط" on=${f.spaced} set=${(spaced) => up({ spaced })} />
       <div class="draft-grid"><${Field} id="ds" label="تبدأ المذاكرة"><input id="ds" type="time" value=${clock(f.dayStart)} onInput=${(e) => { const v = parseClock(e.target.value); if (v !== null) up({ dayStart: v }); }} /></${Field}><${Field} id="de" label="تنام"><input id="de" type="time" value=${clock(f.dayEnd % 1440)} onInput=${(e) => { const v = parseClock(e.target.value); if (v !== null) up({ dayEnd: v <= 720 ? 1440 + Math.min(v, book.prefs.newDay) : v }); }} /></${Field}><div class="field"><span class="lbl">فاصل بين المحطات</span><${Stepper} label="دقائق الفاصل" value=${f.pause} set=${(pause) => up({ pause })} max=${60} step=${5} unit="د" /></div></div>
+      <${Field} id="city" label="وقّف المحطات وقت الصلاة" hint="لما تظهر وقت كل محطة. الأوقات محسوبة على أم القرى، وممكن تفرق دقيقة"><select id="city" value=${f.city} onChange=${(e) => up({ city: e.target.value })}><option value="">لا تحسبها</option>${CITIES.map(([k, n]) => html`<option key=${k} value=${k}>${n}</option>`)}</select></${Field}>
     </div><div class="build-view" aria-live="polite">${any ? html`<${Verdict} res=${res} today=${today} before=${A.peakOf(before)} /><${LoadBars} days=${days} before=${before} today=${today} tall=${170} /><p class="muted">الظل الباهت توزيعك الحالي.</p>` : html`<div class="build-wait"><${Hoopoe} size=${110} /><p>ما عندك محاضرات للتوزيع. احفظ أيامك وأستخدمها مع أول مادة تضيفها.</p></div>`}</div></div>
   </${Dialog}>`;
 }
@@ -157,6 +160,41 @@ function Preview() {
     <${Verdict} res=${res} today=${today} before=${moved.length ? A.peakOf(before) : null} /><${LoadBars} days=${days} before=${before} today=${today} tall=${170} /><p class="muted">الظل الباهت توزيعك الحالي.</p>
     <${Segment} label="طريقة إعادة التوزيع" value=${keep} set=${setKeep} options=${[[true, 'حرّك أقل شي'], [false, 'وزّع من الصفر']]} />
     ${moved.length > 0 && html`<ul class="moves">${moved.slice(0, 40).map((t) => html`<li key=${t.id}><${Tag} s=${A.subjectOf(book, t.subj)} /><span>${A.titleOf(book, t)}</span><small>${relDay(book.tasks[t.id].date, today)} ← ${relDay(t.date, today)}</small></li>`)}</ul>${moved.length > 40 && html`<p class="muted">و${moved.length - 40} غيرها.</p>`}`}
+  </${Dialog}>`;
+}
+
+// ---- the schedule as text, and the week as a picture ----------------------------------------------
+const saved = (r, ok) => (r === 'ok' ? ok : r === 'none' ? 'التنزيل غير متاح هنا.' : r === 'browser' ? 'تطبيقك ما يقدر يحفظ الملفات. افتح الصفحة من المتصفح ونزّلها.' : r === 'failed' ? 'ما قدرت أنزّل الملف. جرّب مرة ثانية.' : '');
+function Copy() {
+  const app = useApp(); const { book, today } = app; const box = useRef();
+  const [long, setLong] = useState(false); const [msg, setMsg] = useState('');
+  const text = A.planText(book, today, long ? span(book, today) : 7);
+  useEffect(() => { readyToSave(); }, []);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(text); } catch { box.current.select(); if (!document.execCommand('copy')) { setMsg('ما قدرت أنسخه. حدّد النص وانسخه بنفسك.'); return; } }
+    app.close(); app.toast('نسخت الجدول. الصقه في أي محادثة.', null, 4000);
+  };
+  return html`<${Dialog} title="انسخ الجدول" sub="ترسله لزميل، أو تحطه في ملاحظاتك" onClose=${app.close}
+    foot=${html`<${Btn} kind="go lg" icon="copy" disabled=${!text} onClick=${copy}>انسخه</${Btn}><${Btn} kind="soft" icon="calendar-plus" onClick=${async () => setMsg(saved(await saveFile('darb-saad.ics', A.calendarFile(book, today, book.prefs.times), 'text/calendar'), 'نزّلت ملف التقويم. افتحه وتنضاف محاضراتك لتقويمك، مع تذكير قبل كل اختبار.'))}>ملف للتقويم</${Btn}>`}>
+    <${Segment} label="المدة" value=${long} set=${setLong} options=${[[false, '7 أيام'], [true, 'لين آخر اختبار']]} />
+    <textarea class="plan-text" ref=${box} readonly rows="12" aria-label="الجدول" value=${text || 'ما عندك محطات في هذه المدة.'}></textarea>
+    ${msg && html`<p role="status">${msg}</p>`}
+  </${Dialog}>`;
+}
+function Week() {
+  const app = useApp(); const { book, today } = app; const box = useRef();
+  const past = weekOf(book, today, 1); const [back, setBack] = useState(() => (weekOf(book, today).mins || !past.mins ? 0 : 1)); const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false);
+  useEffect(() => { readyToSave(); }, []);
+  const w = weekOf(book, today, back);
+  const save = async () => {
+    setBusy(true);
+    try { setMsg(saved(await saveFile(`darb-saad-${w.from}.png`, await picture(box.current.querySelector('svg')), 'image/png'), 'نزّلت الصورة.')); } catch { setMsg('ما قدرت أجهّز الصورة في هذا المتصفح.'); }
+    setBusy(false);
+  };
+  return html`<${Dialog} title="صورة أسبوعك" sub="طول كل ريشة وقت تركيزك في اليوم، والرقم محاضراته" onClose=${app.close} foot=${html`<${Btn} kind="go lg" icon="download" disabled=${busy} onClick=${save}>نزّل الصورة</${Btn}>`}>
+    <${Segment} label="الأسبوع" value=${back} set=${setBack} options=${[[0, 'هذا الأسبوع'], [1, 'الأسبوع الماضي']]} />
+    ${msg && html`<p role="status">${msg}</p>`}
+    <div class="week-pic" ref=${box}><${WeekCard} w=${w} name=${book.prefs.name} goal=${book.prefs.goal} /></div>
   </${Dialog}>`;
 }
 
@@ -269,7 +307,7 @@ function Settings({ at = null }) {
   const set = (o) => store.apply([], { prefs: o });
   const [name, setName] = useState(p.name); const [msg, setMsg] = useState(''); const [sure, setSure] = useState(false); const [load, setLoad] = useState(null); const file = useRef(); const data = useRef();
   useEffect(() => { readyToSave(); if (at === 'data') data.current?.scrollIntoView({ block: 'start' }); }, []);
-  const say = (r, ok) => setMsg(r === 'ok' ? ok : r === 'none' ? 'التنزيل غير متاح هنا.' : r === 'browser' ? 'تطبيقك ما يقدر يحفظ الملفات. افتح الصفحة من المتصفح ونزّلها.' : r === 'failed' ? 'ما قدرت أنزّل الملف. جرّب مرة ثانية.' : '');
+  const say = (r, ok) => setMsg(saved(r, ok));
   const pick = async (e) => {
     const f = e.target.files[0]; e.target.value = ''; if (!f) return;
     try {
@@ -297,4 +335,4 @@ function Settings({ at = null }) {
       ${sure ? html`<div class="verdict crunch"><b>متأكد؟</b><div><p>تنحذف موادك ومهامك وغابتك وبطاقاتك من كل أجهزتك.</p><div class="acts"><${Btn} kind="danger" onClick=${wipe}>احذف كل شي</${Btn}><${Btn} kind="soft" onClick=${() => setSure(false)}>لا، خلّها</${Btn}></div></div></div>` : html`<${Btn} kind="quiet danger" icon="trash-2" onClick=${() => setSure(true)}>احذف كل بياناتي</${Btn}>`}</section>
   </${Dialog}>`;
 }
-export const DIALOGS = { builder: Builder, days: Days, rescue: Rescue, preview: Preview, task: Task, finished: Finished, card: Card, notes: Notes, settings: Settings };
+export const DIALOGS = { builder: Builder, days: Days, rescue: Rescue, preview: Preview, copy: Copy, week: Week, task: Task, finished: Finished, card: Card, notes: Notes, settings: Settings };

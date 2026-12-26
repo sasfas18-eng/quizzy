@@ -28,15 +28,32 @@ function useEased(target) {
 
 const CROWN = [262, 268];
 const FULL = 192; // the arc a full day reaches
-const reach = (r) => 98 + (FULL - 98) * Math.min(1.42, r);
+export const reach = (r) => 98 + (FULL - 98) * Math.min(1.42, r);
 
-function feather(r) {
+export function feather(r) {
   return `M-6-34C-10 ${-r * 0.5} -18 ${-(r - 50)} -17 ${-(r - 17)}A17 17 0 0 1 17 ${-(r - 17)}C18 ${-(r - 50)} 10 ${-r * 0.5} 6-34Z`;
 }
-function tip(r, drop = 0) {
+export function tip(r, drop = 0) {
   const a = r - 30 - drop;
   return `M-17.6 ${-a}Q0 ${-(a + 8)} 17.6 ${-a}L17 ${-(r - 17)}A17 17 0 0 0-17 ${-(r - 17)}Z`;
 }
+
+// A place on the crest: degrees from straight up, and the distance from the crown.
+export const crestSpot = (deg, r) => [CROWN[0] + Math.sin((deg * Math.PI) / 180) * r, CROWN[1] - Math.cos((deg * Math.PI) / 180) * r];
+
+export const bird = (mood) => html`<g class="bird" aria-hidden="true">
+  <path class="body" d="M214 300C196 346 168 384 128 430H372C362 400 352 372 338 346Z" />
+  <path class="chest" d="M262 352C258 384 262 410 270 430H372C362 400 352 372 338 346Z" />
+  <path class="wing" d="M196 352C168 376 140 402 116 430H252C250 402 236 370 196 352Z" />
+  <path class="bar" d="M184 361C182 386 190 410 204 430H182C168 410 164 390 166 376ZM214 366C216 390 224 412 234 430H252C250 404 238 380 214 366ZM150 392C146 406 148 420 154 430H136C132 420 134 410 138 404Z" />
+  <path class="head" d="M200 286C198 240 232 216 272 218C316 220 346 250 346 290C346 330 316 356 276 356C232 356 202 328 200 286Z" />
+  <path class="face" d="M284 238C322 236 346 262 346 292C346 320 330 340 306 348C280 340 262 318 262 290C262 264 268 246 284 238Z" />
+  <path class="bill" d="M338 274C404 276 462 300 506 344C452 322 396 312 336 310C346 300 346 284 338 274Z" />
+  <path class="bill-shine" d="M344 280C398 283 444 300 480 326" />
+  ${mood === 'done' ? html`<path class="lid" d="M295 284Q308 269 321 284" />` : html`<circle class="eye" cx="308" cy="280" r="11.5" /><circle class="glint" cx="312" cy="276" r="3.8" />`}
+  ${mood === 'crunch' && html`<path class="brow" d="M292 262L322 254" />`}
+  <ellipse class="cheek" cx="296" cy="316" rx="13" ry="7.5" />
+</g>`;
 
 export function dayWords(d, today) {
   const what = d.lecs ? lectures(d.lecs) : d.tasks ? tasksCount(d.tasks) : 'فاضي';
@@ -48,10 +65,9 @@ export function dayWords(d, today) {
 export function Crest({ days, today, picked, pick, mood = 'calm' }) {
   const eased = useEased(days.map((d) => Math.min(1.42, d.ratio)));
   const [cx, cy] = CROWN;
-  const spot = (deg, r) => [cx + Math.sin((deg * Math.PI) / 180) * r, cy - Math.cos((deg * Math.PI) / 180) * r];
-  const arc = (a, b, r) => { const p = spot(a, r); const q = spot(b, r); return `M${p[0].toFixed(1)} ${p[1].toFixed(1)}A${r} ${r} 0 0 0 ${q[0].toFixed(1)} ${q[1].toFixed(1)}`; };
+  const arc = (a, b, r) => { const p = crestSpot(a, r); const q = crestSpot(b, r); return `M${p[0].toFixed(1)} ${p[1].toFixed(1)}A${r} ${r} 0 0 0 ${q[0].toFixed(1)} ${q[1].toFixed(1)}`; };
   const angle = (i) => 40 - 19.5 * i;
-  const cap = spot(60, FULL - 4);
+  const cap = crestSpot(60, FULL - 4);
   return html`<svg class="crest" viewBox="0 0 520 430" role="group" aria-label="عُرف الهدهد: حمل الأيام السبعة القادمة">
     <path class="cap-line" d=${arc(50, -90, FULL)} />
     <text class="cap-word" aria-hidden="true" x=${cap[0]} y=${cap[1] + 4}>طاقتك</text>
@@ -59,7 +75,7 @@ export function Crest({ days, today, picked, pick, mood = 'calm' }) {
       const r = reach(eased[i]);
       const st = d.off && !d.mins ? 'off' : state(d.ratio);
       // Names sit on one ring outside the arc, so short feathers never push them into each other.
-      const at = spot(angle(i), Math.max(FULL + 20, r + 18));
+      const at = crestSpot(angle(i), Math.max(FULL + 20, r + 18));
       const side = angle(i) > 24 ? 'end' : angle(i) < -24 ? 'start' : 'middle'; // written away from the arc
       const words = dayWords(d, today);
       const n = d.lecs || d.tasks;
@@ -73,25 +89,13 @@ export function Crest({ days, today, picked, pick, mood = 'calm' }) {
           <path class="tip" d=${tip(r)} />
           <path class="quill" d=${`M0-40V${-(r - 42)}`} />
         </g>
-        ${n > 0 && html`<text class="n" aria-hidden="true" x=${spot(angle(i), r - 16)[0]} y=${spot(angle(i), r - 16)[1] + 5.5}>${n}</text>`}
-        ${n === 0 && d.off && html`<circle class="rest" cx=${spot(angle(i), r - 16)[0]} cy=${spot(angle(i), r - 16)[1]} r="4" />`}
+        ${n > 0 && html`<text class="n" aria-hidden="true" x=${crestSpot(angle(i), r - 16)[0]} y=${crestSpot(angle(i), r - 16)[1] + 5.5}>${n}</text>`}
+        ${n === 0 && d.off && html`<circle class="rest" cx=${crestSpot(angle(i), r - 16)[0]} cy=${crestSpot(angle(i), r - 16)[1]} r="4" />`}
         <text class="day" aria-hidden="true" x=${at[0] - (side === 'start' ? -6 : side === 'end' ? 6 : 0)} y=${at[1] + 5} style=${{ textAnchor: side }}>${i === 0 ? 'اليوم' : DAYS_SHORT[dow(d.date)]}</text>
         ${d.exams.length > 0 && html`<g class="exam-mark" transform=${`translate(${at[0] - (side === 'start' ? 24 : side === 'end' ? -6 : 9)} ${at[1] - 35})`}><path d="M0 16V4l3-4 3 4h6l3-4 3 4v12h-6v-5a3 3 0 0 0-6 0v5z" /></g>`}
       </g>`;
     })}
-    <g class="bird" aria-hidden="true">
-      <path class="body" d="M214 300C196 346 168 384 128 430H372C362 400 352 372 338 346Z" />
-      <path class="chest" d="M262 352C258 384 262 410 270 430H372C362 400 352 372 338 346Z" />
-      <path class="wing" d="M196 352C168 376 140 402 116 430H252C250 402 236 370 196 352Z" />
-      <path class="bar" d="M184 361C182 386 190 410 204 430H182C168 410 164 390 166 376ZM214 366C216 390 224 412 234 430H252C250 404 238 380 214 366ZM150 392C146 406 148 420 154 430H136C132 420 134 410 138 404Z" />
-      <path class="head" d="M200 286C198 240 232 216 272 218C316 220 346 250 346 290C346 330 316 356 276 356C232 356 202 328 200 286Z" />
-      <path class="face" d="M284 238C322 236 346 262 346 292C346 320 330 340 306 348C280 340 262 318 262 290C262 264 268 246 284 238Z" />
-      <path class="bill" d="M338 274C404 276 462 300 506 344C452 322 396 312 336 310C346 300 346 284 338 274Z" />
-      <path class="bill-shine" d="M344 280C398 283 444 300 480 326" />
-      ${mood === 'done' ? html`<path class="lid" d="M295 284Q308 269 321 284" />` : html`<circle class="eye" cx="308" cy="280" r="11.5" /><circle class="glint" cx="312" cy="276" r="3.8" />`}
-      ${mood === 'crunch' && html`<path class="brow" d="M292 262L322 254" />`}
-      <ellipse class="cheek" cx="296" cy="316" rx="13" ry="7.5" />
-    </g>
+    ${bird(mood)}
   </svg>`;
 }
 

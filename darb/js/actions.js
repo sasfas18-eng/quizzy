@@ -1,5 +1,6 @@
 // What the student can do, as changes to the book, and what the hoopoe has to say. No page code here.
-import { DAYS, add, clock, daysCount, diff, duration, lectures, relDay, tasksCount, valid, westernDigits } from './dates.js';
+import { DAYS, add, clock, dayMonth, dayName, daysCount, diff, duration, hourWords, lectures, relDay, tasksCount, valid, westernDigits } from './dates.js';
+import { prayerWalls } from './prayers.js';
 import { cushions, makePlan, safeStart, state } from './planner.js';
 import * as M from './model.js';
 
@@ -302,7 +303,7 @@ function news(book, today, o) {
   }
   if (examToday.length) {
     const s = examToday[0];
-    return { id: 'exam', mood: 'done', title: `اليوم اختبار ${names(examToday)}`, text: `${s.examAt !== null && s.examAt !== undefined ? `الساعة ${clock(s.examAt)}. ` : ''}موفّق. مرّ على ملاحظاتك وخذ نفس.`, act: ['notes', 'ملاحظاتي', s.id] };
+    return { id: 'exam', mood: 'done', title: `اليوم اختبار ${names(examToday)}`, text: `${s.examAt !== null && s.examAt !== undefined ? `الساعة ${hourWords(s.examAt)}. ` : ''}موفّق. مرّ على ملاحظاتك وخذ نفس.`, act: ['notes', 'ملاحظاتي', s.id] };
   }
   const heavy = o.all.filter((d) => d.open && state(d.ratio) === 'crunch');
   if (heavy.length) {
@@ -356,23 +357,45 @@ export function calendarFile(book, today, times, now = new Date()) {
   for (const s of M.subjectsOf(book)) if (s.exam >= today) event(`exam:${s.id}`, s.exam, s.examAt, 120, `اختبار ${s.name}`, '', ['7D', '1D']);
   const dates = [...new Set(M.tasksOf(book).filter((t) => !t.done && t.date >= today).map((t) => t.date))].sort();
   for (const d of dates) {
-    const plan = timeline(M.tasksOn(book, d).filter((t) => !t.done), book.prefs);
+    const plan = timeline(M.tasksOn(book, d).filter((t) => !t.done), book.prefs, null, prayerWalls(book.prefs.city, d));
     for (const { t, at } of plan) { const s = subjectOf(book, t.subj); event(t.id, d, times ? at : t.at, t.mins, `${s ? `${s.name}: ` : ''}${titleOf(book, t)}`, t.note); }
   }
   return [...lines, 'END:VCALENDAR'].map(fold).join('\r\n') + '\r\n';
 }
 
-// Clock times for a day's tasks: fixed ones stay, the others fill in around them from the study hour on.
-export function timeline(tasks, prefs, from = null) {
-  const fixed = tasks.filter((t) => t.at !== null && t.at !== undefined).map((t) => ({ t, at: t.at })).sort((a, b) => a.at - b.at);
-  const out = [...fixed];
+// Clock times for a day's tasks: fixed ones stay, and the others fill the evening around them and around the
+// `walls` (prayer times), each in one piece. A task too long for a gap lets a shorter one take it.
+export function timeline(tasks, prefs, from = null, walls = []) {
+  const set = (t) => t.at !== null && t.at !== undefined;
+  const fixed = tasks.filter(set).map((t) => ({ t, at: t.at }));
+  const busy = [...walls, ...fixed.map(({ t, at }) => [at - prefs.pause, at + t.mins + prefs.pause])].sort((a, b) => a[0] - b[0]);
+  const out = [...fixed]; const wait = tasks.filter((t) => !set(t));
+  const end = Math.max(1440, prefs.dayEnd);
   let at = Math.max(prefs.dayStart, from ?? 0);
-  for (const t of tasks) {
-    if (t.at !== null && t.at !== undefined) continue;
-    for (const f of fixed) if (at < f.at + f.t.mins + prefs.pause && at + t.mins + prefs.pause > f.at) at = f.at + f.t.mins + prefs.pause;
-    out.push({ t, at: at + t.mins <= Math.max(1440, prefs.dayEnd) ? at : null });
+  while (wait.length) {
+    const here = busy.find(([a, b]) => at >= a && at < b);
+    if (here) { [, at] = here; continue; }
+    const next = busy.find(([a]) => a > at);
+    const i = next ? wait.findIndex((t) => at + t.mins <= next[0]) : 0;
+    if (i < 0) { [, at] = next; continue; }
+    const [t] = wait.splice(i, 1);
+    out.push({ t, at: at + t.mins <= end ? at : null });
     at += t.mins + prefs.pause;
   }
   return out.sort((a, b) => (a.at ?? 9999) - (b.at ?? 9999));
+}
+
+// The schedule as plain words, to send to a friend or keep in notes.
+export function planText(book, today, days) {
+  const out = [];
+  for (const d of M.forecast(book, today, days)) {
+    const tasks = M.tasksOn(book, d.date).filter((t) => !t.done);
+    if (!tasks.length && !d.exams.length) continue;
+    const name = relDay(d.date, today); const date = `${dayName(d.date)} ${dayMonth(d.date)}`;
+    out.push('', `${name === date ? date : `${name}، ${name === dayName(d.date) ? dayMonth(d.date) : date}`}${tasks.length ? ` (${duration(tasks.reduce((m, t) => m + t.mins, 0))})` : ''}`);
+    for (const s of d.exams) out.push(`*اختبار ${s.name}${s.examAt !== null ? `، ${hourWords(s.examAt)}` : ''}*`); // bold in WhatsApp
+    for (const t of tasks) { const s = subjectOf(book, t.subj); const part = partOf(book, t); out.push(`- ${s ? `${s.name}: ` : ''}${titleOf(book, t).replace(/\u00a0/g, ' ')}${part ? `، ${part}` : ''}، ${duration(t.mins)}`); }
+  }
+  return out.length ? ['جدولي من درب سعّد', ...out].join('\n') : '';
 }
 export { state };
