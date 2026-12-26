@@ -62,7 +62,7 @@ export function Path() {
         <${Woven} value=${p.done} max=${p.total} label=${`إنجاز ${s.name}`} />
         <span class="subj-foot"><span>${p.done} من ${lectures(p.total)}</span>${r && html`<span class=${r.free < 0 ? 'bad' : ''}>${r.free >= 0 ? `فراغك قبله ${duration(r.free)}` : `ناقصك ${duration(-r.free)}`}</span>`}</span></button></li>`;
     })}</ul>
-    <section class="crowd" aria-labelledby="crowd-h"><div class="sec-head"><div><h2 id="crowd-h">زحمة أيامك</h2><p>الخط المنقّط طاقتك: ${capWords(book.prefs)}</p></div></div>
+    <section class="crowd" aria-labelledby="crowd-h"><div class="sec-head"><div><h2 id="crowd-h">زحمة أيامك</h2><p>الرقم عدد المحاضرات، والخط المنقّط طاقتك: ${capWords(book.prefs)}</p></div></div>
       <${LoadBars} days=${days.slice(0, end)} today=${today} picked=${picked} pick=${goTo} /></section>
     <ol class="road" ref=${list}>${shown.map((d, i) => html`<${Day} key=${d.date} d=${d} i=${i} last=${i === shown.length - 1} />`)}</ol>
     ${shown.length < end && html`<div class="acts center"><${Btn} kind="soft" icon="chevron-down" onClick=${() => setMore(true)}>كمّل الدرب (${daysCount(end - shown.length)})</${Btn}></div>`}

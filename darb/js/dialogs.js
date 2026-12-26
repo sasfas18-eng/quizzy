@@ -126,7 +126,7 @@ function Builder({ edit = null }) {
       <button type="button" class="more" aria-expanded=${showCap} onClick=${() => setShowCap(!showCap)}><${Icon} name="chevron-down" size=${18} />أيامي وطاقتي: ${capWords(p)}</button>
       ${showCap && html`<${CapEditor} cap=${p.cap} off=${p.off} set=${setPrefs} idp="b" />`}
     </div>
-    <div class="build-view" aria-live="polite">${res ? html`<${Verdict} res=${res} today=${today} extra=${more} /><${LoadBars} days=${days} today=${today} tall=${170} /><p class="muted">الرقم فوق كل عمود عدد محاضراته، والخط المنقّط طاقتك.</p>`
+    <div class="build-view" aria-live="polite">${res ? html`<${Verdict} res=${res} today=${today} extra=${more} /><${LoadBars} days=${days} today=${today} tall=${170} /><p class="muted">الرقم على كل عمود عدد محاضراته، والخط المنقّط طاقتك.</p>`
       : html`<div class="build-wait"><${Hoopoe} size=${110} /><p>اكتب اسم المادة وموعدها، ويطلع لك التوزيع هنا مباشرة.</p></div>`}</div></div>
   </${Dialog}>`;
 }

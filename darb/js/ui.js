@@ -102,7 +102,8 @@ export const loadWords = (d) => `${d.lecs ? lectures(d.lecs) : d.tasks ? tasksCo
 const dayName = (d, i, today) => (i === 0 && d.date === today ? 'اليوم' : DAYS_SHORT[dow(d.date)]);
 // The days ahead as columns, today at the right. `before` draws the old load behind the new one.
 export function LoadBars({ days, before = null, today, picked, pick, tall = 132 }) {
-  const top = Math.max(1.15, ...days.map((d) => Math.min(2, d.ratio)), ...(before || []).map((d) => Math.min(2, d.ratio)));
+  const top = Math.max(1.15, 1.2 * Math.max(0, ...days.map((d) => Math.min(2, d.ratio))), ...(before || []).map((d) => Math.min(2, d.ratio))); // room for the number above the highest
+  const inside = (r) => r < 0.97 && (r / top) * tall >= 30; // the number goes inside its bar, unless that would put it on the dotted line
   const h = (r) => `${(Math.min(2, r) / top) * 100}%`;
   const box = useRef();
   return html`<div class="bars" ref=${box} style=${{ '--tall': `${tall}px`, '--cap': h(1) }} role=${pick ? 'group' : 'img'} aria-label=${pick ? 'حمل الأيام' : `حمل الأيام: ${days.filter((d) => d.mins).slice(0, 12).map((d) => `${relDay(d.date, today)} ${loadWords(d)}`).join('، ')}`} tabindex=${pick ? null : 0}>
@@ -110,7 +111,7 @@ export function LoadBars({ days, before = null, today, picked, pick, tall = 132 
       const old = before?.[i]; const st = state(d.ratio);
       const body = html`<span class="bar-col" aria-hidden="true">
           ${old && old.mins > 0 && html`<i class="old" style=${{ height: h(old.ratio) }}></i>`}
-          ${d.mins > 0 && html`<i class=${`new ${st}`} style=${{ height: h(d.ratio) }} data-n=${d.lecs || null}></i>`}
+          ${d.mins > 0 && html`<i class=${`new ${st} ${inside(d.ratio) ? 'in' : ''}`} style=${{ height: h(d.ratio) }} data-n=${d.lecs || null}></i>`}
           ${d.off && !d.mins && html`<em title="راحة"></em>`}
         </span>
         <span class="bar-day" aria-hidden="true">${dayName(d, i, today)}</span> <span class=${`bar-num ${d.exams.length ? 'exam' : ''}`} aria-hidden="true">${d.exams.length ? html`<${Icon} name="flag" size=${15} />` : +d.date.slice(8)}</span>`;
