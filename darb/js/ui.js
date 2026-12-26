@@ -1,7 +1,7 @@
 // Shared pieces of the page.
 import { createContext, html, useContext, useEffect, useRef, useState } from './vendor/htm-preact.js';
 import { ICONS } from './icons.js';
-import { DAYS, DAYS_SHORT, dayMonth, dow, duration, lectures, relDay, tasksCount, westernDigits } from './dates.js';
+import { DAYS, DAYS_SHORT, dayMonth, diff, dow, duration, lectures, relDay, tasksCount, westernDigits } from './dates.js';
 import { state } from './planner.js';
 
 export const App = createContext(null);
@@ -99,6 +99,7 @@ export const Empty = ({ art, title, children, act, level = 'h3' }) => html`<div 
 export const STATE_WORD = { calm: 'سالك', full: 'مضغوط', crunch: 'زنقة' };
 export const loadWords = (d) => `${d.lecs ? lectures(d.lecs) : d.tasks ? tasksCount(d.tasks) : 'فاضي'}${d.mins ? `، ${duration(d.mins)}` : ''}`;
 
+const dayName = (d, i, today) => (i === 0 && d.date === today ? 'اليوم' : DAYS_SHORT[dow(d.date)]);
 // The days ahead as columns, today at the right. `before` draws the old load behind the new one.
 export function LoadBars({ days, before = null, today, picked, pick, tall = 132 }) {
   const top = Math.max(1.15, ...days.map((d) => Math.min(2, d.ratio)), ...(before || []).map((d) => Math.min(2, d.ratio)));
@@ -109,12 +110,11 @@ export function LoadBars({ days, before = null, today, picked, pick, tall = 132 
       const old = before?.[i]; const st = state(d.ratio);
       const body = html`<span class="bar-col" aria-hidden="true">
           ${old && old.mins > 0 && html`<i class="old" style=${{ height: h(old.ratio) }}></i>`}
-          ${d.mins > 0 && html`<i class=${`new ${st}`} style=${{ height: h(d.ratio) }}><b>${d.lecs || ''}</b></i>`}
+          ${d.mins > 0 && html`<i class=${`new ${st}`} style=${{ height: h(d.ratio) }} data-n=${d.lecs || null}></i>`}
           ${d.off && !d.mins && html`<em title="راحة"></em>`}
         </span>
-        <span class="bar-day" aria-hidden="true">${i === 0 && d.date === today ? 'اليوم' : DAYS_SHORT[dow(d.date)]}</span>
-        <span class=${`bar-num ${d.exams.length ? 'exam' : ''}`} aria-hidden="true">${d.exams.length ? html`<${Icon} name="flag" size=${15} />` : +d.date.slice(8)}</span>`;
-      const words = `${relDay(d.date, today)}: ${d.off && !d.mins ? 'راحة' : loadWords(d)}${d.exams.length ? `، اختبار ${d.exams.map((s) => s.name).join(' و')}` : ''}`;
+        <span class="bar-day" aria-hidden="true">${dayName(d, i, today)}</span> <span class=${`bar-num ${d.exams.length ? 'exam' : ''}`} aria-hidden="true">${d.exams.length ? html`<${Icon} name="flag" size=${15} />` : +d.date.slice(8)}</span>`;
+      const words = `${dayName(d, i, today)} ${d.exams.length ? '' : +d.date.slice(8)}${diff(today, d.date) === 1 ? '، بكرة' : ''}: ${d.off && !d.mins ? 'راحة' : loadWords(d)}${d.exams.length ? `، اختبار ${d.exams.map((s) => s.name).join(' و')}` : ''}`;
       return pick
         ? html`<button key=${d.date} type="button" class=${`bar ${picked === d.date ? 'picked' : ''}`} aria-pressed=${picked === d.date} aria-label=${words} title=${words} onClick=${() => pick(d.date)}>${body}</button>`
         : html`<span key=${d.date} class="bar" title=${words}>${body}</span>`;
@@ -155,7 +155,7 @@ export function DayStrip({ days, today, value, set, add = 0, label = 'اختر �
     const r = d.cap ? (d.mins + (mine ? 0 : add)) / d.cap : 9;
     const st = d.cap ? state(r) : 'off';
     return html`<button key=${d.date} type="button" class=${st} aria-pressed=${mine} onClick=${() => set(d.date)} aria-label=${`${relDay(d.date, today).split(' ')[0]} ${dayMonth(d.date)} ${d.off ? 'راحة' : d.mins ? `${duration(d.mins)}، ${loadWords(d).split('،')[0]}، ${STATE_WORD[st] || ''}` : 'فاضي'}`}>
-      <b>${relDay(d.date, today).split(' ')[0]}</b><small>${dayMonth(d.date)}</small><i><u style=${{ height: `${Math.min(100, (d.cap ? d.mins / d.cap : 0) * 100)}%` }}></u></i><small>${d.off ? 'راحة' : d.mins ? duration(d.mins) : 'فاضي'}</small></button>`;
+      <b>${relDay(d.date, today).split(' ')[0]}</b> <small>${dayMonth(d.date)}</small> <i><u style=${{ height: `${Math.min(100, (d.cap ? d.mins / d.cap : 0) * 100)}%` }}></u></i><small>${d.off ? 'راحة' : d.mins ? duration(d.mins) : 'فاضي'}</small></button>`;
   })}</div>`;
 }
 

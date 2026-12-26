@@ -102,3 +102,37 @@ test('an exam on everything: old lectures get a second look, unfinished ones com
   assert.equal(M.subjectProgress(b, id).total, 11); inTime(b);
   assert.ok(diff(third, one(b).exam) === 30);
 });
+
+test('the next exam can be set on the day of the last one, and what is done that evening counts for it', () => {
+  let b = make({ exam: add(T, 10), count: 3 });
+  b = finish(b, 2, add(T, 8));
+  const day = one(b).exam; // the exam was this morning, and one lecture was never studied
+  b = M.withChanges(b, lecs(b, (t) => !t.done).map((t) => ['tasks', { ...t, date: day }]));
+  b = edit(b, day, { exam: add(day, 30), count: 8, scope: 'new' });
+  const p = M.subjectProgress(b, one(b).id);
+  assert.deepEqual([p.done, p.total], [0, 8], 'only the new ones');
+  assert.ok(lecs(b, (t) => !M.behind(b, t)).every((t) => t.date >= day && t.date < one(b).exam)); inTime(b);
+  const first = M.lecturesOf(b, one(b).id)[0].parts[0];
+  b = M.withChanges(b, A.toggleTask(b, first.id, day, Date.now() + 1000));
+  assert.equal(M.subjectProgress(b, one(b).id).done, 1);
+});
+
+test('one subject at a glance: ticking a cut lecture, the first ones studied before, and names for all', () => {
+  let b = make({ exam: add(T, 40), count: 6, mins: 300 }); const id = one(b).id; // each is cut in parts
+  const [a] = M.lecturesOf(b, id); assert.ok(a.parts.length > 1);
+  b = M.withChanges(b, A.toggleTask(b, a.parts[0].id, T)); assert.equal(M.subjectProgress(b, id).done, 0);
+  b = M.withChanges(b, A.toggleLecture(b, M.lecturesOf(b, id)[0], T)); assert.equal(M.subjectProgress(b, id).done, 1, 'the open parts are ticked');
+  b = M.withChanges(b, A.toggleLecture(b, M.lecturesOf(b, id)[0], T)); assert.ok(M.lecturesOf(b, id)[0].parts.every((t) => !t.done), 'and all open again together');
+  b = M.withChanges(b, A.knownUpTo(b, id, 4, T)); assert.equal(M.subjectProgress(b, id).done, 4);
+  assert.equal(M.streak(b, T), 0, 'old work is not a streak');
+  // Names, in order; a length; an empty line leaves the lecture unnamed; one line more is one lecture more.
+  const text = A.lectureNames(b, id); assert.equal(text.split('\n').length, 6);
+  b = A.replan(b, T, NOON, { also: A.nameLectures(b, id, '1. القلب\n2. الرئة | 60\n\n4) الكلى\n5. المعدة | 90\nالجلد\nالعظام | 50\n\n', T) }).book;
+  const l = M.lecturesOf(b, id);
+  assert.deepEqual(l.map((x) => x.title), ['القلب', 'الرئة', '', 'الكلى', 'المعدة', 'الجلد', 'العظام']);
+  assert.equal(M.lengthOf(l[1]), 300, 'a finished lecture keeps its length'); assert.equal(M.lengthOf(l[4]), 90); assert.equal(M.lengthOf(l[6]), 50); assert.equal(M.lengthOf(l[5]), 300);
+  assert.deepEqual(A.nameLectures(b, id, A.lectureNames(b, id), T), [], 'nothing changed, nothing written');
+  // After an exam the first ones count for the next.
+  b = edit(b, add(T, 40), { exam: add(T, 80), count: 5, mins: 45, scope: 'new' });
+  b = M.withChanges(b, A.knownUpTo(b, id, 2, add(T, 41))); assert.equal(M.subjectProgress(b, id).done, 2);
+});

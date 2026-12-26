@@ -4,7 +4,7 @@ import { App, Btn, Icon, IconBtn, Toasts, useDark, useNow } from './ui.js';
 import { Mark } from './art.js';
 import { createStore } from './store.js';
 import { studyNow, duration, relDay } from './dates.js';
-import { catchUp, dropTask, glance, momentOf, nextAhead, outlook, peakOf, replan, subjectOf, titleOf, toggleTask, horizon } from './actions.js';
+import { catchUp, dropTask, glance, momentOf, nextAhead, outlook, peakOf, replan, subjectOf, titleOf, toggleLecture, toggleTask, horizon } from './actions.js';
 import { forecast } from './model.js';
 import { KEEP_FROM, MODES, isOn, isOver, leftOf, newTimer, nextBreak, pause, resume, running, sessionOf } from './timer.js';
 import { chime, playSound, setVolume, stopSound, wake } from './audio.js';
@@ -67,8 +67,9 @@ function Root() {
     setTimeout(() => drop(id), ms);
   }, []);
   const undo = () => { const what = store.takeBack(); if (what) toast(`تراجعت عن: ${what}`, null, 3500); };
-  const open = (name, props = {}) => setDialog({ name, props, key: Math.random() });
-  const close = () => setDialog(null);
+  // `back` is the window to return to when this one closes: [name, props].
+  const open = (name, props = {}, back = null) => setDialog({ name, props, back, key: Math.random() });
+  const close = () => setDialog((d) => (d?.back ? { name: d.back[0], props: d.back[1], back: null, key: Math.random() } : null));
   // One change by the student: applied, and offered back.
   const run = (changes, { prefs = null, label = '', text = '' } = {}) => {
     store.apply(changes, prefs ? { prefs } : {}, label);
@@ -136,6 +137,7 @@ function Root() {
       store.apply(toggleTask(book, id, today));
       if (!t.done && isOn(timer) && timer.task === id) finish(true);
     },
+    tickLecture: (l) => { if (l.parts.length === 1) app.tick(l.parts[0].id); else { store.apply(toggleLecture(book, l, today)); if (!l.done && isOn(timer) && l.parts.some((t) => t.id === timer.task)) finish(true); } },
     remove: (id) => { const t = book.tasks[id]; if (t) run(dropTask(book, id), { label: `حذف ${titleOf(book, t)}`, text: `حذفت ${titleOf(book, t)}` }); },
     catchUp: () => {
       const r = catchUp(book, today, minute);

@@ -1,6 +1,6 @@
 // Drawings: the hoopoe whose crest is the week's gauge, trees, the Najdi gate, milestones, the oasis.
 import { html, useEffect, useRef, useState } from './vendor/htm-preact.js';
-import { DAYS_SHORT, dow, duration, lectures, relDay, tasksCount } from './dates.js';
+import { DAYS_SHORT, diff, dow, duration, lectures, relDay, tasksCount } from './dates.js';
 import { state } from './planner.js';
 
 export const calmMotion = () => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -58,7 +58,8 @@ export const bird = (mood) => html`<g class="bird" aria-hidden="true">
 export function dayWords(d, today) {
   const what = d.lecs ? lectures(d.lecs) : d.tasks ? tasksCount(d.tasks) : 'فاضي';
   const st = { calm: 'سالك', full: 'مضغوط', crunch: 'زنقة' }[state(d.ratio)];
-  return `${relDay(d.date, today)}: ${what}${d.mins ? `، ${duration(d.mins)}` : ''}${d.off ? '، يوم راحة' : d.mins ? `، ${st}` : ''}${d.exams.length ? `، اختبار ${d.exams.map((s) => s.name).join(' و')}` : ''}`;
+  const ahead = diff(today, d.date);
+  return `${ahead > 0 && ahead < 7 ? DAYS_SHORT[dow(d.date)] : relDay(d.date, today)}${ahead === 1 ? '، بكرة' : ''}: ${what}${d.mins ? `، ${duration(d.mins)}` : ''}${d.off ? '، يوم راحة' : d.mins ? `، ${st}` : ''}${d.exams.length ? `، اختبار ${d.exams.map((s) => s.name).join(' و')}` : ''}`;
 }
 
 // days: seven of forecast()'s days, today first. The front feather is today.
@@ -89,9 +90,9 @@ export function Crest({ days, today, picked, pick, mood = 'calm' }) {
           <path class="tip" d=${tip(r)} />
           <path class="quill" d=${`M0-40V${-(r - 42)}`} />
         </g>
-        ${n > 0 && html`<text class="n" aria-hidden="true" x=${crestSpot(angle(i), r - 16)[0]} y=${crestSpot(angle(i), r - 16)[1] + 5.5}>${n}</text>`}
         ${n === 0 && d.off && html`<circle class="rest" cx=${crestSpot(angle(i), r - 16)[0]} cy=${crestSpot(angle(i), r - 16)[1]} r="4" />`}
-        <text class="day" aria-hidden="true" x=${at[0] - (side === 'start' ? -6 : side === 'end' ? 6 : 0)} y=${at[1] + 5} style=${{ textAnchor: side }}>${i === 0 ? 'اليوم' : DAYS_SHORT[dow(d.date)]}</text>
+        <text class="day" aria-hidden="true" x=${at[0] - (side === 'start' ? -6 : side === 'end' ? 6 : 0)} y=${at[1] + 5} style=${{ textAnchor: side }}>${i === 0 ? 'اليوم' : DAYS_SHORT[dow(d.date)]}</text>${' '}
+        ${n > 0 && html`<text class="n" aria-hidden="true" x=${crestSpot(angle(i), r - 16)[0]} y=${crestSpot(angle(i), r - 16)[1] + 5.5}>${n}</text>`}
         ${d.exams.length > 0 && html`<g class="exam-mark" transform=${`translate(${at[0] - (side === 'start' ? 24 : side === 'end' ? -6 : 9)} ${at[1] - 35})`}><path d="M0 16V4l3-4 3 4h6l3-4 3 4v12h-6v-5a3 3 0 0 0-6 0v5z" /></g>`}
       </g>`;
     })}

@@ -23,7 +23,7 @@ export function Station({ t, at = null, late = false }) {
   const spent = spentOn(book, t.id);
   const mark = { rev: 'repeat', fin: 'target' }[t.kind];
   return html`<li class=${`station t${s ? s.tone : 0} ${t.done ? 'done' : ''} ${on ? 'on' : ''}`}>
-    <button type="button" class="stone" aria-pressed=${!!t.done} aria-label=${`${t.done ? 'ألغِ إنجاز' : 'خلصت'}: ${title}`} onClick=${() => app.tick(t.id)}>${t.done ? html`<${Icon} name="check" size=${20} />` : mark ? html`<${Icon} name=${mark} size=${17} />` : t.kind === 'lec' ? html`<b>${t.n + 1}</b>` : ''}</button>
+    <button type="button" class="stone" aria-pressed=${!!t.done} aria-label=${`${t.done ? 'ألغِ إنجاز' : 'خلصت'}${t.kind === 'lec' && t.title ? ` المحاضرة ${t.n + 1}` : ''}: ${title}`} onClick=${() => app.tick(t.id)}>${t.done ? html`<${Icon} name="check" size=${20} />` : mark ? html`<${Icon} name=${mark} size=${17} />` : t.kind === 'lec' ? html`<b>${t.n + 1}</b>` : ''}</button>
     <button type="button" class="station-main" onClick=${() => app.open('task', { id: t.id })}>
       <strong>${title}</strong>
       <span class="meta">${at !== null && !t.done && html`<b class="at">${hourWords(at)}</b>`}${s && html`<${Tag} s=${s} />`}<span>${duration(t.mins)}</span>${part && html`<span>${part}</span>`}${late && html`<span class="was">كانت ${relDay(t.date, today)}</span>`}${spent > 0 && html`<span>ذاكرت ${duration(spent)}</span>`}${t.note && html`<${Icon} name="notebook-pen" size=${15} />`}</span>
@@ -151,6 +151,6 @@ export function Today() {
       <${DayStations} date=${day} />
     </div>
     <aside class="col-side"><${TimerCard} /></aside>
-    ${next.length > 0 && html`<section class="gates" aria-labelledby="gates-h"><h2 id="gates-h">البوابات الجاية</h2><ul>${next.map((s) => html`<li key=${s.id}><${Gate} size=${44} open=${s.exam === today} /><div><strong>${s.name}</strong><span>${longDate(s.exam)}</span></div><b>${s.exam === today ? 'اليوم' : daysCount(diff(today, s.exam))}</b></li>`)}</ul></section>`}
+    ${next.length > 0 && html`<section class="gates" aria-labelledby="gates-h"><h2 id="gates-h">البوابات الجاية</h2><ul>${next.map((s) => html`<li key=${s.id}><button type="button" onClick=${() => app.open('subject', { id: s.id })}><${Gate} size=${44} open=${s.exam === today} /><span><strong>${s.name}</strong><small>${longDate(s.exam)}</small></span><b>${s.exam === today ? 'اليوم' : daysCount(diff(today, s.exam))}</b></button></li>`)}</ul></section>`}
   </div>`;
 }

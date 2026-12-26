@@ -45,6 +45,29 @@ export function toggleTask(book, id, today, now = Date.now()) {
   if (t.done) return [['tasks', { ...t, done: 0, doneOn: null, date: t.date < today && t.doneOn === today ? today : t.date }]];
   return [['tasks', { ...t, done: now, doneOn: today }]];
 }
+// A lecture with all its parts: the open ones are done together, and a finished lecture opens again whole.
+export const toggleLecture = (book, l, today, now = Date.now()) => l.parts.filter((t) => !!t.done === l.done).flatMap((t) => toggleTask(book, t.id, today, now));
+// The first lectures of a subject, studied before the site knew: done, and long enough ago to need no short review.
+export function knownUpTo(book, id, count, today, now = Date.now()) {
+  const long = add(today, -14); const since = book.subjects[id]?.since || '';
+  const day = since < long ? long : since < today ? add(since, 1) : today; // after the last exam, so they count for this one
+  return M.lecturesOf(book, id).slice(0, count).flatMap((l) => l.parts.filter((t) => !t.done).map((t) => ['tasks', { ...t, date: day, done: now, doneOn: day }]));
+}
+// All the names of a subject's lectures as text, a numbered line each, and back.
+export const lectureNames = (book, id) => M.lecturesOf(book, id).map((l, i) => `${i + 1}. ${l.title}`).join('\n');
+export function nameLectures(book, id, text, today, now = Date.now()) {
+  const lecs = M.lecturesOf(book, id); const lines = String(text || '').split(/\r?\n/); const out = [];
+  lecs.forEach((l, i) => {
+    const got = parseTitles(lines[i], 0)[0] || { title: '', mins: 0 };
+    const cut = got.mins && got.mins !== M.lengthOf(l) && l.parts.every((t) => !t.done); // a new length joins its parts again
+    l.parts.forEach((t, k) => { if (cut) out.push(['tasks', k ? { ...t, x: 1 } : { ...t, title: got.title, mins: got.mins, t: null }]); else if (t.title !== got.title) out.push(['tasks', { ...t, title: got.title }]); });
+  });
+  const more = lines.slice(lecs.length).filter((x) => x.trim()); const s = book.subjects[id];
+  if (!more.length || !s || s.exam <= today) return out;
+  const named = M.withChanges(book, out); const byId = new Map(out.map((c) => [`${c[0]}/${c[1].id}`, c]));
+  for (const c of draftChanges(named, { ...draftOf(named, s, today), titles: more.join('\n') }, today, now)) byId.set(`${c[0]}/${c[1].id}`, c);
+  return [...byId.values()];
+}
 export function dropTask(book, id) {
   const t = book.tasks[id];
   if (!t) return [];
@@ -132,7 +155,7 @@ export function draftChanges(book, d, today, now = Date.now()) {
   const old = d.id ? book.subjects[d.id] : null;
   const subject = { ...(old || { made: now, buffer: null, final: null, kindOf: '', gone: 0 }), id, x: 0, name: M.clean(d.name, 80), tone: d.tone };
   if (d.next && !d.exam) return [['subjects', subject]];
-  Object.assign(subject, { exam: d.exam, examAt: d.examAt }, d.next ? { since: old.exam } : {});
+  Object.assign(subject, { exam: d.exam, examAt: d.examAt }, d.next ? { since: old.exam, setAt: now } : {});
   const tasks = new Map(); const put = (t) => tasks.set(t.id, t);
   const titles = parseTitles(d.titles, d.mins);
   const all = M.lecturesOf(book, id, true); // `have` are those for the exam being set
@@ -162,6 +185,8 @@ export function draftChanges(book, d, today, now = Date.now()) {
       for (const t of l.parts) { const it = tasks.get(t.id) || t; if (!it.done && !it.x && (it.from || null) !== from) put({ ...it, from }); }
     });
   }
+  // An exam on the new ones only: what was left stays behind the last exam.
+  if (d.next && d.scope !== 'all') for (const l of all) for (const t of l.parts) if (!t.done && t.date >= old.exam) put({ ...t, date: add(old.exam, -1) });
   // An exam on everything: what was left comes back, and each finished lecture gets a shorter second look.
   if (d.next && d.scope === 'all') for (const l of all) {
     if (l.done) { const key = `${l.key}*${d.exam}`; put({ ...blank, id: key, lec: key, n: l.n, o: 0, t: null, at: null, from: null, mins: d.again, title: `مراجعة ${l.title || `المحاضرة ${l.n + 1}`}`, again: 1 }); }
@@ -373,14 +398,22 @@ export function calendarFile(book, today, times, now = new Date()) {
     if (at === null || at === undefined) lines.push(`DTSTART;VALUE=DATE:${day(date)}`, `DTEND;VALUE=DATE:${day(add(date, 1))}`);
     else lines.push(`DTSTART:${day(date)}T${clock(at).replace(':', '')}00`, `DURATION:PT${mins}M`);
     lines.push(`SUMMARY:${esc(title)}`); if (note) lines.push(`DESCRIPTION:${esc(note)}`);
-    for (const before of alarms) lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${esc(title)}`, `TRIGGER:-P${before}`, 'END:VALARM');
+    for (const when of alarms) lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${esc(title)}`, `TRIGGER:${when}`, 'END:VALARM');
     lines.push('END:VEVENT');
   };
-  for (const s of M.subjectsOf(book)) if (s.exam >= today) event(`exam:${s.id}`, s.exam, s.examAt, 120, `اختبار ${s.name}`, '', ['7D', '1D']);
+  for (const s of M.subjectsOf(book)) if (s.exam >= today) event(`exam:${s.id}`, s.exam, s.examAt, 120, `اختبار ${s.name}`, '', s.examAt === null ? ['-P6DT7H', '-PT7H'] : ['-P7D', '-P1D']); // without a time: at 5 in the afternoon, not at midnight
   const dates = [...new Set(M.tasksOf(book).filter((t) => !t.done && t.date >= today).map((t) => t.date))].sort();
   for (const d of dates) {
     const plan = timeline(M.tasksOn(book, d).filter((t) => !t.done), book.prefs, null, prayerWalls(book.prefs.city, d));
-    for (const { t, at } of plan) { const s = subjectOf(book, t.subj); event(t.id, d, times ? at : t.at, t.mins, `${s ? `${s.name}: ` : ''}${titleOf(book, t)}`, t.note); }
+    // The page cannot ring, but the phone's calendar can: before the day's first station, and before any station
+    // whose time the student set.
+    const list = plan.map(({ t, at }) => ({ t, at: (times ? at : t.at) ?? null })); const timed = list.filter((x) => x.at !== null).sort((a, b) => a.at - b.at);
+    const first = times ? timed[0] || list[0] : list.find((x) => x.at === null) || timed[0];
+    for (const x of list) {
+      const { t, at } = x; const s = subjectOf(book, t.subj);
+      const alarm = book.prefs.ring && (x === first || t.at !== null) ? [at === null ? `PT${Math.max(0, book.prefs.dayStart - 10)}M` : '-PT10M'] : [];
+      event(t.id, d, at, t.mins, `${s ? `${s.name}: ` : ''}${titleOf(book, t)}`, t.note, alarm);
+    }
   }
   return [...lines, 'END:VCALENDAR'].map(fold).join('\r\n') + '\r\n';
 }

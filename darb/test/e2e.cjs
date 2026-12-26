@@ -22,6 +22,13 @@ let fails = 0; const ok = (c, what) => { console.log(`${c ? 'ok ' : 'NOT OK'} ${
   await p.getByRole('button', { name: 'اعتمد الدرب' }).click();
   await p.waitForSelector('.road-day'); await p.clock.runFor(900); await shot('2-path'); await shot('2-path-full', true); await wide('path');
   ok(await p.locator('.subject').count() === 3, 'three subjects on the road');
+  // One subject: its lectures, the first two studied before, a name for the third, and undo.
+  await p.locator('.subject button').first().click(); await p.waitForSelector('.so-far'); ok(await p.locator('dialog .station').count() === 14, 'a subject lists its lectures');
+  await p.getByRole('button', { name: 'خلصت بعضها؟' }).click(); await p.locator('.known').getByRole('button', { name: /زيادة/ }).click(); await p.getByRole('button', { name: 'أشّرها ووزّع الباقي' }).click();
+  ok(/2 من 14/.test(await p.locator('.so-far').innerText()), 'the first two count as done');
+  await p.getByRole('button', { name: 'اكتب الأسماء' }).click(); await p.fill('#l-names', '\n\nالطرف العلوي'); await p.getByRole('button', { name: 'احفظ الأسماء' }).click();
+  ok(await p.locator('dialog .station strong', { hasText: 'الطرف العلوي' }).count() === 1, 'a lecture takes its name'); await wide('subject'); await p.keyboard.press('Escape');
+  for (let i = 0; i < 2; i++) { await p.locator('.toast button').first().click(); await p.clock.runFor(300); if (!i) await p.evaluate(() => window.scrollTo(0, 0)); }
   await p.goto(`${url}#today`); await p.waitForSelector('.station'); await p.clock.runFor(900); await shot('3-today'); await shot('3-today-full', true); await wide('today');
   const n = await p.locator('.day-list .station').count(); ok(n > 0, `${n} stations today`);
   await p.locator('.station .icon-btn.go').first().click(); await p.clock.runFor(1500);

@@ -57,7 +57,7 @@ export function Path() {
       <div class="acts"><${Btn} kind="pri" icon="plus" onClick=${() => app.open('builder')}>أضف مادة</${Btn}><${Btn} kind="soft" icon="sliders-horizontal" onClick=${() => app.open('days')}>أيامي وطاقتي</${Btn}><${Btn} kind="soft" icon="refresh-cw" onClick=${() => app.open('preview')}>أعد التوزيع</${Btn}><${Btn} kind="soft" icon="copy" onClick=${() => app.open('copy')}>انسخ الجدول</${Btn}></div></div>
     <ul class="subjects">${ahead.map((s) => {
       const p = subjectProgress(book, s.id); const r = room.get(s.id); const n = diff(today, s.exam);
-      return html`<li key=${s.id} class=${`subject t${s.tone}`}><button type="button" onClick=${() => app.open('builder', { edit: s.id })}>
+      return html`<li key=${s.id} class=${`subject t${s.tone}`}><button type="button" onClick=${() => app.open('subject', { id: s.id })}>
         <span class="subj-top"><${Gate} size=${46} open=${n === 0} /><span><strong>${s.name}</strong><small>${longDate(s.exam)}</small></span><b>${n === 0 ? 'اليوم' : daysCount(n)}</b></span>
         <${Woven} value=${p.done} max=${p.total} label=${`إنجاز ${s.name}`} />
         <span class="subj-foot"><span>${p.done} من ${lectures(p.total)}</span>${r && html`<span class=${r.free < 0 ? 'bad' : ''}>${r.free >= 0 ? `فراغك قبله ${duration(r.free)}` : `ناقصك ${duration(-r.free)}`}</span>`}</span></button></li>`;

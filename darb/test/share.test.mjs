@@ -82,11 +82,29 @@ test('the calendar file reminds before each exam and keeps stations clear of pra
   const lec = (n) => ['tasks', { id: `s:${n}`, lec: `s:${n}`, kind: 'lec', subj: 's', n, date: TODAY, mins: 60, done: 0 }];
   const b = book([['subjects', { id: 's', name: 'التشريح', exam: add(TODAY, 9), examAt: 540 }], lec(0), lec(1)], { dayStart: 990, city: 'riyadh' });
   const file = A.calendarFile(b, TODAY, true, new Date(Date.UTC(2026, 11, 26)));
-  assert.equal((file.match(/BEGIN:VALARM/g) || []).length, 2);
+  assert.equal((file.match(/BEGIN:VALARM/g) || []).length, 3, 'two before the exam, one before the first station');
   assert.match(file, /TRIGGER:-P1D/);
   assert.equal((file.match(/BEGIN:VEVENT/g) || []).length, (file.match(/END:VEVENT/g) || []).length);
   const at = [...file.matchAll(/DTSTART:20261226T(\d\d)(\d\d)00/g)].map((m) => +m[1] * 60 + +m[2]);
   assert.equal(at.length, 2);
   for (const a of at) for (const [from, to] of prayerWalls('riyadh', TODAY)) assert.ok(a + 60 <= from || a >= to);
   assert.equal(dow(TODAY), 6);
+});
+
+test('the calendar rings before the first station of a day, before set times, and never at midnight', () => {
+  let b = A.replan(M.emptyBook(), TODAY, 720, { also: A.draftChanges(M.emptyBook(), { ...A.blankDraft(0), name: 'أ', exam: '2027-01-10', examAt: null, count: 14, mins: 60 }, TODAY) }).book;
+  b = M.withChanges(b, [['tasks', { id: 'own', kind: 'own', subj: '', title: 'موعد', mins: 30, date: '2026-12-28', at: 21 * 60, done: 0, note: '' }]].map(([k, r]) => [k, M.cleanRecord(k, r.id, r)]));
+  const read = (book, times) => A.calendarFile(book, TODAY, times, new Date(0)).replace(/\r\n /g, '').split('BEGIN:VEVENT').slice(1).map((e) => ({ day: e.match(/DTSTART[^:]*:(\d{8})/)[1], at: e.match(/DTSTART:\d{8}T(\d{4})/)?.[1] || null, title: e.match(/SUMMARY:(.*)/)[1].trim(), rings: [...e.matchAll(/TRIGGER:(\S+)/g)].map((m) => m[1]) }));
+  for (const times of [true, false]) {
+    const all = read(b, times); const exam = all.find((e) => /اختبار/.test(e.title)); assert.deepEqual(exam.rings, ['-P6DT7H', '-PT7H']);
+    const days = Map.groupBy ? Map.groupBy(all.filter((e) => e !== exam), (e) => e.day) : null;
+    for (const [day, list] of days) {
+      const rung = list.filter((e) => e.rings.length); const own = list.find((e) => e.title === 'موعد');
+      assert.equal(rung.length, own && list.length > 1 ? 2 : 1, `${day}, times ${times}`);
+      if (own) assert.deepEqual(own.rings, ['-PT10M']);
+      const first = times ? [...list].sort((x, y) => (x.at < y.at ? -1 : 1))[0] : list.find((e) => !e.at) || own;
+      assert.deepEqual(first.rings, [first.at ? '-PT10M' : 'PT1010M']);
+    }
+  }
+  const quiet = read({ ...b, prefs: { ...b.prefs, ring: false } }, true); assert.ok(quiet.every((e) => e.rings.length === 0 || /اختبار/.test(e.title)));
 });
