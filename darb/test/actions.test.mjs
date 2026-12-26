@@ -148,3 +148,14 @@ test('a task that comes again: each time stands alone, and the lectures move aro
   b = M.withChanges(b, A.toggleTask(b, mine()[2].id, '2027-01-25'));
   assert.deepEqual(A.seriesFrom(b, mine()[1]).map((t) => t.date).sort(), ['2027-01-18', '2027-02-01']);
 });
+
+test('missed days of a repeating task do not pile up', () => {
+  const day = '2027-01-10'; const rec = (id, title) => ({ id, kind: 'own', title, subj: '', date: day, mins: 15, done: 0, doneOn: null, x: 0, at: null, note: '' });
+  let b = M.withChanges(M.emptyBook(), [...A.repeatTask(rec('a', 'ورد'), 1, 10), ...A.repeatTask(rec('b', 'كويز'), 7, 3), ['tasks', rec('c', 'واجب')]]);
+  const late = (today) => M.overdue(b, today).map((t) => `${t.title} ${t.date}`).sort();
+  assert.deepEqual(late('2027-01-14'), ['كويز 2027-01-10', 'واجب 2027-01-10'], 'the daily one is due again today; the weekly one is still owed');
+  assert.deepEqual(late('2027-01-17'), ['واجب 2027-01-10'], 'the next weekly one has come');
+  assert.deepEqual(late('2027-01-21'), ['كويز 2027-01-17', 'واجب 2027-01-10', 'ورد 2027-01-19'], 'after the last day only the last one is owed');
+  b = A.catchUp(b, '2027-01-14', 600).book;
+  assert.equal(M.tasksOf(b).filter((t) => t.date === '2027-01-14').length, 3, 'today gets its own daily one, the weekly one and the homework');
+});

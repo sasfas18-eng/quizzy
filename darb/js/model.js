@@ -61,8 +61,10 @@ const real = (id) => (id.endsWith(NEXT) ? id.slice(0, -1) : id);
 
 // Undone work whose day has passed. Missed reviews are not chased (the next plan makes them again), nor
 // is anything of a subject whose exam is over.
-export const overdue = (book, today) => tasksOf(book).filter((t) => {
-  if (t.done || t.date >= today || t.kind === 'rev' || t.kind === 'fin' || behind(book, t)) return false;
+// A task that repeats is let go once a newer time of it has come: five missed days are not five tasks today.
+const latest = (book, today) => { const m = new Map(); for (const t of tasksOf(book)) if (t.rep && t.date <= today && !(m.get(t.rep) > t.date)) m.set(t.rep, t.date); return m; };
+export const overdue = (book, today, last = latest(book, today)) => tasksOf(book).filter((t) => {
+  if (t.done || t.date >= today || t.kind === 'rev' || t.kind === 'fin' || behind(book, t) || (t.rep && t.date < last.get(t.rep))) return false;
   const s = book.subjects[t.subj];
   return !(t.kind === 'lec' && s && s.exam && s.exam <= today && !beyond(s, t));
 }).sort(taskOrder);
