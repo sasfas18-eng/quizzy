@@ -293,7 +293,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;bor
   .dock a{position:relative;display:grid;justify-items:center;align-content:center;gap:2px;height:62px;color:var(--muted);font-size:.8125rem;font-weight:600}.dock a[aria-current]{color:var(--violet-ink)}.dock a[aria-current]:before{content:"";position:absolute;top:-1px;width:34px;height:4px;border-radius:0 0 4px 4px;background:var(--violet)}
   .dock .dot{position:absolute;top:5px;inset-inline-start:calc(50% + 6px);min-width:19px;height:19px;padding:0 5px}
   .sync:not(.offline,.temporary,.full){display:none}
-  .page{padding-bottom:120px}.top-in{height:60px;padding-inline:16px}.page:not(.p-today){padding-inline:16px}
+  .page{padding-bottom:120px}.top-in{height:60px;padding-inline:16px 6px;gap:6px}.top-end{gap:0}.brand{gap:9px}.page:not(.p-today){padding-inline:16px}
   .cols{grid-template-columns:minmax(0,1fr);padding:26px 16px 0;gap:34px}.col-side,.gates{position:static;grid-column:1;grid-row:auto}.cols.timing .col-side{order:-1}
   .toasts{bottom:78px}.mini{bottom:76px;inset-inline:12px;justify-content:space-between}.mini-open span{max-width:52vw}
   .stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.panel.wide{grid-column:1/-1}
@@ -319,3 +319,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;bor
 }
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{transition-duration:.01ms!important;animation-duration:.01ms!important}}
 @media(max-width:480px){.sec-head{flex-wrap:nowrap}.sec-acts .add{padding:0;width:44px}.sec-acts .add span{display:none}}
+/* With Claude's own buttons in the header a small phone runs out of room: the name shrinks, then gives way to a warning. */
+@media(max-width:430px){.top-in:has(claude-share:not([hidden])) .brand b{font-size:1.2rem}.sync{padding:0 13px}}
+@media(max-width:385px){.top-in:has(claude-share:not([hidden])):has(.sync.offline,.sync.temporary,.sync.full) .brand b{display:none}}
+@media(max-width:335px){.top-in:has(claude-share:not([hidden])) .brand b{display:none}}

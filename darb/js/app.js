@@ -21,6 +21,7 @@ const ROUTES = [['today', 'اليوم', 'house', Today], ['path', 'الدرب', 
 const readRoute = () => { const h = location.hash.slice(1); return h === 'plans' ? 'path' : ROUTES.some((r) => r[0] === h) ? h : 'today'; };
 export const kept = { builder: null, card: null }; // what was being typed, kept if a dialog closes by accident
 
+const UNDO = 'تراجع';
 const SYNC = {
   device: ['smartphone', 'محفوظ على هذا الجهاز'], temporary: ['triangle-alert', 'المتصفح يمنع الحفظ'], connecting: ['refresh-cw', 'يتصل بحسابك'], saving: ['refresh-cw', 'يحفظ'],
   synced: ['cloud-check', 'محفوظ في حسابك'], offline: ['cloud-off', 'بدون اتصال، محفوظ على الجهاز'], full: ['triangle-alert', 'مساحة الحفظ ممتلئة'],
@@ -61,7 +62,8 @@ function Root() {
   const drop = useCallback((id) => setToasts((l) => l.filter((t) => t.id !== id)), []);
   const toast = useCallback((text, act = null, ms = 7000) => {
     const id = Math.random();
-    setToasts((l) => [...l.slice(-1), { id, text, act }]);
+    // One message at a time: an older «تراجع» would take back the newer change. Only another kind of offer may wait.
+    setToasts((l) => [...l.filter((t) => t.act && t.act[0] !== UNDO).slice(-1), { id, text, act }]);
     setTimeout(() => drop(id), ms);
   }, []);
   const undo = () => { const what = store.takeBack(); if (what) toast(`تراجعت عن: ${what}`, null, 3500); };
@@ -70,7 +72,7 @@ function Root() {
   // One change by the student: applied, and offered back.
   const run = (changes, { prefs = null, label = '', text = '' } = {}) => {
     store.apply(changes, prefs ? { prefs } : {}, label);
-    if (text) toast(text, label ? ['تراجع', undo] : null);
+    if (text) toast(text, label ? [UNDO, undo] : null);
   };
 
   const look = outlook(book, today, minute);
