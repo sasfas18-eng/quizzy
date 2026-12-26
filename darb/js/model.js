@@ -44,10 +44,13 @@ export function plannerPrefs(book) {
   return { cap: p.cap, off: p.off, except: skipsOf(book), examDay: p.examDay, pace: p.pace, split: p.split, spaced: p.spaced };
 }
 
+// A subject has one exam after another. What was finished, or left, by its last exam is behind the student.
+export const behind = (book, t) => { const s = t.kind === 'own' ? null : book.subjects[t.subj]; return !!s?.since && (t.done ? t.doneOn || t.date : t.date) <= s.since; };
+
 // Undone work whose day has passed. Missed reviews are not chased (the next plan makes them again), nor
 // is anything of a subject whose exam is over.
 export const overdue = (book, today) => tasksOf(book).filter((t) => {
-  if (t.done || t.date >= today || t.kind === 'rev' || t.kind === 'fin') return false;
+  if (t.done || t.date >= today || t.kind === 'rev' || t.kind === 'fin' || behind(book, t)) return false;
   const s = book.subjects[t.subj];
   return !(t.kind === 'lec' && s && s.exam && s.exam <= today);
 }).sort(taskOrder);
@@ -61,11 +64,12 @@ export function plannerInput(book, today, minute = minuteOfDay()) {
   const waiting = new Set();
   for (const t of tasksOf(book)) {
     if (t.kind === 'lec' && !t.done && open.has(t.subj)) {
-      units.push({ id: t.id, lec: t.lec || t.id, subj: t.subj, n: t.n, o: t.o || 0, t: t.t, mins: t.mins, from: t.from, day: t.date });
+      if (behind(book, t)) continue;
+      units.push({ id: t.id, lec: t.lec || t.id, subj: t.subj, n: t.n, o: t.o || 0, t: t.t, mins: t.mins, from: t.from, day: t.date, again: t.again });
       waiting.add(t.lec || t.id);
     } else if (t.done) {
       if (t.doneOn === today) fixed[today] = (fixed[today] || 0) + t.mins;
-      if (t.kind === 'lec') {
+      if (t.kind === 'lec' && !t.again && !behind(book, t)) {
         const key = t.lec || t.id; const old = learned.get(key);
         learned.set(key, { lec: key, subj: t.subj, date: old && old.date > t.doneOn ? old.date : t.doneOn, mins: t.t || t.mins });
       }
@@ -73,7 +77,7 @@ export function plannerInput(book, today, minute = minuteOfDay()) {
     } else if (t.kind === 'own' && t.date >= today) fixed[t.date] = (fixed[t.date] || 0) + t.mins;
   }
   for (const key of waiting) learned.delete(key);
-  const finished = new Set(tasksOf(book).filter((t) => t.kind === 'fin' && t.done).map((t) => t.subj));
+  const finished = new Set(tasksOf(book).filter((t) => t.kind === 'fin' && t.done && !behind(book, t)).map((t) => t.subj));
   for (const s of subjects) if (finished.has(s.id)) s.final = 0;
   return {
     today, subjects, units, fixed, learned: [...learned.values()], reviewed,
@@ -162,11 +166,27 @@ export function forecast(book, today, n = 7, minute = null) {
   return days;
 }
 
+// A subject's lectures in teaching order, for the exam it is heading to. `all` adds those behind it.
+export function lecturesOf(book, id, all = false) {
+  const m = new Map();
+  for (const t of tasksOf(book)) {
+    if (t.subj !== id || t.kind !== 'lec' || t.again || (!all && behind(book, t))) continue;
+    const key = t.lec || t.id;
+    const l = m.get(key) || { key, n: t.n, title: t.title, parts: [], done: true, from: null };
+    l.parts.push(t);
+    if (!t.done) { l.done = false; l.from = t.from || l.from; }
+    m.set(key, l);
+  }
+  for (const l of m.values()) l.parts.sort((a, b) => a.o - b.o);
+  return [...m.values()].sort((a, b) => a.n - b.n);
+}
+export const lengthOf = (l) => l.parts[0].t || l.parts.reduce((m, t) => m + t.mins, 0);
+
 export function subjectProgress(book, id) {
   const lecs = new Map();
   let mins = 0; let doneMins = 0;
   for (const t of tasksOf(book)) {
-    if (t.subj !== id || t.kind !== 'lec') continue;
+    if (t.subj !== id || t.kind !== 'lec' || behind(book, t)) continue;
     const key = t.lec || t.id;
     lecs.set(key, (lecs.get(key) ?? true) && !!t.done);
     mins += t.mins; if (t.done) doneMins += t.mins;
@@ -197,7 +217,7 @@ export function realPace(book) {
   const by = new Map();
   for (const t of tasksOf(book)) {
     const got = spent.get(t.id);
-    if (t.kind !== 'lec' || !t.done || !got || got < 5) continue;
+    if (t.kind !== 'lec' || t.again || !t.done || !got || got < 5) continue;
     (by.get(t.subj) || by.set(t.subj, []).get(t.subj)).push(got / t.mins);
   }
   const out = [];
@@ -205,7 +225,7 @@ export function realPace(book) {
     if (list.length < 3) continue;
     list.sort((a, b) => a - b);
     const mid = list.length % 2 ? list[list.length >> 1] : (list[list.length / 2 - 1] + list[list.length / 2]) / 2;
-    const left = tasksOf(book).filter((t) => t.subj === subj && t.kind === 'lec' && !t.done);
+    const left = tasksOf(book).filter((t) => t.subj === subj && t.kind === 'lec' && !t.again && !t.done && !behind(book, t));
     if (!left.length || (mid < 1.2 && mid > 0.8)) continue;
     const usual = left[0].mins;
     const real = Math.max(10, Math.round((usual * mid) / 5) * 5);
@@ -246,12 +266,12 @@ export function cleanRecord(kind, id, r) {
   const base = { id, u: int(r.u, 0, 9e15, 0), x: r.x ? 1 : 0 };
   if (kind === 'skips') return valid(id) ? base : null;
   if (kind === 'subjects') {
-    return { ...base, name: str(r.name, 80) || 'مادة', tone: int(r.tone, 0, TONES - 1, 0), exam: valid(r.exam) ? r.exam : '', examAt: r.examAt === null || r.examAt === undefined ? null : int(r.examAt, 0, 1439, null), kindOf: str(r.kindOf, 30), buffer: r.buffer === undefined || r.buffer === null ? null : int(r.buffer, 0, 5, 1), final: r.final === undefined || r.final === null ? null : int(r.final, 0, 300, 60), gone: r.gone ? 1 : 0, made: int(r.made, 0, 9e15, 0) };
+    return { ...base, name: str(r.name, 80) || 'مادة', tone: int(r.tone, 0, TONES - 1, 0), exam: valid(r.exam) ? r.exam : '', examAt: r.examAt === null || r.examAt === undefined ? null : int(r.examAt, 0, 1439, null), kindOf: str(r.kindOf, 30), buffer: r.buffer === undefined || r.buffer === null ? null : int(r.buffer, 0, 5, 1), final: r.final === undefined || r.final === null ? null : int(r.final, 0, 300, 60), gone: r.gone ? 1 : 0, since: valid(r.since) ? r.since : '', made: int(r.made, 0, 9e15, 0) };
   }
   if (kind === 'tasks') {
     if (!valid(r.date)) return null;
     const t = { ...base, kind: ['lec', 'rev', 'fin', 'own'].includes(r.kind) ? r.kind : 'own', subj: str(r.subj, 90), title: str(r.title, 180), date: r.date, mins: int(r.mins, 1, 600, 30), done: r.done ? int(r.done, 0, 9e15, 1) : 0, doneOn: valid(r.doneOn) ? r.doneOn : r.done ? r.date : null, note: str(r.note, 4000), at: r.at === null || r.at === undefined ? null : int(r.at, 0, 1439, null) };
-    if (t.kind === 'lec') Object.assign(t, { lec: str(r.lec, 90) || id, n: int(r.n, 0, 1e5, 0), o: int(r.o, 0, 6000, 0), t: r.t ? int(r.t, 1, 6000, null) : null, from: valid(r.from) ? r.from : null });
+    if (t.kind === 'lec') Object.assign(t, { lec: str(r.lec, 90) || id, n: int(r.n, 0, 1e5, 0), o: int(r.o, 0, 6000, 0), t: r.t ? int(r.t, 1, 6000, null) : null, from: valid(r.from) ? r.from : null, ...(r.again ? { again: 1 } : {}) });
     if (t.kind === 'rev') t.refs = Array.isArray(r.refs) ? r.refs.slice(0, 60).filter((x) => x && typeof x.lec === 'string').map((x) => ({ lec: x.lec.slice(0, 90), stage: int(x.stage, 0, 9, 0) })) : [];
     if (r.pos !== undefined && r.pos !== null) t.pos = int(r.pos, -1e6, 1e6, 0);
     return t;
@@ -367,16 +387,20 @@ export function gradeCard(card, grade, now, exam = '') {
   return { ...card, level, ease, seen: now, due: now + wait, hits: (card.hits || 0) + (grade === 2 ? 1 : 0), miss: (card.miss || 0) + (grade === 0 ? 1 : 0) };
 }
 
+// Lectures that come week by week: `given` are out already, then `per` more every week on day `dow`.
+const nextOn = (d, today) => add(today, ((d - dow(today) + 7) % 7) || 7);
+export const givenOn = (i, drip, today) => (!drip || i < drip.given ? null : add(nextOn(drip.dow, today), Math.floor((i - drip.given) / Math.max(1, drip.per)) * 7));
+// How many a week it takes for all of them to be out before the exam.
+export function weeklyNeed({ count, given, dow: d, exam }, today) {
+  if (!valid(exam) || count <= given) return 1;
+  const weeks = Math.max(1, Math.floor((diff(nextOn(d, today), exam) - 2) / 7) + 1);
+  return Math.min(20, Math.ceil((count - given) / weeks));
+}
 export function lectureUnits({ id, count, mins, titles = [], startAt = 0, drip = null, today = iso() }) {
   return Array.from({ length: count }, (_, i) => {
-    let from = null;
-    if (drip && i >= drip.given) {
-      const first = add(today, ((drip.dow - dow(today) + 7) % 7) || 7);
-      from = add(first, Math.floor((i - drip.given) / Math.max(1, drip.per)) * 7);
-    }
+    const from = givenOn(i, drip, today);
     const l = titles[i] || {};
     return { id: `${id}:${startAt + i}`, lec: `${id}:${startAt + i}`, subj: id, n: startAt + i, o: 0, mins: l.mins || mins, title: clean(l.title), from };
   });
 }
-export const lastTeaching = (units) => units.reduce((m, u) => (u.from && u.from > m ? u.from : m), '');
 export { makePlan, num };

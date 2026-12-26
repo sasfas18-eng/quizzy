@@ -158,5 +158,4 @@ test('lectures taught weekly get their own dates', () => {
   const u = M.lectureUnits({ id: 'A', count: 10, mins: 45, drip: { given: 4, per: 3, dow: 1 }, today: T });
   assert.equal(u[3].from, null);
   assert.deepEqual(u.slice(4).map((x) => diff(T, x.from)), [1, 1, 1, 8, 8, 8]);
-  assert.equal(M.lastTeaching(u), add(T, 8));
 });

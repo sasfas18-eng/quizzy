@@ -1,5 +1,5 @@
 // What the student can do, as changes to the book, and what the hoopoe has to say. No page code here.
-import { DAYS, add, clock, dayMonth, dayName, daysCount, diff, duration, hourWords, lectures, relDay, tasksCount, valid, westernDigits } from './dates.js';
+import { DAYS, add, clock, dayMonth, dayName, daysCount, diff, dow, duration, hourWords, lectures, relDay, tasksCount, valid, westernDigits } from './dates.js';
 import { prayerWalls } from './prayers.js';
 import { cushions, makePlan, safeStart, state } from './planner.js';
 import * as M from './model.js';
@@ -58,7 +58,7 @@ export function nextAhead(book, today) {
 }
 
 // ---- subjects -----------------------------------------------------------------------------------
-export const blankDraft = (tone = 0) => ({ key: M.uid(), id: null, name: '', tone: tone % M.TONES, exam: '', examAt: null, count: 10, mins: 45, titles: '', weekly: false, given: 1, per: 2, dow: 0, before: 0 });
+export const blankDraft = (tone = 0) => ({ key: M.uid(), id: null, name: '', tone: tone % M.TONES, exam: '', examAt: null, count: 10, mins: 45, titles: '', weekly: false, given: 1, per: 2, dow: 0, before: 0, scope: 'new', again: 20 });
 
 // '| 60', a tab, or «60 د» after a title sets that lecture's minutes.
 export function parseTitles(text, fallback) {
@@ -69,21 +69,28 @@ export function parseTitles(text, fallback) {
   });
 }
 
-export function draftOf(book, s) {
-  const p = M.subjectProgress(book, s.id);
-  const open = M.tasksOf(book).find((t) => t.subj === s.id && t.kind === 'lec' && !t.done);
-  return { ...blankDraft(s.tone), key: s.id, id: s.id, name: s.name, exam: s.exam, wasExam: s.exam, examAt: s.examAt, count: p.total, had: p.total, done: p.done, mins: open ? open.t || open.mins : 45, wasMins: open ? open.t || open.mins : 45 };
+// A subject as the student edits it. Once its exam is over, what is being set is the next one.
+export function draftOf(book, s, today = '') {
+  const lecs = M.lecturesOf(book, s.id); const all = M.lecturesOf(book, s.id, true);
+  const usual = lecs.find((l) => !l.done) || all[all.length - 1];
+  const mins = usual ? M.lengthOf(usual) : 45;
+  const d = { ...blankDraft(s.tone), key: s.id, id: s.id, name: s.name, exam: s.exam, wasExam: s.exam, examAt: s.examAt, mins, wasMins: mins };
+  if (today && s.exam && s.exam <= today) return { ...d, next: true, exam: '', examAt: null, old: all.length, left: all.filter((l) => !l.done).length };
+  const later = lecs.filter((l) => !l.done && l.from && l.from > today);
+  const each = new Map(); for (const l of later) each.set(l.from, (each.get(l.from) || 0) + 1);
+  const was = later.length ? { weekly: true, given: lecs.length - later.length, per: Math.max(...each.values()), dow: dow(later[0].from) } : { weekly: false };
+  return { ...d, count: lecs.length, done: lecs.filter((l) => l.done).length, given: lecs.length, ...was, was, perSet: was.weekly };
 }
 
 export function draftProblem(d, today) {
   if (!d.name.trim()) return 'اكتب اسم المادة.';
-  if (d.id && d.exam === d.wasExam && d.exam <= today) return ''; // its exam has passed, or it never had one: a new name is fine
+  if (d.id && (d.next ? !d.exam : d.exam === d.wasExam && d.exam <= today)) return ''; // no new exam yet, or never one: a new name is fine
   if (!d.exam) return `حدّد موعد اختبار ${d.name}.`;
   if (!valid(d.exam)) return 'تاريخ الاختبار غير صحيح.';
   if (d.exam <= today) return `اختبار ${d.name} لازم يكون بعد اليوم.`;
   if (diff(today, d.exam) > 380) return 'الاختبار أبعد من سنة. اختر تاريخًا أقرب.';
   const n = Math.max(d.count, parseTitles(d.titles, d.mins).length);
-  if (n < 1) return `كم محاضرة في ${d.name}؟`;
+  if (n < 1 && !(d.next && d.scope === 'all' && d.old)) return `كم محاضرة ${d.next ? 'جديدة ' : ''}في ${d.name}؟`;
   if (n > 300) return 'الحد 300 محاضرة للمادة الواحدة.';
   return '';
 }
@@ -123,33 +130,44 @@ export function parseSchedule(text, today, tone = 0) {
 export function draftChanges(book, d, today, now = Date.now()) {
   const id = d.id || `s${d.key}`;
   const old = d.id ? book.subjects[d.id] : null;
-  const out = [['subjects', { ...(old || { made: now, buffer: null, final: null, kindOf: '', gone: 0 }), id, x: 0, name: M.clean(d.name, 80), tone: d.tone, exam: d.exam, examAt: d.examAt }]];
+  const subject = { ...(old || { made: now, buffer: null, final: null, kindOf: '', gone: 0 }), id, x: 0, name: M.clean(d.name, 80), tone: d.tone };
+  if (d.next && !d.exam) return [['subjects', subject]];
+  Object.assign(subject, { exam: d.exam, examAt: d.examAt }, d.next ? { since: old.exam } : {});
+  const tasks = new Map(); const put = (t) => tasks.set(t.id, t);
   const titles = parseTitles(d.titles, d.mins);
-  const mine = M.tasksOf(book).filter((t) => t.subj === id && t.kind === 'lec');
-  const have = new Set(mine.map((t) => t.lec || t.id));
-  const want = old ? Math.max(d.count, have.size && titles.length ? have.size + titles.length : 0) : Math.max(d.count, titles.length);
-  if (!old || want > have.size) {
-    const startAt = mine.reduce((m, t) => Math.max(m, t.n + 1), 0);
-    const units = M.lectureUnits({ id, count: want - have.size, mins: d.mins, titles, startAt, today, drip: d.weekly && !old ? { given: d.given, per: d.per, dow: d.dow } : null });
+  const all = M.lecturesOf(book, id, true); // `have` are those for the exam being set
+  const have = d.next ? [] : M.lecturesOf(book, id);
+  const want = Math.max(d.count, have.length && titles.length ? have.length + titles.length : titles.length);
+  const blank = { kind: 'lec', subj: id, x: 0, note: '', date: today, done: 0, doneOn: null };
+  const gone = new Set(); const added = [];
+  if (want > have.length) {
+    const units = M.lectureUnits({ id, count: want - have.length, mins: d.mins, titles, startAt: all.reduce((m, l) => Math.max(m, l.n + 1), 0), today });
     // Lectures studied before the subject was added count as done, long enough ago to need no short review.
     const long = add(today, -14); const known = old ? 0 : Math.min(d.before || 0, units.length);
-    units.forEach((u, i) => out.push(['tasks', { ...u, kind: 'lec', note: '', x: 0, ...(i < known ? { date: long, done: now, doneOn: long, from: null } : { date: today, done: 0 }) }]));
-  } else if (want < have.size) {
+    units.forEach((u, i) => { const t = { ...blank, ...u, ...(i < known ? { date: long, done: now, doneOn: long } : {}) }; put(t); added.push({ key: u.id, parts: [t] }); });
+  } else {
     // Fewer lectures: the last unfinished ones go.
-    const lecs = [...have].map((k) => ({ k, parts: mine.filter((t) => (t.lec || t.id) === k) })).filter((l) => l.parts.every((t) => !t.done)).sort((a, b) => b.parts[0].n - a.parts[0].n);
-    for (const l of lecs.slice(0, have.size - want)) for (const t of l.parts) out.push(['tasks', { ...t, x: 1 }]);
+    for (const l of have.filter((x) => x.parts.every((t) => !t.done)).reverse().slice(0, have.length - want)) { gone.add(l.key); for (const t of l.parts) put({ ...t, x: 1 }); }
   }
-  if (old && d.mins !== d.wasMins) {
+  if (old && !d.next && d.mins !== d.wasMins) {
     // A new length re-joins cut lectures: the first part takes the whole new time and the others go.
-    const gone = new Set(out.filter(([, r]) => r.x).map(([, r]) => r.id));
-    for (const t of mine) {
-      if (t.done || gone.has(t.id)) continue;
-      const parts = mine.filter((x) => (x.lec || x.id) === (t.lec || t.id));
-      if (parts.some((x) => x.done)) continue;
-      out.push(['tasks', t.o ? { ...t, x: 1 } : { ...t, mins: d.mins, t: null }]);
-    }
+    for (const l of have) if (!gone.has(l.key) && l.parts.every((t) => !t.done)) l.parts.forEach((t, i) => put(i ? { ...t, x: 1 } : { ...t, mins: d.mins, t: null }));
   }
-  return out;
+  // Each lecture waits for the day it is given. Set again only when the student changed how they come.
+  const was = d.was || { weekly: false };
+  if (d.weekly !== was.weekly || (d.weekly && (['given', 'per', 'dow'].some((k) => d[k] !== was[k]) || want !== have.length))) {
+    const drip = d.weekly ? { given: d.given, per: d.per, dow: d.dow } : null;
+    [...have.filter((l) => !gone.has(l.key)), ...added].forEach((l, i) => {
+      const from = M.givenOn(i, drip, today);
+      for (const t of l.parts) { const it = tasks.get(t.id) || t; if (!it.done && !it.x && (it.from || null) !== from) put({ ...it, from }); }
+    });
+  }
+  // An exam on everything: what was left comes back, and each finished lecture gets a shorter second look.
+  if (d.next && d.scope === 'all') for (const l of all) {
+    if (l.done) { const key = `${l.key}*${d.exam}`; put({ ...blank, id: key, lec: key, n: l.n, o: 0, t: null, at: null, from: null, mins: d.again, title: `مراجعة ${l.title || `المحاضرة ${l.n + 1}`}`, again: 1 }); }
+    else for (const t of l.parts) if (!t.done) put({ ...t, date: today, at: null });
+  }
+  return [['subjects', subject], ...[...tasks.values()].map((t) => ['tasks', t])];
 }
 export function dropSubject(book, id) {
   const s = book.subjects[id];
@@ -199,7 +217,7 @@ export function peakOf(days) {
 export function shorten(book, mins) {
   const out = [];
   const lecs = new Map();
-  for (const t of M.tasksOf(book)) if (t.kind === 'lec') lecs.set(t.lec || t.id, [...(lecs.get(t.lec || t.id) || []), t]);
+  for (const t of M.tasksOf(book)) if (t.kind === 'lec' && !M.behind(book, t)) lecs.set(t.lec || t.id, [...(lecs.get(t.lec || t.id) || []), t]);
   for (const parts of lecs.values()) {
     if (parts.some((t) => t.done) || (parts[0].t || parts[0].mins) <= mins) continue;
     parts.sort((a, b) => (a.o || 0) - (b.o || 0)).forEach((t, i) => out.push(['tasks', i ? { ...t, x: 1 } : { ...t, mins, t: null }]));
@@ -258,19 +276,23 @@ export function catchUp(book, today, minute) {
   return replan(book, today, minute, { also: own });
 }
 
-const memo = { key: null, at: '', value: null };
-export function outlook(book, today, minute) {
-  const at = `${today}/${Math.floor(minute / 15)}`;
-  if (memo.key === book && memo.at === at) return memo.value;
-  const week = M.forecast(book, today, 7, minute);
+// What the pages show of the days ahead. `glance` costs nothing and follows every tap at once; `outlook` also
+// asks the planner what could be better and how long the student can wait, which takes a slow phone a moment.
+export const momentOf = (today, minute) => `${today}/${Math.floor(minute / 15)}`;
+export function glance(book, today, minute) {
   const all = M.forecast(book, today, Math.max(7, horizon(book, today)));
-  const late = M.overdue(book, today);
+  return { week: M.forecast(book, today, 7, minute), all, late: M.overdue(book, today), peak: peakOf(all) };
+}
+const memo = { value: null };
+export function outlook(book, today, minute) {
+  const at = momentOf(today, minute);
+  if (memo.value?.of === book && memo.value.at === at) return memo.value;
   const input = M.plannerInput(book, today, minute);
   const next = replan(book, today, minute);
   const wait = input.units.length ? safeStart(input) : null;
-  const value = { week, all, late, input, next, wait, peak: peakOf(all), nextPeak: peakOf(M.forecast(next.book, today, Math.max(7, horizon(next.book, today)))), room: cushions(input, next.plan), news: null };
+  const value = { of: book, at, ...glance(book, today, minute), input, next, wait, nextPeak: peakOf(M.forecast(next.book, today, Math.max(7, horizon(next.book, today)))), room: cushions(input, next.plan), news: null };
   value.news = news(book, today, value);
-  Object.assign(memo, { key: book, at, value });
+  memo.value = value;
   return value;
 }
 

@@ -66,6 +66,8 @@ function deadline(subject, days, buffer) {
 }
 
 const byOrder = (a, b) => a.n - b.n || (a.o || 0) - (b.o || 0);
+// A subject's lectures keep their order. Old ones gone over again for a later exam are a line of their own.
+const lineOf = (u) => (u.again ? `${u.subj}*` : u.subj);
 
 // Cut a lecture that is longer than one sitting should be.
 export function splitUnit(unit, max) {
@@ -90,7 +92,7 @@ function assign(units, slots) {
 }
 
 // Total discomfort: a high power, so the heaviest day dominates and the rest are still evened out.
-const pain = (r) => (r === Infinity ? 1e12 : r ** 8);
+const pain = (r) => { if (r === Infinity) return 1e12; const r2 = r * r; const r4 = r2 * r2; return r4 * r4; };
 
 class Board {
   constructor(days, groups) {
@@ -112,63 +114,70 @@ class Board {
     for (const d of this.days) if (d.load > 0) r = Math.max(r, ratio(d));
     return r;
   }
-  // Cost of moving one of group g's sittings from day a to day b, with the lectures between shifting
-  // by one so that their order holds. Applies the move when `keep`.
-  tryMove(g, a, b, keep) {
-    const at = g.slots.indexOf(a);
-    const next = [...g.slots];
-    next[at] = b;
-    const slots = assign(g.units, next);
-    if (!slots) return Infinity;
-    const touched = new Set();
-    g.units.forEach((u, i) => {
-      if (g.slots[i] !== slots[i]) {
-        this.days[g.slots[i]].load -= u.mins;
-        this.days[slots[i]].load += u.mins;
-        touched.add(g.slots[i]).add(slots[i]);
+  // Every way one of group g's sittings can leave day a: it goes to day b, and the lectures between shift by one
+  // so that their order holds. Each way is kept with the minutes every day gains or loses, until the group moves.
+  ways(g, a) {
+    if (!g.ways) g.ways = new Map();
+    let list = g.ways.get(a);
+    if (list) return list;
+    list = [];
+    g.ways.set(a, list);
+    const { units, slots } = g;
+    if (slots.some((j, i) => i && j < slots[i - 1])) return list; // kept as laid: some are not taught yet
+    for (const dir of [1, -1]) {
+      // `p` is the sitting on its way: first the one at the edge of day a, then each one that is passed.
+      let p = dir > 0 ? slots.lastIndexOf(a) : slots.indexOf(a);
+      const from = p; const settled = []; // day, minutes, day, minutes ...
+      let came = 0; // minutes that arrived on the day p leaves
+      let open = true;
+      for (let b = a + dir; open && b >= 0 && b < this.days.length; b += dir) {
+        while (dir > 0 ? slots[p + 1] < b : slots[p - 1] > b) {
+          const to = slots[p + dir]; const u = units[p];
+          if (to > u.hi || to < u.lo) { open = false; break; }
+          if (to !== slots[p]) { if (came !== u.mins) settled.push(slots[p], came - u.mins); came = u.mins; }
+          p += dir;
+        }
+        const u = units[p];
+        if (!open || b > u.hi || b < u.lo) break;
+        if (this.days[b].cap <= 0) continue;
+        list.push({ g, b, from, to: p, dir, shift: came === u.mins ? [...settled, b, u.mins] : [...settled, slots[p], came - u.mins, b, u.mins] });
       }
-    });
-    let cost = 0;
-    for (const j of touched) cost += pain(ratio(this.days[j]));
-    if (keep) { g.slots = slots; return cost; }
-    g.units.forEach((u, i) => {
-      if (g.slots[i] !== slots[i]) {
-        this.days[slots[i]].load -= u.mins;
-        this.days[g.slots[i]].load += u.mins;
-      }
-    });
-    let before = 0;
-    for (const j of touched) before += pain(ratio(this.days[j]));
-    return cost - before;
+    }
+    return list;
+  }
+  take({ g, b, from, to, dir, shift }) {
+    for (let k = 0; k < shift.length; k += 2) this.days[shift[k]].load += shift[k + 1];
+    for (let i = from; i !== to; i += dir) g.slots[i] = g.slots[i + dir];
+    g.slots[to] = b;
+    g.ways = null;
   }
   // Move sittings off the heaviest days while that lowers the total discomfort.
   relax(limit = 400) {
     for (let step = 0; step < limit; step++) {
       const heavy = this.days.map((d, j) => [ratio(d), j]).filter(([, j]) => this.days[j].load > this.days[j].base)
         .sort((x, y) => y[0] - x[0]).slice(0, 6);
-      let best = null;
-      for (const [, a] of heavy) {
+      let best = null; let bestGain = -1e-12;
+      for (const [from, a] of heavy) {
         for (const g of this.groups) {
           if (!g.slots.includes(a)) continue;
-          const lo = Math.min(...g.units.map((u) => u.lo));
-          const hi = Math.max(...g.units.map((u) => u.hi));
-          for (let b = lo; b <= hi; b++) {
-            if (b === a || this.days[b].cap <= 0 || ratio(this.days[b]) >= ratio(this.days[a])) continue;
-            const gain = this.tryMove(g, a, b, false);
-            if (gain < -1e-12 && (!best || gain < best.gain - 1e-15)) best = { g, a, b, gain };
+          for (const way of this.ways(g, a)) {
+            if (ratio(this.days[way.b]) >= from) continue;
+            let gain = 0;
+            for (let k = 0; k < way.shift.length; k += 2) { const d = this.days[way.shift[k]]; gain += pain(ratio(d, way.shift[k + 1])) - pain(ratio(d)); }
+            if (gain < bestGain - (best ? 1e-15 : 0)) { best = way; bestGain = gain; }
           }
         }
         if (best) break; // the heaviest day that can be helped goes first
       }
       if (!best) return;
-      this.tryMove(best.g, best.a, best.b, true);
+      this.take(best);
     }
   }
 }
 
 function groupBy(units) {
   const m = new Map();
-  for (const u of units) (m.get(u.subj) || m.set(u.subj, []).get(u.subj)).push(u);
+  for (const u of units) (m.get(lineOf(u)) || m.set(lineOf(u), []).get(lineOf(u))).push(u);
   for (const list of m.values()) list.sort(byOrder);
   return m;
 }
@@ -259,16 +268,18 @@ function lay(input, prefs, buffers, finals) {
     // Cut a lecture only when it is longer than one sitting, or than the student's usual day.
     const caps = days.slice(0, hi + 1).map((d) => d.cap).filter((c) => c > 0).sort((a, b) => a - b);
     const max = Math.max(25, Math.min(prefs.split, caps[caps.length >> 1]));
-    let floor = 0;
+    const floors = {};
     for (const u of mine) {
       // A lecture cannot be studied before it is taught, nor before the one that precedes it.
       const from = u.from ? Math.max(0, num(u.from) - t0) : 0;
-      floor = Math.max(floor, from);
-      let lo = Math.min(floor, hi);
-      while (lo < hi && days[lo].cap <= 0) lo++;
+      const floor = floors[lineOf(u)] = Math.max(floors[lineOf(u)] || 0, from);
+      // One taught in the last days before the exam takes the days that were kept free for it.
+      const end = floor > hi ? deadline(s, days, 0) : hi;
+      let lo = Math.min(floor, end);
+      while (lo < end && days[lo].cap <= 0) lo++;
       for (const part of splitUnit(u, max)) {
         const day = part.day ? num(part.day) - t0 : undefined;
-        units.push({ ...part, lo, hi, day: day >= 0 ? day : undefined, late: from > hi });
+        units.push({ ...part, lo, hi: end, day: day >= 0 ? day : undefined, late: from > end });
       }
     }
   }

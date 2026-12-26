@@ -4,7 +4,7 @@ import { App, Btn, Icon, IconBtn, Toasts, useDark, useNow } from './ui.js';
 import { Mark } from './art.js';
 import { createStore } from './store.js';
 import { studyNow, duration, relDay } from './dates.js';
-import { catchUp, dropTask, nextAhead, outlook, peakOf, replan, subjectOf, titleOf, toggleTask, horizon } from './actions.js';
+import { catchUp, dropTask, glance, momentOf, nextAhead, outlook, peakOf, replan, subjectOf, titleOf, toggleTask, horizon } from './actions.js';
 import { forecast } from './model.js';
 import { KEEP_FROM, MODES, isOn, isOver, leftOf, newTimer, nextBreak, pause, resume, running, sessionOf } from './timer.js';
 import { chime, playSound, setVolume, stopSound, wake } from './audio.js';
@@ -75,7 +75,15 @@ function Root() {
     if (text) toast(text, label ? [UNDO, undo] : null);
   };
 
-  const look = outlook(book, today, minute);
+  // The page answers a tap at once; the hoopoe, who has to ask the planner, follows a moment later.
+  const [deep, setDeep] = useState(() => outlook(book, today, minute));
+  const at = momentOf(today, minute); const current = deep.of === book && deep.at === at;
+  useEffect(() => {
+    if (current) return undefined;
+    const id = setTimeout(() => setDeep(outlook(book, today, minute)), 120);
+    return () => clearTimeout(id);
+  }, [book, at, current]);
+  const look = current ? deep : { ...deep, ...glance(book, today, minute) };
 
   // ---- timer ----
   const finish = (early = false) => {

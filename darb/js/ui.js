@@ -22,6 +22,21 @@ export function useNow(on, every = 500) {
   return on ? Math.max(now, Date.now()) : Date.now();
 }
 
+// A calculation that takes a slow phone a moment follows the student's taps instead of holding them up.
+// Gives the last result, and a function for the one that belongs to what is on the screen right now.
+export function useLater(make, deps) {
+  const kept = useRef(null); const [, draw] = useState(0);
+  if (!kept.current) kept.current = { deps, value: make() };
+  const same = kept.current.deps.every((d, i) => d === deps[i]);
+  const now = () => { if (!same) kept.current = { deps, value: make() }; return kept.current.value; };
+  useEffect(() => {
+    if (same) return undefined;
+    const id = setTimeout(() => { now(); draw((n) => n + 1); }, 120);
+    return () => clearTimeout(id);
+  }, deps);
+  return [kept.current.value, now];
+}
+
 // How many windows hold the page still: a dialog can open over the focus view.
 let holds = 0;
 export function useHold() {
