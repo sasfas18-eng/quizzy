@@ -1,0 +1,91 @@
+/* Colours, type and the drawings. Khuzama (wild lavender) carries the page, the hoopoe's apricot acts,
+   and green is kept for what grows or is done. */
+@font-face{font-family:Kufam;src:url(../fonts/kufam-arabic-wght-normal.woff2) format("woff2");font-weight:400 900;font-display:swap;unicode-range:U+0600-06FF,U+0750-077F,U+0870-088E,U+0890-0891,U+0898-08E1,U+08E3-08FF,U+200C-200E,U+2010-2011,U+204F,U+2E41,U+FB50-FDFF,U+FE70-FE74,U+FE76-FEFC}
+@font-face{font-family:Kufam;src:url(../fonts/kufam-latin-wght-normal.woff2) format("woff2");font-weight:400 900;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:Alex;src:url(../fonts/alexandria-arabic.woff2) format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:Man;src:url(../fonts/manrope-latin.woff2) format("woff2");font-weight:200 800;font-display:swap}
+
+:root{
+  color-scheme:light dark;
+  --bg:light-dark(#fff,#17112a);
+  --field:light-dark(#f6f1fc,#1e1735);
+  --card:light-dark(#fff,#211a3a);
+  --raise:light-dark(#fff,#2a2148);
+  --line:light-dark(#e6ddf1,#3a2f5c);
+  --ink:light-dark(#2a1f45,#f1eafb);
+  --muted:light-dark(#665a80,#b5a8d0);
+  --violet:light-dark(#5b3e9e,#b99cf0);
+  --on-violet:light-dark(#fff,#1c1335);
+  --violet-soft:light-dark(#ece3f9,#34285a);
+  --violet-ink:light-dark(#4a3088,#d3c0f8);
+  --apricot:light-dark(#f28c45,#f59a58);
+  --on-apricot:#2a1536;
+  --apricot-soft:light-dark(#ffeedf,#43294a);
+  --apricot-ink:light-dark(#9a4710,#ffc08f);
+  --green:light-dark(#1c7a4c,#74d3a0);
+  --on-green:light-dark(#fff,#0d2a1c);
+  --green-soft:light-dark(#e2f4e9,#1f3c37);
+  --full:light-dark(#8f5600,#f6bd66);
+  --full-soft:light-dark(#fff1d6,#40304a);
+  --crunch:light-dark(#b3271f,#ff9486);
+  --crunch-soft:light-dark(#ffe6e2,#4d2440);
+  --crunch-fill:light-dark(#d8402f,#ef6a57);
+  --shade:light-dark(#2a1f4526,#0008);
+  --r:20px;
+  --head:Kufam,Alex,"Segoe UI",Tahoma,sans-serif;
+  --text:Man,Alex,"Segoe UI",Tahoma,sans-serif;
+}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+:root[data-mode=day]{color-scheme:light}:root[data-mode=night]{color-scheme:dark}
+
+/* one colour per subject */
+.t0{--t:light-dark(#6a48b5,#c3a8f5);--ts:light-dark(#eee6fb,#382b61)}
+.t1{--t:light-dark(#1f6799,#8cc8f2);--ts:light-dark(#e0f0fb,#1f3a5a)}
+.t2{--t:light-dark(#a3500f,#ffb27a);--ts:light-dark(#ffecdb,#4a2f3c)}
+.t3{--t:light-dark(#a8326a,#f7a0c6);--ts:light-dark(#fde6f0,#4a2549)}
+.t4{--t:light-dark(#25713f,#8bd8a4);--ts:light-dark(#e2f4e6,#203f3c)}
+.t5{--t:light-dark(#7d6000,#ecd06a);--ts:light-dark(#fbf1cd,#403748)}
+.t6{--t:light-dark(#0f6f73,#7fd6d6);--ts:light-dark(#dcf3f2,#1c3f50)}
+.t7{--t:light-dark(#7b4a3a,#e3b5a4);--ts:light-dark(#f6e8e2,#45303f)}
+
+/* the crest */
+.crest{display:block;width:100%;height:auto;overflow:visible;font-family:var(--text)}
+.crest .cap-line{fill:none;stroke:light-dark(#4a3088,#d3c0f8);stroke-width:2.4;stroke-dasharray:2 8;stroke-linecap:round;opacity:.65}
+.crest .cap-word{font-size:15px;font-weight:600;fill:light-dark(#4a3088,#d3c0f8);text-anchor:middle}
+.crest text{direction:rtl}
+.feather{cursor:pointer;outline:none}
+.feather .hit{fill:transparent}
+.feather .vane{fill:#f59b58;stroke:#c9682c;stroke-width:1;transition:fill .3s}
+.feather .band{fill:#fff6ec}
+.feather .tip{fill:#1f1636;transition:fill .3s;stroke:light-dark(#1f1636,#8a78bd);stroke-width:1.4}
+.feather .quill{stroke:#c9682c;stroke-width:1.6;fill:none;opacity:.55}
+.feather.full .vane{fill:#ee7f35}
+.feather.crunch .vane{fill:#e2553c;stroke:#8f2418}.feather.crunch .quill{stroke:#8f2418}.feather.crunch .tip{fill:#7d1710}
+.feather.off .vane{fill:#f8c79e}.feather.off .tip{fill:#6f6190}
+.feather .n{font-size:16px;font-weight:800;fill:#fff;text-anchor:middle;pointer-events:none}
+.feather .rest{fill:#fff;opacity:.8}
+.feather .day{font-size:16px;font-weight:650;fill:light-dark(#2a1f45,#f1eafb);text-anchor:middle}
+.feather.crunch .day{fill:var(--crunch);font-weight:800}
+.feather.picked .day{text-decoration:underline;text-decoration-thickness:2.5px;text-underline-offset:5px}
+.feather.picked .vane{stroke:light-dark(#2a1f45,#fff);stroke-width:2.6}
+.feather:focus-visible .vane{stroke:light-dark(#2a1f45,#fff);stroke-width:4}
+@media(hover:hover){.feather:hover .vane{fill:#ffb27a}.feather.crunch:hover .vane{fill:#ef6a57}}
+.exam-mark path{fill:light-dark(#8a5a34,#e0ad78)}
+.bird .body,.bird .head{fill:#f7a35f}
+.bird .chest,.bird .face{fill:#ffd9b0}
+.bird .wing,.bird .bill{fill:#1f1636}.bird .bill{stroke:light-dark(#1f1636,#7e6cb3);stroke-width:1.6;stroke-linejoin:round}.bird .bar{fill:#fff}
+.bird .bill-shine{stroke:#5b4a86;stroke-width:3;fill:none;stroke-linecap:round}
+.bird .eye{fill:#1f1636}.bird .glint{fill:#fff}
+.bird .brow,.bird .lid{stroke:#1f1636;stroke-width:6;fill:none;stroke-linecap:round}
+.bird .lid{stroke:#1f1636}
+.bird .cheek{fill:#ea6f4e;opacity:.75}
+
+/* the spring field */
+.khuzama{display:block;width:100%;height:100%}
+.khuzama .sun{fill:light-dark(#ffd3ab,#3b2a63)}
+.khuzama .k1{fill:light-dark(#d3c1ef,#2b1f50)}
+.khuzama .k2{fill:light-dark(#b497e0,#3a2a6b)}
+.khuzama .k3{fill:light-dark(#8d68cb,#4b3786)}
+.sprig path{stroke:light-dark(#5c4796,#7b62c4);stroke-width:2;fill:none;stroke-linecap:round}
+.sprig .bloom{fill:light-dark(#6a48b5,#a487ec);stroke:none}
+.sprig.near .bloom{fill:light-dark(#53339c,#c3a8f5)}

@@ -1,0 +1,10 @@
+<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><link rel="stylesheet" href="../css/base.css">
+<style>body{margin:0;background:var(--bg);color:var(--ink);font:16px var(--text)}h1{font:700 40px var(--head)}.row{display:flex;gap:20px;align-items:end;flex-wrap:wrap;padding:16px}.box{position:relative;width:520px;height:430px;background:light-dark(#efe6fa,#1d1438);overflow:hidden}.box .khuzama{position:absolute;inset:0}.box .crest{position:absolute;inset:0}</style>
+<body><script type="module">
+import {html,render} from '../js/vendor/htm-preact.js';import * as A from '../js/art.js';
+const mk=(a)=>a.map((x,i)=>({date:`2027-01-0${3+i}`,ratio:x[0],lecs:x[1],tasks:x[1],mins:x[0]*180,off:!!x[2],exams:x[3]?[{name:'التشريح'}]:[]}));
+const calm=mk([[.5,2],[.75,3],[.5,2],[0,0],[.6,2],[0,0,1],[.75,3,0,1]]),crunch=mk([[.75,3],[1.5,6],[1,4],[1.25,5],[1,4],[0,0,1],[.25,1,0,1]]),none=mk([[0,0],[0,0],[0,0],[0,0],[0,0],[0,0,1],[0,0]]);
+render(html`<div class=row>${[[calm,'calm'],[crunch,'crunch'],[none,'done']].map(([d,m])=>html`<div class=box><${A.Khuzama}/><${A.Crest} days=${d} today="2027-01-03" picked=${m=='calm'?'2027-01-04':''} pick=${()=>{}} mood=${m}/></div>`)}</div>
+<div class=row><h1>درب سعّد</h1><${A.Mark} size=96/><${A.Mark} size=40/><${A.Mark} size=24/><${A.Hoopoe} size=140/><${A.Hoopoe} size=140 asleep/><${A.Gate} size=110/><${A.Gate} size=110 open/><${A.Oasis} size=100/></div>
+<div class=row>${A.TREES.map((t,i)=>html`<div><${A.Tree} kind=${i} size=100/><br/>${t.name}</div>`)}<${A.Tree} sapling size=100/></div>`,document.body);
+</script></body></html>

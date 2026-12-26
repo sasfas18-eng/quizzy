@@ -1,0 +1,234 @@
+// Keeps the book: at once on this device, and in the student's own Claude account when the page is
+// opened there, so a phone and a laptop show the same thing. Works offline and catches up later.
+import { KINDS, cleanBook, cleanPrefs, cleanRecord, cleanTimer, emptyBook, merge } from './model.js';
+
+const KEY = 'darb:1';
+const LAST = 'darb:last';
+const SHARDS = 16; // documents per kind, so that none comes near the 256 KB a document may hold
+
+const read = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+const write = (k, v) => { try { localStorage.setItem(k, v); return true; } catch { return false; } };
+
+// Every record always lives in the same document, whichever device writes it.
+export function shardOf(kind, id) {
+  if (kind === 'subjects' || kind === 'skips') return kind;
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
+  return `${kind}-${h % SHARDS}`;
+}
+
+export function createStore({ now = Date.now, schedule = setTimeout, use = null } = {}) {
+  let who = read(LAST) || 'guest';
+  const keyFor = (id) => (id === 'guest' ? KEY : `${KEY}:${id}`);
+  const load = (id) => {
+    try { return cleanBook(JSON.parse(read(keyFor(id)) || 'null')); } catch { return emptyBook(); }
+  };
+  let book = load(who);
+  let status = 'device'; // device | temporary | connecting | saving | synced | offline | full
+  let col = null;
+  let heard = false; // the account's own copy has been read at least once
+  const exists = new Set();
+  const dirty = new Map(); // document id -> Set of record ids, or true for prefs and timer
+  const subs = new Set();
+  let undo = [];
+  let busy = false;
+  let retry = 0;
+  let timer = null;
+  let saveTimer = null;
+  let last = 0;
+
+  // Two changes in the same millisecond still have an order.
+  const stamp = () => { last = Math.max(last + 1, now()); return last; };
+  const tell = () => { for (const f of subs) f(); };
+  const setStatus = (s) => { if (s !== status) { status = s; tell(); } };
+
+  function keepLocal() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(flushLocal, 60);
+  }
+  function flushLocal() {
+    clearTimeout(saveTimer); saveTimer = null;
+    const ok = write(keyFor(who), JSON.stringify(book));
+    if (!ok && !col) setStatus('temporary');
+  }
+
+  const mark = (doc, id) => {
+    if (id === true) { dirty.set(doc, true); return; }
+    const set = dirty.get(doc);
+    if (set instanceof Set) set.add(id); else dirty.set(doc, new Set([id]));
+  };
+
+  function commit(next, touched) {
+    book = next;
+    for (const [doc, id] of touched) mark(doc, id);
+    keepLocal();
+    if (col) { setStatus('saving'); push(500); }
+    tell();
+  }
+
+  // changes: [[kind, record]], patch: {prefs, timer}. `label` makes the change one the student can take back.
+  function apply(changes, patch = {}, label = '') {
+    const next = { ...book };
+    const touched = []; const before = [];
+    for (const [kind, rec] of changes) {
+      const ok = rec && cleanRecord(kind, rec.id, rec);
+      if (!ok) continue;
+      if (next[kind] === book[kind]) next[kind] = { ...book[kind] };
+      before.push([kind, book[kind][ok.id] || { ...ok, x: 1 }]);
+      next[kind][ok.id] = { ...ok, u: stamp() };
+      touched.push([shardOf(kind, rec.id), rec.id]);
+    }
+    let prefsBefore = null;
+    if (patch.prefs) {
+      prefsBefore = book.prefs;
+      next.prefs = cleanPrefs({ ...book.prefs, ...patch.prefs, u: stamp() });
+      touched.push(['prefs', true]);
+    }
+    if ('timer' in patch) {
+      next.timer = patch.timer ? { ...patch.timer, x: 0, u: stamp() } : { x: 1, id: book.timer?.id || '', u: stamp() };
+      touched.push(['timer', true]);
+    }
+    if (!touched.length) return;
+    if (label) { undo = [...undo.slice(-19), { label, before, prefs: prefsBefore }]; }
+    commit(next, touched);
+  }
+
+  function takeBack() {
+    const step = undo[undo.length - 1];
+    if (!step) return null;
+    undo = undo.slice(0, -1);
+    apply(step.before, step.prefs ? { prefs: step.prefs } : {});
+    return step.label;
+  }
+
+  // ---- the account ----
+  const payload = (doc) => {
+    if (doc === 'prefs') return { prefs: book.prefs };
+    if (doc === 'timer') return { timer: book.timer || { x: 1, u: 1 } };
+    const kind = doc.split('-')[0];
+    const items = {};
+    for (const [id, r] of Object.entries(book[kind])) if (shardOf(kind, id) === doc) items[id] = r;
+    return { items };
+  };
+  const patchFor = (doc, ids) => {
+    if (ids === true) return payload(doc);
+    const kind = doc.split('-')[0];
+    const items = {};
+    for (const id of ids) if (book[kind][id]) items[id] = book[kind][id];
+    return { items };
+  };
+
+  function push(wait = 500) {
+    clearTimeout(timer);
+    timer = schedule(flush, wait);
+  }
+  async function flush() {
+    if (!col || busy || !heard) return;
+    if (!dirty.size) { setStatus('synced'); return; }
+    busy = true;
+    setStatus('saving');
+    try {
+      while (dirty.size && col) {
+        const [doc, ids] = dirty.entries().next().value;
+        dirty.delete(doc);
+        try {
+          // `update` merges record by record, so another device's records in the same document stay.
+          if (exists.has(doc)) await col.doc(doc).update(patchFor(doc, ids));
+          else { await col.doc(doc).set(payload(doc)); exists.add(doc); }
+        } catch (e) {
+          const again = dirty.get(doc);
+          dirty.set(doc, ids === true || again === true ? true : new Set([...ids, ...(again || [])]));
+          throw e;
+        }
+      }
+      retry = 0;
+      setStatus('synced');
+    } catch (e) {
+      const code = e?.code;
+      if (code === 'quota_exceeded') setStatus('full');
+      else if (['revoked', 'not_granted', 'capability_disabled', 'capability_removed', 'invalid_argument'].includes(code)) { col = null; setStatus('device'); } else {
+        setStatus('offline');
+        retry = Math.min(retry + 1, 6);
+        push(1500 * 2 ** retry);
+      }
+    } finally { busy = false; }
+  }
+
+  function hear(snap) {
+    const incoming = emptyBook(); incoming.prefs = null; incoming.timer = null;
+    for (const d of snap.docs) {
+      const data = d.data() || {};
+      if (!snap.metadata.fromCache) exists.add(d.id);
+      if (d.id === 'prefs') incoming.prefs = data.prefs ? cleanPrefs(data.prefs) : null;
+      else if (d.id === 'timer') incoming.timer = cleanTimer(data.timer);
+      else {
+        const kind = d.id.split('-')[0];
+        if (!KINDS.includes(kind)) continue;
+        for (const [id, r] of Object.entries(data.items || {})) {
+          const ok = cleanRecord(kind, id, r);
+          if (ok) incoming[kind][id] = ok;
+        }
+      }
+    }
+    const merged = merge(book, incoming);
+    const first = !heard && !snap.metadata.fromCache;
+    if (merged !== book) { book = merged; keepLocal(); tell(); }
+    if (first) {
+      heard = true;
+      // What this device has and the account does not, or has older, goes up now.
+      for (const kind of KINDS) for (const r of Object.values(book[kind])) if ((r.u || 0) > (incoming[kind][r.id]?.u || 0)) mark(shardOf(kind, r.id), r.id);
+      if (book.prefs.u > (incoming.prefs?.u || 0)) mark('prefs', true);
+      if ((book.timer?.u || 0) > (incoming.timer?.u || 0)) mark('timer', true);
+      if (dirty.size) push(0); else setStatus('synced');
+    }
+  }
+
+  async function connect() {
+    const claude = use || globalThis.claude?.use;
+    if (!claude) return;
+    setStatus('connecting');
+    let db = null; let user = null;
+    try { [db, user] = await Promise.all([claude('db'), claude('user')]); } catch { /* handled below */ }
+    const id = await Promise.resolve(user?.id?.()).catch(() => null);
+    if (!db || !id) { setStatus('device'); return; }
+    if (id !== who) {
+      // A different person on the same browser gets their own copy. Work done before signing in moves over.
+      const mine = load(id);
+      const guest = who === 'guest' ? book : emptyBook();
+      flushLocal();
+      who = id; write(LAST, id);
+      book = merge(mine, guest);
+      if (guest !== book) write(KEY, '');
+      flushLocal();
+      tell();
+    }
+    col = db.collection(`data/users/${id}`);
+    const slow = setTimeout(() => { if (!heard) setStatus('offline'); }, 10000);
+    col.onSnapshot((snap) => { if (!snap.metadata.fromCache) clearTimeout(slow); hear(snap); }, () => { clearTimeout(slow); col = null; setStatus('device'); });
+  }
+
+  if (typeof addEventListener === 'function') {
+    addEventListener('pagehide', () => { flushLocal(); if (dirty.size) flush(); });
+    addEventListener('online', () => { retry = 0; push(0); });
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.hidden) { flushLocal(); if (dirty.size) push(0); } });
+    // Another tab of the same page.
+    addEventListener('storage', (e) => {
+      if (e.key !== keyFor(who) || !e.newValue) return;
+      try { const m = merge(book, cleanBook(JSON.parse(e.newValue))); if (m !== book) { book = m; tell(); } } catch { /* a half-written copy is ignored */ }
+    });
+  }
+
+  return {
+    get book() { return book; },
+    get status() { return status; },
+    get undoLabel() { return undo.length ? undo[undo.length - 1].label : ''; },
+    subscribe(f) { subs.add(f); return () => subs.delete(f); },
+    apply, takeBack, connect, flushLocal, flush,
+    replace(raw) { // a restored backup: its records are stamped now, so that they win everywhere
+      const next = cleanBook(raw);
+      const changes = KINDS.flatMap((k) => Object.values(next[k]).map((r) => [k, r]));
+      apply(changes, { prefs: next.prefs }, 'استرجاع النسخة');
+    },
+    get pending() { return dirty.size; },
+  };
+}

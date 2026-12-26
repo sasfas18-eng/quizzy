@@ -1,0 +1,198 @@
+// The page itself: where the student is, what is open, the running timer, and what each tap does.
+import { html, render, useCallback, useEffect, useRef, useState } from './vendor/htm-preact.js';
+import { App, Btn, Dialog, Icon, IconBtn, Toasts, useNow } from './ui.js';
+import { Mark } from './art.js';
+import { createStore } from './store.js';
+import { iso, minuteOfDay, duration, relDay } from './dates.js';
+import { catchUp, dropTask, nextAhead, outlook, peakOf, replan, subjectOf, titleOf, toggleTask, horizon } from './actions.js';
+import { forecast } from './model.js';
+import { KEEP_FROM, MODES, isOn, isOver, leftOf, newTimer, nextBreak, pause, resume, running, sessionOf } from './timer.js';
+import { chime, playSound, setVolume, stopSound, wake } from './audio.js';
+import { Today, FocusView, clockFace } from './today.js';
+import { Path } from './path.js';
+import { Cards } from './cards.js';
+import { Forest } from './forest.js';
+import { Stats } from './stats.js';
+import { DIALOGS } from './dialogs.js';
+
+const store = createStore();
+const ROUTES = [['today', 'اليوم', 'house', Today], ['path', 'الدرب', 'route', Path], ['cards', 'البطاقات', 'layers', Cards], ['forest', 'غابتي', 'trees', Forest], ['stats', 'إحصائياتي', 'chart-no-axes-column', Stats]];
+const readRoute = () => { const h = location.hash.slice(1); return h === 'plans' ? 'path' : ROUTES.some((r) => r[0] === h) ? h : 'today'; };
+export const kept = { builder: null, card: null }; // what was being typed, kept if a dialog closes by accident
+
+const SYNC = {
+  device: ['smartphone', 'محفوظ على هذا الجهاز'], temporary: ['triangle-alert', 'المتصفح يمنع الحفظ'], connecting: ['refresh-cw', 'يتصل بحسابك'], saving: ['refresh-cw', 'يحفظ'],
+  synced: ['cloud-check', 'محفوظ في حسابك'], offline: ['cloud-off', 'بدون اتصال، محفوظ على الجهاز'], full: ['triangle-alert', 'مساحة الحفظ ممتلئة'],
+};
+
+function Root() {
+  const [, redraw] = useState(0);
+  const [clock, setClock] = useState(() => ({ today: iso(), minute: minuteOfDay() }));
+  const [route, setRoute] = useState(readRoute);
+  const [dialog, setDialog] = useState(null);
+  const [toasts, setToasts] = useState([]);
+  const [focus, setFocus] = useState(false);
+  const [sound, setSound] = useState(null);
+  const [chosen, choose] = useState('');
+  const dialogRef = useRef(null); dialogRef.current = dialog;
+  const { book } = store;
+  const { today, minute } = clock;
+
+  useEffect(() => store.subscribe(() => redraw((n) => n + 1)), []);
+  useEffect(() => {
+    const tick = () => { const t = iso(); const m = minuteOfDay(); setClock((c) => (c.today === t && Math.abs(c.minute - m) < 5 ? c : { today: t, minute: m })); };
+    const id = setInterval(tick, 20000);
+    const seen = () => { if (!document.hidden) tick(); };
+    document.addEventListener('visibilitychange', seen);
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', seen); };
+  }, []);
+  useEffect(() => {
+    const on = () => { setRoute(readRoute()); scrollTo(0, 0); };
+    addEventListener('hashchange', on);
+    return () => removeEventListener('hashchange', on);
+  }, []);
+  useEffect(() => {
+    const m = book.prefs.mode;
+    if (m === 'auto') document.documentElement.removeAttribute('data-mode'); else document.documentElement.setAttribute('data-mode', m);
+  }, [book.prefs.mode]);
+
+  const drop = useCallback((id) => setToasts((l) => l.filter((t) => t.id !== id)), []);
+  const toast = useCallback((text, act = null, ms = 7000) => {
+    const id = Math.random();
+    setToasts((l) => [...l.slice(-1), { id, text, act }]);
+    setTimeout(() => drop(id), ms);
+  }, []);
+  const undo = () => { const what = store.takeBack(); if (what) toast(`تراجعت عن: ${what}`, null, 3500); };
+  const open = (name, props = {}) => setDialog({ name, props, key: Math.random() });
+  const close = () => setDialog(null);
+  // One change by the student: applied, and offered back.
+  const run = (changes, { prefs = null, label = '', text = '' } = {}) => {
+    store.apply(changes, prefs ? { prefs } : {}, label);
+    if (text) toast(text, label ? ['تراجع', undo] : null);
+  };
+
+  const look = outlook(book, today, minute);
+
+  // ---- timer ----
+  const finish = (early = false) => {
+    const now = Date.now(); const t = store.book.timer;
+    if (!isOn(t)) return;
+    const task = store.book.tasks[t.task];
+    const ses = sessionOf(t, now, { title: task ? titleOf(store.book, task) : t.title, label: subjectOf(store.book, t.subj)?.name || '' });
+    const keep = ses && (!ses.part || ses.mins >= KEEP_FROM);
+    const b = nextBreak(keep ? { ...store.book, sessions: { ...store.book.sessions, [ses.id]: ses } } : store.book, today);
+    const auto = !early && t.mode === 'focus' && store.book.prefs.autoBreak && now - t.until < 6e4;
+    store.apply(keep ? [['sessions', ses]] : [], { timer: auto ? newTimer(store.book, b, now) : null });
+    if (!early && store.book.prefs.chime && now - t.until < 6e4) chime();
+    if (t.mode !== 'focus') { if (!early) toast('انتهت الاستراحة. جاهز للمحطة الجاية؟'); return; }
+    if (early) { toast(keep ? `انحفظت ${duration(ses.mins)} من المذاكرة` : 'توقف المؤقت. أقل من 5 دقائق ما تنحفظ.', null, 4500); return; }
+    if (dialogRef.current) toast('خلصت جلستك وزرعت شجرة', ['سجّل ملاحظة', () => open('finished', { id: ses.id, rest: b })], 12000);
+    else open('finished', { id: ses.id, rest: b });
+  };
+  const start = (mode, task = null) => {
+    wake();
+    if (isOn(store.book.timer) && store.book.timer.mode === 'focus') {
+      const old = store.book.timer; const ses = sessionOf(old, Date.now(), { title: store.book.tasks[old.task] ? titleOf(store.book, store.book.tasks[old.task]) : '', label: subjectOf(store.book, old.subj)?.name || '' });
+      if (ses && ses.mins >= KEEP_FROM) { store.apply([['sessions', ses]]); toast(`انحفظت ${duration(ses.mins)} من الجلسة السابقة`, null, 4000); }
+    }
+    store.apply([], { timer: newTimer(store.book, mode, Date.now(), { task }) });
+    if (task) choose(task.id);
+  };
+  const toggle = () => { const t = store.book.timer; if (!isOn(t)) return; wake(); store.apply([], { timer: running(t) ? pause(t, Date.now()) : resume(t, Date.now()) }); };
+  const timer = book.timer;
+  useEffect(() => {
+    if (!running(timer)) return undefined;
+    const check = () => { if (isOver(store.book.timer, Date.now())) finish(); };
+    check();
+    const id = setInterval(check, 1000);
+    document.addEventListener('visibilitychange', check);
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', check); };
+  }, [timer?.id, timer?.until, timer?.x]);
+
+  const hear = (kind, volume = sound?.volume ?? 0.5) => {
+    if (!kind) { stopSound(); setSound(null); return; }
+    if (sound?.kind === kind) setVolume(volume); else if (!playSound(kind, volume)) { toast('متصفحك ما يدعم أصوات الخلفية.'); return; }
+    setSound({ kind, volume });
+  };
+
+  const app = {
+    store, book, today, minute, look, route, focus, sound, chosen, kept,
+    go: (r) => { location.hash = r; }, open, close, toast, run, undo, choose, start, toggle, finish, hear, setFocus,
+    stop: () => finish(true),
+    tick: (id) => {
+      const t = book.tasks[id]; if (!t) return;
+      store.apply(toggleTask(book, id, today));
+      if (!t.done && isOn(timer) && timer.task === id) finish(true);
+    },
+    remove: (id) => { const t = book.tasks[id]; if (t) run(dropTask(book, id), { label: `حذف ${titleOf(book, t)}`, text: `حذفت ${titleOf(book, t)}` }); },
+    catchUp: () => {
+      const r = catchUp(book, today, minute);
+      const top = peakOf(forecast(r.book, today, Math.max(7, horizon(r.book, today))));
+      run(r.changes, { label: 'التوزيع الجديد', text: top ? `وزّعتها. أثقل يوم الآن ${relDay(top.date, today)}: ${duration(top.mins)}` : 'نقلتها لليوم' });
+    },
+    ahead: () => { const t = nextAhead(book, today); if (t) run([['tasks', { ...t, date: today, at: null }]], { label: 'تقديم محاضرة', text: `جبت لك ${titleOf(book, t)}` }); },
+    restDay: (date, on) => {
+      const also = [['skips', { id: date, x: on ? 0 : 1 }]];
+      const r = replan(book, today, minute, { also });
+      const top = peakOf(forecast(r.book, today, Math.max(7, horizon(r.book, today))));
+      run(r.changes, { label: on ? `راحة ${relDay(date, today)}` : `فتح ${relDay(date, today)}`, text: `${on ? `${relDay(date, today)} صار راحة` : `رجع ${relDay(date, today)} للمذاكرة`}${top ? `. أثقل يوم: ${duration(top.mins)}` : ''}` });
+    },
+  };
+  app.act = ([what]) => ({
+    build: () => open('builder'), adjust: () => open('days'), catch: app.catchUp, ahead: app.ahead,
+    preview: () => open('preview'), cards: () => app.go('cards'), notes: () => open('notes', { subj: look.week[0].exams[0]?.id }),
+  }[what]?.());
+
+  // Finished lectures of a past day that nobody ticked: spread again on their own, if the student asked for that.
+  const caught = useRef('');
+  useEffect(() => {
+    if (!book.prefs.autoCatch || store.status === 'connecting' || caught.current === today || !look.late.some((t) => t.kind === 'lec')) return;
+    caught.current = today; app.catchUp();
+  }, [book, today, store.status]);
+
+  const Page = ROUTES.find((r) => r[0] === route)[3];
+  const D = dialog && DIALOGS[dialog.name];
+  const [icon, words] = SYNC[store.status];
+  const dueCards = look.week && Object.keys(book.cards).length ? dueCount(book) : 0;
+  const nav = (cls) => html`<nav class=${cls} aria-label="الأقسام">${ROUTES.map(([id, name, ic]) => html`<a key=${id} href=${`#${id}`} aria-current=${route === id ? 'page' : null}><${Icon} name=${ic} size=${22} /><span>${name}</span>${id === 'cards' && dueCards > 0 && html`<b class="dot" aria-label=${`${dueCards} مستحقة`}>${dueCards > 99 ? '99+' : dueCards}</b>`}</a>`)}</nav>`;
+
+  return html`<${App.Provider} value=${app}>
+    <a class="skip" href="#main" onClick=${(e) => { e.preventDefault(); document.getElementById('main').focus(); }}>تخطَّ إلى المحتوى</a>
+    <header class="top"><div class="top-in">
+      <a class="brand" href="#today"><${Mark} size=${38} /><b>درب سعّد</b></a>
+      ${nav('tabs')}
+      <div class="top-end">
+        <button type="button" class=${`sync ${store.status}`} aria-label=${words} title=${words} onClick=${() => open('settings', { at: 'data' })}><${Icon} name=${icon} size=${18} /><span>${words}</span></button>
+        <${IconBtn} icon=${book.prefs.mode === 'night' ? 'sun' : 'moon'} label=${book.prefs.mode === 'night' ? 'الوضع النهاري' : 'الوضع الليلي'} onClick=${() => store.apply([], { prefs: { mode: book.prefs.mode === 'night' ? 'day' : 'night' } })} />
+        <${IconBtn} icon="settings" label="الإعدادات" onClick=${() => open('settings')} />
+      </div>
+    </div></header>
+    <main id="main" tabindex="-1" class=${`page p-${route}`}><${Page} key=${route} /></main>
+    ${isOn(timer) && !focus && route !== 'today' && html`<${MiniTimer} app=${app} />`}
+    ${nav('dock')}
+    ${focus && html`<${FocusView} />`}
+    ${D && html`<${D} key=${dialog.key} ...${dialog.props} />`}
+    <${Toasts} list=${toasts} drop=${drop} />
+  </${App.Provider}>`;
+}
+function dueCount(book) { const now = Date.now(); let n = 0; for (const c of Object.values(book.cards)) if (!c.x && c.due <= now) n++; return n; }
+
+function MiniTimer({ app }) {
+  const t = app.book.timer; const now = useNow(running(t)); const task = app.book.tasks[t.task];
+  return html`<div class="mini"><button type="button" class="mini-open" onClick=${() => app.setFocus(true)}><b>${clockFace(leftOf(t, now))}</b><span>${task ? titleOf(app.book, task) : MODES[t.mode]}</span></button>
+    <${IconBtn} icon=${running(t) ? 'pause' : 'play'} label=${running(t) ? 'إيقاف مؤقت' : 'كمّل'} onClick=${app.toggle} /></div>`;
+}
+
+let started = false;
+function start(seed) {
+  if (started) return; started = true;
+  if (seed?.builder) kept.builder = seed.builder;
+  if (seed?.card) kept.card = seed.card;
+  const root = document.getElementById('app'); root.textContent = '';
+  render(html`<${Root} />`, root);
+  store.connect();
+}
+const hot = globalThis.claude?.hot;
+hot?.snapshot?.(() => kept);
+if (hot?.ready) hot.ready(start); else start(hot?.data);
+export { Btn, Dialog };

@@ -1,0 +1,128 @@
+// Shared pieces of the page.
+import { createContext, html, useContext, useEffect, useRef, useState } from './vendor/htm-preact.js';
+import { ICONS } from './icons.js';
+import { DAYS, DAYS_SHORT, dayMonth, dow, duration, lectures, relDay, tasksCount, westernDigits } from './dates.js';
+import { state } from './planner.js';
+
+export const App = createContext(null);
+export const useApp = () => useContext(App);
+
+export const Icon = ({ name, size = 20 }) => html`<svg class="i" width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" dangerouslySetInnerHTML=${{ __html: ICONS[name] || '' }} />`;
+export const Btn = ({ kind = '', icon, children, ...p }) => html`<button type="button" class=${`btn ${kind}`} ...${p}>${icon && html`<${Icon} name=${icon} />`}<span>${children}</span></button>`;
+export const IconBtn = ({ icon, label, kind = '', size, ...p }) => html`<button type="button" class=${`icon-btn ${kind}`} aria-label=${label} title=${label} ...${p}><${Icon} name=${icon} size=${size} /></button>`;
+
+export function useNow(on, every = 500) {
+  const [now, set] = useState(Date.now());
+  useEffect(() => {
+    if (!on) return undefined;
+    set(Date.now());
+    const id = setInterval(() => set(Date.now()), every);
+    return () => clearInterval(id);
+  }, [on, every]);
+  return on ? Math.max(now, Date.now()) : Date.now();
+}
+
+let lock = 0;
+export function Dialog({ title, sub, onClose, children, foot, size = '', busy }) {
+  const ref = useRef(); const down = useRef(null);
+  useEffect(() => {
+    const d = ref.current;
+    if (!d.open) d.showModal();
+    d.querySelector('h2').focus({ preventScroll: true }); // not the close button: a screen reader starts at the title
+    document.documentElement.classList.toggle('locked', ++lock > 0);
+    return () => { document.documentElement.classList.toggle('locked', --lock > 0); if (d.open) d.close(); };
+  }, []);
+  return html`<dialog ref=${ref} class=${`dlg ${size}`} aria-label=${title} onCancel=${(e) => { if (e.target !== ref.current) return; e.preventDefault(); if (!busy) onClose(); }}
+    onPointerDown=${(e) => { down.current = e.target; }} onClick=${(e) => { if (e.target === ref.current && down.current === ref.current && !busy) onClose(); }}>
+    <header class="dlg-top"><div><h2 tabindex="-1">${title}</h2>${sub && html`<p>${sub}</p>`}</div><${IconBtn} icon="x" label="إغلاق" onClick=${onClose} /></header>
+    <div class="dlg-body">${children}</div>
+    ${foot && html`<footer class="dlg-foot">${foot}</footer>`}
+  </dialog>`;
+}
+
+export function Stepper({ id, label, value, set, min = 0, max = 999, step = 1, unit = '', size = '' }) {
+  const [typed, setTyped] = useState(null);
+  const put = (v) => set(Math.min(max, Math.max(min, v)));
+  const snap = (dir) => { setTyped(null); put(dir > 0 ? Math.floor(value / step + 1e-9) * step + step : Math.ceil(value / step - 1e-9) * step - step); };
+  return html`<div class=${`stepper ${size}`} role="group" aria-label=${label}>
+    <button type="button" aria-label=${`زيادة: ${label}`} disabled=${value >= max} onClick=${() => snap(1)}><${Icon} name="plus" size=${18} /></button>
+    <span class="stepper-v"><input id=${id} inputmode="numeric" autocomplete="off" size="3" aria-label=${label} value=${typed ?? String(value)}
+      onFocus=${(e) => { setTyped(String(value)); const t = e.target; setTimeout(() => t.select(), 0); }} onBlur=${() => setTyped(null)}
+      onInput=${(e) => { const s = westernDigits(e.target.value).replace(/\D/g, '').slice(0, 4); setTyped(s); if (s) put(+s); }}
+      onKeyDown=${(e) => { if (e.key === 'ArrowUp') { e.preventDefault(); snap(1); } if (e.key === 'ArrowDown') { e.preventDefault(); snap(-1); } }} />${unit && html`<small>${unit}</small>`}</span>
+    <button type="button" aria-label=${`إنقاص: ${label}`} disabled=${value <= min} onClick=${() => snap(-1)}><${Icon} name="minus" size=${18} /></button>
+  </div>`;
+}
+
+export const Segment = ({ label, options, value, set }) => html`<div class="segment" role="group" aria-label=${label}>${options.map(([v, text]) => html`<button key=${v} type="button" aria-pressed=${value === v} onClick=${() => set(v)}>${text}</button>`)}</div>`;
+export const Switch = ({ id, label, hint, on, set }) => html`<label class="switch" for=${id}><span>${label}${hint && html`<small>${hint}</small>`}</span><input id=${id} type="checkbox" role="switch" checked=${on} onChange=${(e) => set(e.target.checked)} /><i aria-hidden="true"></i></label>`;
+export const Field = ({ id, label, hint, children, error }) => html`<div class="field"><label for=${id}>${label}</label>${children}${hint && !error && html`<small>${hint}</small>`}${error && html`<small class="err" role="alert">${error}</small>`}</div>`;
+export const Woven = ({ value, max, label, tone = '' }) => html`<div class=${`woven ${tone}`} role="progressbar" aria-label=${label} aria-valuemin="0" aria-valuemax=${max} aria-valuenow=${Math.min(value, max)}><i style=${{ width: `${max ? Math.min(100, (value / max) * 100) : 0}%` }}></i></div>`;
+export const Tag = ({ s, children }) => html`<span class=${`tag t${s ? s.tone : 0}`}>${children || s?.name}</span>`;
+export const Empty = ({ art, title, children, act, level = 'h3' }) => html`<div class="empty">${art}<${level}>${title}</${level}>${children && html`<p>${children}</p>`}${act}</div>`;
+
+export const STATE_WORD = { calm: 'سالك', full: 'مضغوط', crunch: 'زنقة' };
+export const loadWords = (d) => `${d.lecs ? lectures(d.lecs) : d.tasks ? tasksCount(d.tasks) : 'فاضي'}${d.mins ? `، ${duration(d.mins)}` : ''}`;
+
+// The days ahead as columns, today at the right. `before` draws the old load behind the new one.
+export function LoadBars({ days, before = null, today, picked, pick, tall = 132 }) {
+  const top = Math.max(1.15, ...days.map((d) => Math.min(2, d.ratio)), ...(before || []).map((d) => Math.min(2, d.ratio)));
+  const h = (r) => `${(Math.min(2, r) / top) * 100}%`;
+  const box = useRef();
+  return html`<div class="bars" ref=${box} style=${{ '--tall': `${tall}px`, '--cap': h(1) }} role=${pick ? 'group' : 'img'} aria-label=${pick ? 'حمل الأيام' : `حمل الأيام: ${days.filter((d) => d.mins).slice(0, 12).map((d) => `${relDay(d.date, today)} ${loadWords(d)}`).join('، ')}`} tabindex=${pick ? null : 0}>
+    ${days.map((d, i) => {
+      const old = before?.[i]; const st = state(d.ratio);
+      const body = html`<span class="bar-col" aria-hidden="true">
+          ${old && old.mins > 0 && html`<i class="old" style=${{ height: h(old.ratio) }}></i>`}
+          ${d.mins > 0 && html`<i class=${`new ${st}`} style=${{ height: h(d.ratio) }}><b>${d.lecs || ''}</b></i>`}
+          ${d.off && !d.mins && html`<em title="راحة"></em>`}
+        </span>
+        <span class="bar-day" aria-hidden="true">${i === 0 && d.date === today ? 'اليوم' : DAYS_SHORT[dow(d.date)]}</span>
+        <span class=${`bar-num ${d.exams.length ? 'exam' : ''}`} aria-hidden="true">${d.exams.length ? html`<${Icon} name="flag" size=${15} />` : +d.date.slice(8)}</span>`;
+      const words = `${relDay(d.date, today)}: ${d.off && !d.mins ? 'راحة' : loadWords(d)}${d.exams.length ? `، اختبار ${d.exams.map((s) => s.name).join(' و')}` : ''}`;
+      return pick
+        ? html`<button key=${d.date} type="button" class=${`bar ${picked === d.date ? 'picked' : ''}`} aria-pressed=${picked === d.date} aria-label=${words} title=${words} onClick=${() => pick(d.date)}>${body}</button>`
+        : html`<span key=${d.date} class="bar" title=${words}>${body}</span>`;
+    })}
+  </div>`;
+}
+
+export function CapEditor({ cap, off, set, idp = 'cap' }) {
+  return html`<div class="caps">${[6, 0, 1, 2, 3, 4, 5].map((d) => {
+    const rest = off.includes(d);
+    const mins = rest ? 0 : cap[d];
+    const put = (m) => {
+      const c = [...cap]; if (m > 0) c[d] = m;
+      const o = off.filter((x) => x !== d);
+      set({ cap: c, off: m > 0 ? o : o.length >= 6 ? o : [...o, d] });
+    };
+    return html`<div key=${d} class=${`cap-row ${rest ? 'rest' : ''}`}><span id=${`${idp}-${d}`}>${DAYS[d]}</span>
+      <div class="stepper" role="group" aria-labelledby=${`${idp}-${d}`}>
+        <button type="button" aria-label=${`زيادة وقت ${DAYS[d]}`} disabled=${mins >= 720} onClick=${() => put(rest ? Math.max(30, 60) : Math.min(720, (Math.floor(mins / 30) + 1) * 30))}><${Icon} name="plus" size=${18} /></button>
+        <output>${rest ? 'راحة' : duration(mins)}</output>
+        <button type="button" aria-label=${`إنقاص وقت ${DAYS[d]}`} disabled=${rest} onClick=${() => put(mins <= 30 ? 0 : (Math.ceil(mins / 30) - 1) * 30)}><${Icon} name="minus" size=${18} /></button>
+      </div></div>`;
+  })}</div>`;
+}
+export function capWords(prefs) {
+  const by = new Map();
+  for (const d of [0, 1, 2, 3, 4, 5, 6]) { const m = prefs.off.includes(d) ? 0 : prefs.cap[d]; by.set(m, [...(by.get(m) || []), d]); }
+  const list = [...by].sort((a, b) => b[1].length - a[1].length);
+  return list.map(([m, ds], i) => (i === 0 && ds.length > 1 ? `${m ? duration(m) : 'راحة'} في اليوم` : `${ds.map((d) => DAYS[d]).join(' و')} ${m ? duration(m) : 'راحة'}`)).join('، ');
+}
+
+// Choose a day while seeing how full each one is.
+export function DayStrip({ days, today, value, set, add = 0, label = 'اختر اليوم', id }) {
+  const ref = useRef();
+  useEffect(() => { ref.current?.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'center' }); }, []);
+  return html`<div class="strip" role="group" aria-label=${label} ref=${ref} id=${id}>${days.map((d) => {
+    const mine = d.date === value;
+    const r = d.cap ? (d.mins + (mine ? 0 : add)) / d.cap : 9;
+    const st = d.cap ? state(r) : 'off';
+    return html`<button key=${d.date} type="button" class=${st} aria-pressed=${mine} onClick=${() => set(d.date)} aria-label=${`${relDay(d.date, today).split(' ')[0]} ${dayMonth(d.date)} ${d.off ? 'راحة' : d.mins ? `${duration(d.mins)}، ${loadWords(d).split('،')[0]}، ${STATE_WORD[st] || ''}` : 'فاضي'}`}>
+      <b>${relDay(d.date, today).split(' ')[0]}</b><small>${dayMonth(d.date)}</small><i><u style=${{ height: `${Math.min(100, (d.cap ? d.mins / d.cap : 0) * 100)}%` }}></u></i><small>${d.off ? 'راحة' : d.mins ? duration(d.mins) : 'فاضي'}</small></button>`;
+  })}</div>`;
+}
+
+export const Toasts = ({ list, drop }) => html`<div class="toasts" role="status" aria-live="polite">${list.map((t) => html`<div key=${t.id} class="toast"><span>${t.text}</span>${t.act && html`<button type="button" onClick=${() => { t.act[1](); drop(t.id); }}>${t.act[0]}</button>`}<${IconBtn} icon="x" size=${18} label="إخفاء" onClick=${() => drop(t.id)} /></div>`)}</div>`;
+export { html };
