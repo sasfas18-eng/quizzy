@@ -16,6 +16,7 @@ import { Stats } from './stats.js';
 import { DIALOGS } from './dialogs.js';
 import { clearExample, exampleChanges, hasExample } from './example.js';
 import { readyToSave, saveFile, saved } from './files.js';
+import { plainColours } from './colours.js';
 
 const store = createStore();
 const ROUTES = [['today', 'اليوم', 'house', Today], ['path', 'الدرب', 'route', Path], ['cards', 'البطاقات', 'layers', Cards], ['forest', 'غابتي', 'trees', Forest], ['stats', 'إحصائياتي', 'chart-no-axes-column', Stats]];
@@ -221,6 +222,7 @@ function MiniTimer({ app }) {
     <${IconBtn} icon=${running(t) ? 'pause' : 'play'} label=${running(t) ? 'إيقاف مؤقت' : 'كمّل'} onClick=${app.toggle} /></div>`;
 }
 
+plainColours();
 let started = false;
 function start(seed) {
   if (started) return; started = true;
