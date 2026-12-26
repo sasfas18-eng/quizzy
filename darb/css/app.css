@@ -98,7 +98,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;bor
 
 /* the hoopoe's news */
 .p-today{max-width:none;padding-inline:0}
-.hero{position:relative;overflow:hidden;background:light-dark(#efe7fb,#1b1335)}
+.hero{position:relative;overflow:hidden;overflow:clip;background:light-dark(#efe7fb,#1b1335)}
 .field-bg{position:absolute;inset:0;transform:scaleX(1)}
 .hero-in{position:relative;max-width:1240px;margin:auto;padding:0 24px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,560px);gap:16px;align-items:end;min-height:440px}
 .words{padding:44px 0 132px;align-self:center;display:grid;gap:12px;max-width:560px}
@@ -136,7 +136,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;bor
 
 /* timer */
 .col-side{display:grid;gap:32px;position:sticky;top:88px}
-.timer-card{display:grid;gap:18px;padding:0 0 20px;border-radius:26px;background:var(--field);overflow:hidden}
+.timer-card{display:grid;gap:18px;padding:0 0 20px;border-radius:26px;background:var(--field);overflow:hidden;overflow:clip}
 .timer-card>*:not(.scene-img){margin-inline:20px}
 .scene-img{position:relative}.scene-img img{width:100%;height:178px;object-fit:cover;object-position:0% 60%}
 .face{display:grid;gap:12px;justify-items:center;text-align:center}
@@ -324,6 +324,13 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;bor
   .week{grid-template-columns:repeat(7,auto);justify-content:space-between;gap:0}.week i{width:28px}.week b{font-size:.8125rem}
   .example{gap:10px}.example p,.example .btn{font-size:.9375rem;white-space:nowrap}.example .btn{padding-inline:12px}
 }
+/* a very long name may wrap or be cut, never push the page wider */
+.day-list,.stations,.late,.face,.timer-card,.station-main,.road-body,.card-list button,.subject button,.field{grid-template-columns:minmax(0,1fr)}
+.gates li button>span{grid-template-columns:minmax(0,1fr)}.cols>*,.cols>*>*,.road-head>div,.dlg-top>div,.dlg-body>*,.gates li *{min-width:0}
+.hero h1,.lead,.gates strong,.gates small,.road-head h3,.road-head p,.dlg-top h2,.dlg-top p,.toast,.chip,.hbars span,.panel h2{overflow-wrap:anywhere}.chip,.meta>*{max-width:100%}
+@media(max-width:350px){.face .segment button{padding-inline:4px;font-size:.875rem}}
+/* a phone held sideways, in full focus: the whole timer fits */
+@media(orientation:landscape) and (max-height:480px){.focus-panel{padding:14px 18px!important;max-height:calc(100dvh - 16px)!important}.focus-panel .face{gap:7px}.focus-panel .face.big .time{font-size:3.4rem;line-height:1.05}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important;animation-duration:.01ms!important;animation-iteration-count:1!important}}
 @media(max-width:480px){.sec-head{flex-wrap:nowrap}.sec-acts .add{padding:0;width:44px}.sec-acts .add span{display:none}}
 /* With Claude's own buttons in the header a small phone runs out of room: the name shrinks, then gives way to a warning. */
