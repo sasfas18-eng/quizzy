@@ -2,11 +2,11 @@
 import { html, useEffect, useMemo, useRef, useState } from './vendor/htm-preact.js';
 import { Btn, Empty, Icon, IconBtn, Tag, useApp } from './ui.js';
 import { Hoopoe } from './art.js';
-import { cardsCount, daysCount } from './dates.js';
+import { cardsCount, daysCount, duration } from './dates.js';
 import { gradeCard, live, subjectsOf } from './model.js';
 import { subjectOf } from './actions.js';
 
-const waitWords = (ms) => { const m = Math.round(ms / 6e4); if (m < 60) return `بعد ${m} د`; const h = Math.round(m / 60); if (h < 24) return `بعد ${h} س`; return `بعد ${daysCount(Math.round(h / 24))}`; };
+const waitWords = (ms) => { const m = Math.round(ms / 6e4); if (m < 60) return `بعد ${duration(m)}`; const h = Math.round(m / 60); if (h < 24) return `بعد ${duration(h * 60)}`; return `بعد ${daysCount(Math.round(h / 24))}`; };
 const GRADES = [['نسيت', 'x', 'crunch'], ['تردّدت', 'repeat', 'full'], ['أتقنت', 'check', 'calm']];
 
 // Reads a card aloud with a voice that lives on the device, so that its words go nowhere.
@@ -81,7 +81,7 @@ export function Cards() {
   const head = html`<div class="page-head"><div><h1>البطاقات</h1><p>${cards.length ? `${cardsCount(cards.length)}${strong ? `، ثابت منها ${strong}` : ''}` : 'سؤال وجواب من كل محاضرة، وترجع لك قبل ما تنساها'}</p></div><div class="acts"><${Btn} kind="pri" icon="plus" onClick=${() => app.open('card')}>أضف بطاقات</${Btn}></div></div>`;
   if (!cards.length) return html`${head}<${Empty} art=${html`<${Hoopoe} size=${132} />`} level="h2" title="ابدأ ببطاقة وحدة" act=${html`<div class="acts"><${Btn} kind="go lg" icon="plus" onClick=${() => app.open('card')}>أضف بطاقات</${Btn}></div>`}>بعد كل محاضرة اكتب سؤالين أو ثلاثة. أذكّرك بها بعد يوم، ثم ثلاثة، ثم أسبوع، ودايمًا قبل اختبارها.</${Empty}>`;
   return html`${head}
-    <section class=${`due ${due.length ? '' : 'none'}`}><${Hoopoe} size=${104} asleep=${!due.length} /><div><h2>${due.length ? `${cardsCount(due.length)} تنتظرك` : 'ما فيه شي مستحق الآن'}</h2><p>${due.length ? `تاخذ منك حوالي ${Math.max(1, Math.round(due.length * 0.3))} د` : mine.length ? `أقربها ${waitWords(Math.max(6e4, mine[0].due - now))}` : ''}</p></div>
+    <section class=${`due ${due.length ? '' : 'none'}`}><${Hoopoe} size=${104} asleep=${!due.length} /><div><h2>${due.length ? `${cardsCount(due.length)} تنتظرك` : 'ما فيه شي مستحق الآن'}</h2><p>${due.length ? `تاخذ منك حوالي ${duration(Math.max(1, Math.round(due.length * 0.3)))}` : mine.length ? `أقربها ${waitWords(Math.max(6e4, mine[0].due - now))}` : ''}</p></div>
       ${due.length > 0 ? html`<${Btn} kind="go lg" icon="play" onClick=${() => setRun({ key: now, ids: due.slice(0, 60).map((c) => c.id) })}>راجعها</${Btn}>` : mine.length > 0 && html`<${Btn} kind="soft lg" onClick=${() => setRun({ key: now, ids: mine.slice(0, 20).map((c) => c.id) })}>راجع على أي حال</${Btn}>`}</section>
     <div class="card-tools"><div class="search"><${Icon} name="search" size=${18} /><input id="card-q" type="search" aria-label="ابحث في البطاقات" placeholder="ابحث في البطاقات" value=${q} onInput=${(e) => setQ(e.target.value)} /></div>
       ${used.length > 0 && html`<div class="chips" role="group" aria-label="المادة"><button type="button" class="chip" aria-pressed=${!subj} onClick=${() => setSubj('')}>الكل</button>${used.map((s) => html`<button key=${s.id} type="button" class="chip" aria-pressed=${subj === s.id} onClick=${() => setSubj(s.id)}>${s.name}</button>`)}</div>`}</div>

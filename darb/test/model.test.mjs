@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as M from '../js/model.js';
 import { makePlan } from '../js/planner.js';
-import { add, count, lectures, duration, relDay, valid, westernDigits, diff } from '../js/dates.js';
+import { add, count, lectures, duration, plainSpaces, relDay, valid, westernDigits, diff } from '../js/dates.js';
 
 const T = '2027-01-03';
 const put = (book, changes) => M.withChanges(book, changes.map(([k, r]) => [k, M.cleanRecord(k, r.id, { u: 1, ...r })]));
@@ -17,9 +17,9 @@ const planned = (book, today = T, extra = {}) => {
 };
 
 test('Arabic counting and time', () => {
-  assert.deepEqual([1, 2, 3, 10, 11, 100, 103].map(lectures), ['محاضرة', 'محاضرتين', '3 محاضرات', '10 محاضرات', '11 محاضرة', '100 محاضرة', '103 محاضرات']);
-  assert.equal(count(0, 'أ', 'ب', 'ج', 'د'), '0 د');
-  assert.equal(duration(45), '45 د'); assert.equal(duration(60), '1 س'); assert.equal(duration(135), '2 س 15 د');
+  assert.deepEqual([1, 2, 3, 10, 11, 100, 103].map((n) => plainSpaces(lectures(n))), ['محاضرة', 'محاضرتين', '3 محاضرات', '10 محاضرات', '11 محاضرة', '100 محاضرة', '103 محاضرات']);
+  assert.equal(count(0, 'أ', 'ب', 'ج', 'د'), '0\u00a0د');
+  assert.equal(duration(45), '45\u00a0د'); assert.equal(duration(60), '1\u00a0س'); assert.equal(duration(135), '2\u00a0س\u00a015\u00a0د'); // never apart at the end of a line
   assert.equal(relDay(T, T), 'اليوم'); assert.equal(relDay(add(T, 1), T), 'بكرة'); assert.equal(relDay(add(T, 2), T), 'الثلاثاء');
   assert.equal(valid('2027-02-30'), false); assert.equal(westernDigits('٢٥ و۳'), '25 و3');
 });

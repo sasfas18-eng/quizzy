@@ -21,7 +21,7 @@ export function WeekCard({ w, name, goal }) {
   const most = Math.max(goal / 2, ...w.days.map((d) => d.mins)); // the longest day opens the crest fully
   const angle = (i) => 40 - 19.5 * i;
   const words = { font: (weight, size, face = 'text') => ({ fontFamily: `var(--${face})`, fontWeight: weight, fontSize: `${size}px`, direction: 'rtl' }) };
-  const stats = [[duration(w.mins), 'تركيز'], [w.lecs, w.lecs === 1 ? 'محاضرة خلصتها' : w.lecs === 2 ? 'محاضرتين خلصتهم' : `${count(w.lecs, '', '', 'محاضرات', 'محاضرة').replace(/^\d+ /, '')} خلصتها`], [w.trees, w.trees >= 3 && w.trees <= 10 ? 'أشجار زرعتها' : 'شجرة زرعتها']];
+  const stats = [[duration(w.mins), 'تركيز'], [w.lecs, w.lecs === 1 ? 'محاضرة خلصتها' : w.lecs === 2 ? 'محاضرتين خلصتهم' : `${count(w.lecs, '', '', 'محاضرات', 'محاضرة').replace(/^\d+\s/, '')} خلصتها`], [w.trees, w.trees >= 3 && w.trees <= 10 ? 'أشجار زرعتها' : 'شجرة زرعتها']];
   return html`<svg class="week-card" viewBox="0 0 1080 1350" role="img" aria-label=${`${duration(w.mins)} تركيز، ${lectures(w.lecs)}، ${treesCount(w.trees)}`}>
     <rect width="1080" height="1350" fill="#ece3f9" />
     <circle cx="500" cy="700" r="330" fill="#ffd3a5" />

@@ -1,5 +1,5 @@
 // What the student can do, as changes to the book, and what the hoopoe has to say. No page code here.
-import { DAYS, add, clock, dayMonth, dayName, daysCount, diff, dow, duration, hourWords, lectures, relDay, tasksCount, valid, westernDigits } from './dates.js';
+import { DAYS, add, clock, dayMonth, dayName, daysCount, diff, dow, duration, hourWords, lectures, plainSpaces, relDay, tasksCount, valid, westernDigits } from './dates.js';
 import { prayerWalls } from './prayers.js';
 import { capacityOf, cushions, makePlan, safeStart, state } from './planner.js';
 import * as M from './model.js';
@@ -13,7 +13,7 @@ export function titleOf(book, t) {
     return ns.length ? `مراجعة ${ns.length === 1 ? 'المحاضرة' : 'المحاضرات'}\u00a0${ns.join('،\u00a0')}` : 'مراجعة سريعة';
   }
   if (t.kind === 'fin') return 'مراجعة ختامية واختبار ذاتي';
-  if (t.kind === 'lec') return t.title || `المحاضرة ${t.n + 1}`;
+  if (t.kind === 'lec') return t.title || `المحاضرة\u00a0${t.n + 1}`;
   return t.title || 'مهمة';
 }
 // The numbers of the lectures a short review goes back to.
@@ -35,7 +35,7 @@ export function partOf(book, t) {
     partsCache.set(book.tasks, m);
   }
   const l = m.get(t.lec) || [];
-  return l.length > 1 ? `الجزء ${l.findIndex((x) => x.id === t.id) + 1} من ${l.length}` : '';
+  return l.length > 1 ? `الجزء\u00a0${l.findIndex((x) => x.id === t.id) + 1} من ${l.length}` : '';
 }
 
 // ---- tasks --------------------------------------------------------------------------------------
@@ -342,10 +342,10 @@ export function rescues(book, today, minute) {
   if (day) add2('day', day.title, day.res, { prefs: day.prefs });
 
   const short = least(lengths, (m) => replan(book, today, minute, { also: shorten(book, m) }));
-  if (short) add2('short', `خلّ المحاضرة ${short.step} د بدل ${usual}`, short.res);
+  if (short) add2('short', `خلّ المحاضرة ${duration(short.step)} بدل ${duration(usual)}`, short.res);
 
   const mix = lengths.length && least([1, 2, 3, 4, 5, 6].filter((k) => lengths[k - 1]), (k) => replan(book, today, minute, { also: shorten(book, lengths[k - 1]), prefs: more(k * 15) }));
-  if (mix && mix.step * 15 < time.step) add2('mix', `زد ${duration(mix.step * 15)} في اليوم، وخلّ المحاضرة ${lengths[mix.step - 1]} د`, mix.res, { prefs: more(mix.step * 15) });
+  if (mix && mix.step * 15 < time.step) add2('mix', `زد ${duration(mix.step * 15)} في اليوم، وخلّ المحاضرة ${duration(lengths[mix.step - 1])}`, mix.res, { prefs: more(mix.step * 15) });
   return { now, list: list.sort((a, b) => b.enough - a.enough) };
 }
 
@@ -439,7 +439,7 @@ function news(book, today, o) {
 }
 
 // ---- calendar export ----------------------------------------------------------------------------
-const esc = (s) => String(s).replace(/([\\;,])/g, '\\$1').replace(/\r?\n/g, '\\n');
+const esc = (s) => plainSpaces(s).replace(/([\\;,])/g, '\\$1').replace(/\r?\n/g, '\\n');
 const fold = (line) => { // 75 bytes a line, never inside a letter
   const out = []; let cur = ''; let size = 0;
   for (const ch of line) { const b = new TextEncoder().encode(ch).length; if (size + b > (out.length ? 74 : 75)) { out.push(cur); cur = ''; size = 0; } cur += ch; size += b; }
@@ -506,8 +506,8 @@ export function planText(book, today, days) {
     const name = relDay(d.date, today); const date = `${dayName(d.date)} ${dayMonth(d.date)}`;
     out.push('', `${name === date ? date : `${name}، ${name === dayName(d.date) ? dayMonth(d.date) : date}`}${tasks.length ? ` (${duration(tasks.reduce((m, t) => m + t.mins, 0))})` : ''}`);
     for (const s of d.exams) out.push(`*اختبار ${s.name}${s.examAt !== null ? `، ${hourWords(s.examAt)}` : ''}*`); // bold in WhatsApp
-    for (const t of tasks) { const s = subjectOf(book, t.subj); const part = partOf(book, t); out.push(`- ${s ? `${s.name}: ` : ''}${titleOf(book, t).replace(/\u00a0/g, ' ')}${part ? `، ${part}` : ''}، ${duration(t.mins)}`); }
+    for (const t of tasks) { const s = subjectOf(book, t.subj); const part = partOf(book, t); out.push(`- ${s ? `${s.name}: ` : ''}${titleOf(book, t)}${part ? `، ${part}` : ''}، ${duration(t.mins)}`); }
   }
-  return out.length ? ['جدولي من درب سعّد', ...out].join('\n') : '';
+  return out.length ? plainSpaces(['جدولي من درب سعّد', ...out].join('\n')) : '';
 }
 export { state };

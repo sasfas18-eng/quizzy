@@ -2,6 +2,8 @@
 // a UTC day number, so a clock change never shifts a day.
 const DAY = 864e5;
 const p2 = (n) => String(n).padStart(2, '0');
+const NB = '\u00a0'; // a number stays on one line with its word
+export const plainSpaces = (s) => String(s).replace(/\u00a0/g, ' '); // for words that leave the page
 
 export const iso = (d = new Date()) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 export const num = (s) => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)) / DAY;
@@ -20,31 +22,31 @@ export function studyNow(newDay = 0, d = new Date()) {
 }
 export const clock = (m) => `${p2(Math.floor(m / 60) % 24)}:${p2(m % 60)}`;
 // How people here say it: 5:30 م
-export const hourWords = (m) => `${Math.floor(m / 60) % 12 || 12}:${p2(m % 60)} ${Math.floor(m / 60) % 24 < 12 ? 'ص' : 'م'}`;
+export const hourWords = (m) => `${Math.floor(m / 60) % 12 || 12}:${p2(m % 60)}${NB}${Math.floor(m / 60) % 24 < 12 ? 'ص' : 'م'}`;
 export const parseClock = (s) => (/^\d\d:\d\d$/.test(s || '') ? +s.slice(0, 2) * 60 + +s.slice(3) : null);
 
 export const DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 export const DAYS_SHORT = ['أحد', 'اثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'];
 export const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 export const dayName = (s) => DAYS[dow(s)];
-export const dayMonth = (s) => `${+s.slice(8)} ${MONTHS[+s.slice(5, 7) - 1]}`;
+export const dayMonth = (s) => `${+s.slice(8)}${NB}${MONTHS[+s.slice(5, 7) - 1]}`;
 export const longDate = (s) => `${dayName(s)} ${dayMonth(s)}`;
 // The Hijri day as well, where the browser knows the Umm al-Qura calendar.
 let hijriWords;
 export function hijri(s) {
   try {
     hijriWords = hijriWords || new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura-nu-latn', { day: 'numeric', month: 'long', timeZone: 'UTC' });
-    return hijriWords.resolvedOptions().calendar === 'islamic-umalqura' ? hijriWords.format(new Date(num(s) * DAY)) : '';
+    return hijriWords.resolvedOptions().calendar === 'islamic-umalqura' ? hijriWords.format(new Date(num(s) * DAY)).replace(' ', NB) : '';
   } catch { return ''; }
 }
 
 // Arabic counting: 1 / 2 / 3-10 / 11+. `one` and `two` carry the noun alone.
 export function count(n, one, two, few, many = one) {
-  if (n === 0) return `0 ${many}`;
+  if (n === 0) return `0${NB}${many}`;
   if (n === 1) return one;
   if (n === 2) return two;
   const r = n % 100;
-  return `${n} ${r >= 3 && r <= 10 ? few : many}`;
+  return `${n}${NB}${r >= 3 && r <= 10 ? few : many}`;
 }
 export const lectures = (n) => count(n, 'محاضرة', 'محاضرتين', 'محاضرات', 'محاضرة');
 export const daysCount = (n) => count(n, 'يوم', 'يومين', 'أيام', 'يوم');
@@ -56,7 +58,7 @@ export const cardsCount = (n) => count(n, 'بطاقة', 'بطاقتين', 'بط�
 export function duration(mins) {
   const m = Math.max(0, Math.round(mins));
   const h = Math.floor(m / 60);
-  return h ? (m % 60 ? `${h} س ${m % 60} د` : `${h} س`) : `${m} د`;
+  return h ? (m % 60 ? `${h}${NB}س${NB}${m % 60}${NB}د` : `${h}${NB}س`) : `${m}${NB}د`;
 }
 // «اليوم»، «بكرة»، «الثلاثاء» within the week, otherwise weekday and date.
 export function relDay(s, today) {

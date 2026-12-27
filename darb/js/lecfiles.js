@@ -12,7 +12,7 @@ export const typeOf = (f) => KEPT[ext(f.name)] || (Object.values(KEPT).includes(
 export const isNamed = (f) => NAMED.includes(ext(f.name));
 export const apart = (name) => `\u2068${name}\u2069`; // a name in English keeps its own direction inside an Arabic sentence
 export const filesCount = (n) => count(n, 'ملف واحد', 'ملفين', 'ملفات', 'ملف');
-export const sizeWords = (b) => (b < 1e6 ? `${Math.max(1, Math.round(b / 1024))} كيلو` : `${(b / 1048576).toFixed(b < 1e7 ? 1 : 0).replace(/\.0$/, '')} ميغا`);
+export const sizeWords = (b) => (b < 1e6 ? `${Math.max(1, Math.round(b / 1024))}\u00a0كيلو` : `${(b / 1048576).toFixed(b < 1e7 ? 1 : 0).replace(/\.0$/, '')}\u00a0ميغا`);
 // Files that can be used, and what to say about the ones that cannot.
 export function sift(files, only = '') {
   const good = []; const bad = [];

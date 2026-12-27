@@ -6,7 +6,7 @@ import { behind as past, beyond, live, realPace, streak, subjectsOf, tasksOf, da
 import { replan, subjectOf } from './actions.js';
 import { between, weekOf } from './share.js';
 
-const brief = (m) => (m < 60 ? `${m} د` : m % 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}` : `${m / 60} س`); // fits over a narrow bar
+const brief = (m) => (m < 60 ? `${m}\u00a0د` : m % 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}` : `${m / 60}\u00a0س`); // fits over a narrow bar
 const PARTS = [['الفجر والصباح', 4, 12], ['الظهر والعصر', 12, 18], ['المساء', 18, 23], ['آخر الليل', 23, 28]];
 
 export function Stats() {
@@ -41,10 +41,10 @@ export function Stats() {
   const applyPace = (p) => {
     const also = tasksOf(book).filter((t) => t.subj === p.subj && t.kind === 'lec' && !t.again && !t.done && !t.t && !past(book, t)).map((t) => ['tasks', { ...t, mins: p.real }]);
     const r = replan(book, today, minute, { also });
-    app.run(r.changes, { label: 'تحديث مدة المحاضرات', text: `صارت محاضرات ${subjectOf(book, p.subj).name} ${p.real} د، ووزّعتها من جديد` });
+    app.run(r.changes, { label: 'تحديث مدة المحاضرات', text: `صارت محاضرات ${subjectOf(book, p.subj).name} ${duration(p.real)}، ووزّعتها من جديد` });
   };
   return html`<div class="page-head"><div><h1>إحصائياتي</h1><p>${s.all ? `ذاكرت ${duration(s.all)} من يوم بدأت` : 'تبدأ الأرقام مع أول جلسة تركيز'}</p></div>${s.all > 0 && html`<div class="acts"><${Btn} kind="soft" icon="image" onClick=${() => app.open('week')}>صورة أسبوعي</${Btn}></div>`}</div>
-    ${pace.map((p) => html`<section key=${p.subj} class="pace"><${Icon} name="lightbulb" size=${24} /><div><h2>${subjectOf(book, p.subj).name} تاخذ منك ${p.real} د للمحاضرة</h2><p>مخططها ${p.usual} د. هذا متوسط آخر ${lectures(p.from)} خلصتها بالمؤقت.</p></div><${Btn} kind="pri" onClick=${() => applyPace(p)}>حدّث الباقي (${p.left})</${Btn}></section>`)}
+    ${pace.map((p) => html`<section key=${p.subj} class="pace"><${Icon} name="lightbulb" size=${24} /><div><h2>${subjectOf(book, p.subj).name} تاخذ منك ${duration(p.real)} للمحاضرة</h2><p>مخططها ${duration(p.usual)}. هذا متوسط آخر ${lectures(p.from)} خلصتها بالمؤقت.</p></div><${Btn} kind="pri" onClick=${() => applyPace(p)}>حدّث الباقي (${p.left})</${Btn}></section>`)}
     <div class="stat-grid">
       <section class="panel wide"><div class="week-head"><h2 aria-live="polite">${back === 0 ? 'هذا الأسبوع' : back === 1 ? 'الأسبوع الماضي' : between(w.from, w.to)}</h2>
           ${s.first < s.start && html`<div class="sec-acts"><${IconBtn} icon="chevron-right" label="الأسبوع اللي قبله" disabled=${s.first >= w.from} onClick=${() => setBack(back + 1)} /><${IconBtn} icon="chevron-left" label="الأسبوع اللي بعده" disabled=${!back} onClick=${() => setBack(back - 1)} /></div>`}

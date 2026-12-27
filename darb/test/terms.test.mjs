@@ -79,7 +79,7 @@ test('the next exam on new lectures only: a fresh start, and what was left stays
   assert.equal(M.plannerInput(b, day, NOON).units.length, 5);
   assert.equal(M.tasksOf(b).filter((t) => t.kind === 'fin' && !t.done).length, 1, 'its own last review');
   assert.equal(lecs(b).length, 11, 'nothing is lost');
-  assert.deepEqual(lecs(b).slice(-5).map((t) => A.titleOf(b, t)), [7, 8, 9, 10, 11].map((n) => `المحاضرة ${n}`));
+  assert.deepEqual(lecs(b).slice(-5).map((t) => A.titleOf(b, t)), [7, 8, 9, 10, 11].map((n) => `المحاضرة\u00a0${n}`));
 });
 
 test('an exam on everything: old lectures get a second look, unfinished ones come back', () => {

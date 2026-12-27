@@ -1,7 +1,7 @@
 // Times that make room for prayers, the schedule as text, the calendar file, and the week behind the picture.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { add, dow, hourWords, range } from '../js/dates.js';
+import { add, dow, hourWords, plainSpaces, range } from '../js/dates.js';
 import * as M from '../js/model.js';
 import * as A from '../js/actions.js';
 import { CITIES, prayerWalls, prayers } from '../js/prayers.js';
@@ -12,7 +12,7 @@ const task = (id, mins, at = null) => ({ id, kind: 'own', title: id, mins, at, d
 const starts = (list) => list.map((x) => [x.t.id, x.at]);
 
 test('hours are said the way people here say them', () => {
-  assert.deepEqual([0, 570, 720, 1050, 1439, 1500].map(hourWords), ['12:00 ص', '9:30 ص', '12:00 م', '5:30 م', '11:59 م', '1:00 ص']);
+  assert.deepEqual([0, 570, 720, 1050, 1439, 1500].map((m) => plainSpaces(hourWords(m))), ['12:00 ص', '9:30 ص', '12:00 م', '5:30 م', '11:59 م', '1:00 ص']);
 });
 
 test('prayer times in Riyadh match the Umm al-Qura calendar to the minute or two', () => {
@@ -75,13 +75,13 @@ test('the schedule as text names days, exams and lectures, and skips empty days'
     ['tasks', { id: 's:1', lec: 's:1', kind: 'lec', subj: 's', n: 1, date: add(TODAY, 1), mins: 45, done: 1, doneOn: TODAY }]]);
   const text = A.planText(b, TODAY, 7);
   assert.equal(text, 'جدولي من درب سعّد\n\nاليوم، السبت 26 ديسمبر (45 د)\n- التشريح: القلب، 45 د\n\nالثلاثاء، 29 ديسمبر\n*اختبار التشريح، 9:00 ص*');
-  assert.equal(A.planText(M.emptyBook(), TODAY, 7), '');
+  assert.equal(A.planText(M.emptyBook(), TODAY, 7), ''); assert.ok(!text.includes('\u00a0'), 'plain spaces in what is copied');
 });
 
 test('the calendar file reminds before each exam and keeps stations clear of prayers', () => {
   const lec = (n) => ['tasks', { id: `s:${n}`, lec: `s:${n}`, kind: 'lec', subj: 's', n, date: TODAY, mins: 60, done: 0 }];
   const b = book([['subjects', { id: 's', name: 'التشريح', exam: add(TODAY, 9), examAt: 540 }], lec(0), lec(1)], { dayStart: 990, city: 'riyadh' });
-  const file = A.calendarFile(b, TODAY, true, new Date(Date.UTC(2026, 11, 26)));
+  const file = A.calendarFile(b, TODAY, true, new Date(Date.UTC(2026, 11, 26))); assert.ok(!file.includes('\u00a0'), 'and in the calendar');
   assert.equal((file.match(/BEGIN:VALARM/g) || []).length, 3, 'two before the exam, one before the first station');
   assert.match(file, /TRIGGER:-P1D/);
   assert.equal((file.match(/BEGIN:VEVENT/g) || []).length, (file.match(/END:VEVENT/g) || []).length);

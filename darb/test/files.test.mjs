@@ -57,7 +57,7 @@ test('files that cannot be used are named, not dropped in silence', () => {
   assert.match(F.sift([f('a.pptx')], 'kept').why, /PDF/); assert.match(F.sift([f('a.pdf', 4e7)], 'kept').why, /32/);
   assert.equal(F.sift([f('a.pdf')], 'kept').why, '');
   assert.equal(F.typeOf({ name: 'photo', type: 'image/png' }), 'image/png'); assert.equal(F.typeOf(f('x.svg')), '');
-  assert.equal(F.sizeWords(820 * 1024), '820 كيلو'); assert.equal(F.sizeWords(2.4 * 1048576), '2.4 ميغا'); assert.equal(F.sizeWords(3 * 1048576), '3 ميغا'); assert.equal(F.sizeWords(20.4 * 1048576), '20 ميغا');
+  assert.equal(F.sizeWords(820 * 1024), '820\u00a0كيلو'); assert.equal(F.sizeWords(2.4 * 1048576), '2.4\u00a0ميغا'); assert.equal(F.sizeWords(3 * 1048576), '3\u00a0ميغا'); assert.equal(F.sizeWords(20.4 * 1048576), '20\u00a0ميغا');
 });
 
 const at = (str, x, y = 100, o = {}) => ({ str, width: str.length * 6, height: 12, transform: [12, 0, 0, 12, x, y], ...o });

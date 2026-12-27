@@ -50,7 +50,7 @@ let fails = 0; const ok = (c, what) => { console.log(`${c ? 'ok ' : 'NOT OK'} ${
   await p.waitForSelector('.week'); const big = () => p.locator('.week-head .big-n').innerText(); const head = () => p.locator('.week-head h2').innerText();
   ok(await head() === 'هذا الأسبوع' && await p.getByRole('button', { name: 'الأسبوع اللي بعده' }).isDisabled(), 'the chart opens on this week');
   await p.locator('.week-head').scrollIntoViewIfNeeded(); await shot('s5-week');
-  await p.getByRole('button', { name: 'الأسبوع اللي قبله' }).click(); ok(await head() === 'الأسبوع الماضي' && /1 س 30 د/.test(await big()), `last week has its own total: ${await big()}`); ok(/وخلصت/.test(await p.locator('.week-head p').innerText()), 'and its lectures');
+  await p.getByRole('button', { name: 'الأسبوع اللي قبله' }).click(); ok(await head() === 'الأسبوع الماضي' && /1\sس\s30\sد/.test(await big()), `last week has its own total: ${await big()}`); ok(/وخلصت/.test(await p.locator('.week-head p').innerText()), 'and its lectures');
   await p.getByRole('button', { name: 'الأسبوع اللي قبله' }).click(); ok(/^من /.test(await head()), `an older week is named by its days: ${await head()}`); await shot('s6-older'); await wide('stats');
   ok(await p.getByRole('button', { name: 'الأسبوع اللي قبله' }).isDisabled(), 'it stops at the first week with a session');
   await p.getByRole('button', { name: 'الأسبوع اللي بعده' }).click(); await p.getByRole('button', { name: 'الأسبوع اللي بعده' }).click(); ok(await head() === 'هذا الأسبوع', 'and comes back');
