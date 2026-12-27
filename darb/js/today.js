@@ -3,10 +3,10 @@ import { html, useEffect, useRef, useState } from './vendor/htm-preact.js';
 import { Btn, Empty, Icon, IconBtn, STATE_WORD, Segment, Tag, Woven, useApp, useDark, useHold, useNow } from './ui.js';
 import { Crest, Gate, Khuzama, Mark, Oasis, Perched, TREES, Tree } from './art.js';
 import { SLEEP, WALK, calmMotion, reward, skip, useLife } from './motion.js';
-import { add, count, dayMonth, dayName, daysCount, diff, duration, hijri, hourWords, longDate, relDay } from './dates.js';
+import { add, dayMonth, dayName, daysCount, diff, duration, hijri, hourWords, longDate, relDay, stationsCount, to } from './dates.js';
 import { prayerWalls, prayers } from './prayers.js';
-import { partOf, state, subjectOf, timeline, titleOf } from './actions.js';
-import { filesFor, live, subjectsOf, tasksOf, tasksOn } from './model.js';
+import { nextAhead, parseTitles, partOf, state, subjectOf, timeline, titleOf } from './actions.js';
+import { filesFor, live, subjectsOf, taskId, tasksOf, tasksOn } from './model.js';
 import { MODES, isOn, leftOf, minutesOn, running, spentOn } from './timer.js';
 import { SOUNDS } from './audio.js';
 import { OpenPapers } from './papers.js';
@@ -14,7 +14,6 @@ import { isBehind, ofWidget } from './widget.js';
 
 export const WAIT = 'لحظة، أجيب دربك';
 export const clockFace = (ms) => { const s = Math.ceil(ms / 1000); const h = Math.floor(s / 3600); const m = Math.floor(s / 60) % 60; return `${h ? `${h}:` : ''}${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
-const stationsCount = (n) => count(n, 'محطة', 'محطتين', 'محطات', 'محطة');
 const hello = (m) => (m >= 240 && m < 720 ? 'صباح الخير' : 'مساء الخير');
 // After midnight the student is still in «the night of» the coming day.
 const dateLine = (today, minute) => (minute >= 1440 ? `ليلة ${dayName(add(today, 1))}، ${dayMonth(add(today, 1))}` : [longDate(today), hijri(today)].filter(Boolean).join('، '));
@@ -36,6 +35,18 @@ export function Station({ t, at = null, late = false }) {
   </li>`;
 }
 
+// A task in the fewest steps: its name, and Enter. «المذاكرة | 45» gives its minutes too.
+function QuickTask({ date }) {
+  const app = useApp(); const { today } = app; const [text, setText] = useState(''); const box = useRef();
+  const save = (e) => {
+    e.preventDefault(); const [got] = parseTitles(text, 30); box.current.focus(); if (!got?.title) return;
+    app.run([['tasks', { id: taskId(), kind: 'own', subj: '', title: got.title, mins: got.mins, date, at: null, note: '', done: 0, doneOn: null, x: 0 }]], { label: 'إضافة مهمة', text: `أضفتها ${to(relDay(date, today))}` });
+    setText('');
+  };
+  return html`<form class="quick" onSubmit=${save}><input ref=${box} maxlength="180" autocomplete="off" enterkeyhint="done" aria-label=${`مهمة سريعة ${relDay(date, today)}`} placeholder="اكتب مهمة واضغط إدخال" value=${text} onInput=${(e) => setText(e.target.value)} />
+    <button type="submit" class="icon-btn" aria-label="أضفها" title="أضفها" disabled=${!text.trim()}><${Icon} name="plus" /></button></form>`;
+}
+
 export function DayStations({ date, head = true }) {
   const app = useApp(); const { book, today, look } = app;
   const tasks = tasksOn(book, date);
@@ -50,19 +61,20 @@ export function DayStations({ date, head = true }) {
   const rows = [...open.map((t) => ({ t, at: times ? times.get(t.id) ?? 9999 : 0 })), ...calls.map(([name, at]) => ({ name, at }))];
   if (calls.length) rows.sort((a, b) => a.at - b.at);
   const total = tasks.reduce((m, t) => m + t.mins, 0); const got = done.reduce((m, t) => m + t.mins, 0);
-  const late = date === today ? look.late : [];
+  const late = date === today ? look.late : []; const missed = late.some((t) => t.kind !== 'own'); const ahead = date === today && nextAhead(book, today); // something to get ahead with
   return html`<section class="day-list" aria-labelledby="day-h">
     ${head && html`<div class="sec-head"><div><h2 id="day-h">${date === today ? 'محطات اليوم' : `محطات ${relDay(date, today)}`}</h2>
         <p>${tasks.length ? html`${done.length ? `خلصت ${done.length} من ${tasks.length}، ${duration(got)} من ${duration(total)}` : `${stationsCount(tasks.length)}، ${duration(total)}`}${info && info.mins && open.length ? html` <span class=${`state ${state(info.ratio)}`}>${STATE_WORD[state(info.ratio)]}</span>` : ''}` : date === today ? longDate(date) : dayMonth(date)}</p></div>
       <div class="sec-acts"><${IconBtn} icon="clock" label=${book.prefs.times ? 'أخفِ الأوقات' : 'أظهر وقت كل محطة'} aria-pressed=${book.prefs.times} onClick=${() => app.run([], { prefs: { times: !book.prefs.times } })} /><${Btn} kind="soft add" icon="plus" aria-label="أضف مهمة" onClick=${() => app.open('task', { date })}>أضف مهمة</${Btn}></div></div>
       ${tasks.length > 0 && html`<${Woven} value=${got} max=${total} label="إنجاز اليوم" />`}`}
-    ${late.length > 0 && html`<div class="late"><div class="late-head"><h3>فاتتك من قبل</h3><${Btn} kind="soft" icon="split" onClick=${app.catchUp}>وزّعها على أيامي</${Btn}></div>
-      <p>إذا خلصت شيئًا منها ونسيت تأشّره، أشّره الآن قبل التوزيع.</p>
+    ${late.length > 0 && html`<div class=${`late ${missed ? '' : 'own'}`}><div class="late-head"><h3>${missed ? 'فاتتك من قبل' : 'باقية من قبل'}</h3><${Btn} kind="soft" icon=${missed ? 'split' : 'calendar-days'} onClick=${app.catchUp}>${missed ? 'وزّعها على أيامي' : 'انقلها لليوم'}</${Btn}></div>
+      <p>إذا خلصت شيئًا منها ونسيت تأشّره، أشّره الآن${missed ? ' قبل التوزيع' : ''}.</p>
       <ul class="stations">${late.slice(0, 12).map((t) => html`<${Station} key=${t.id} t=${t} late />`)}</ul>${late.length > 12 && html`<p>و${late.length - 12} غيرها.</p>`}</div>`}
     <ul class="stations">${rows.map(({ t, name, at }) => (t ? html`<${Station} key=${t.id} t=${t} at=${times ? times.get(t.id) ?? null : t.at} />` : html`<li key=${name} class="call"><span>${name}</span><b>${hourWords(at)}</b></li>`))}${done.map((t) => html`<${Station} key=${t.id} t=${t} />`)}</ul>
     ${exams.map((s) => html`<div key=${s.id} class="end gate-end"><${Gate} size=${64} open /><div><h3>اختبار ${s.name}</h3><p>${s.examAt !== null ? `الساعة ${hourWords(s.examAt)}` : 'بوابة اليوم'}</p></div></div>`)}
-    ${tasks.length > 0 && !open.length && !exams.length && html`<div class="end"><${Oasis} size=${60} /><div><h3>وصلت الواحة</h3><p>${date === today ? 'خلصت كل محطات اليوم. ارتاح.' : 'هذا اليوم خالص.'}</p></div>${date === today && look.news.act?.[0] === 'ahead' && html`<${Btn} kind="soft" icon="plus" onClick=${app.ahead}>خذ محطة زيادة</${Btn}>`}</div>`}
-    ${!tasks.length && !late.length && !exams.length && html`<${Empty} art=${html`<${Oasis} size=${88} />`} title=${info?.off ? 'يوم راحة' : 'ما فيه محطات'} act=${html`<div class="acts">${subjectsOf(book).some((s) => s.exam) ? '' : html`<${Btn} kind="pri" icon="route" onClick=${() => app.open('builder')}>وزّع محاضراتي</${Btn}>`}<${Btn} kind="soft" icon="plus" onClick=${() => app.open('task', { date })}>أضف مهمة</${Btn}></div>`}>${date === today ? 'يومك فاضي. أضف مهمة، أو وزّع محاضراتك على أيامك.' : 'تقدر تنقل له محطة من يوم مزدحم.'}</${Empty}>`}
+    ${tasks.length > 0 && !open.length && !exams.length && html`<div class="end"><${Oasis} size=${60} /><div><h3>وصلت الواحة</h3><p>${date === today ? 'خلصت كل محطات اليوم. ارتاح.' : 'هذا اليوم خالص.'}</p></div>${ahead && html`<${Btn} kind="soft" icon="plus" onClick=${app.ahead}>استبق بمحطة</${Btn}>`}</div>`}
+    ${!tasks.length && !late.length && !exams.length && html`<${Empty} art=${html`<${Oasis} size=${88} />`} title=${info?.off ? 'يوم راحة' : 'ما فيه محطات'} act=${ahead ? html`<div class="acts"><${Btn} kind="pri" icon="plus" onClick=${app.ahead}>استبق بمحطة</${Btn}></div>` : !subjectsOf(book).length && html`<div class="acts"><${Btn} kind="pri" icon="route" onClick=${() => app.open('builder')}>أضف مادة</${Btn}></div>`}>${ahead ? `ارتاح، أو خذ محطة من ${relDay(ahead.date, today)}.` : date === today ? 'اكتب مهمة تخلّصها اليوم، أو أضف مادة وأوزّع لك محاضراتها.' : 'اكتب له مهمة، أو انقل له محطة من يوم مزدحم.'}</${Empty}>`}
+    ${date >= today && html`<${QuickTask} key=${date} date=${date} />`}
   </section>`;
 }
 
@@ -153,7 +165,7 @@ function WidgetCard() {
   return html`<section class="widget-card" aria-labelledby="widget-h">
     <${Mark} size=${46} />
     <div><h2 id="widget-h">ودجت الآيباد <span class="linked"><${Icon} name="check" size=${15} />مربوط</span></h2>
-      <p>${!filled ? 'ينتظر موادك. أضفها وتطلع فيه.' : behind ? 'تغيّر جدولك، والودجت باقي على القديم.' : 'جدولك يوصله لحاله كل فجر.'} واضغط المؤقت فيه تكمّل الجلسة هنا.</p></div>
+      <p>${!filled ? 'ينتظر محاضراتك ومهامك. أضفها وتطلع فيه.' : behind ? 'تغيّر جدولك، والودجت باقي على القديم.' : 'جدولك يوصله لحاله كل فجر.'} واضغط المؤقت فيه تكمّل الجلسة هنا.</p></div>
     ${filled ? html`<a class=${`btn ${behind ? 'go' : 'soft'}`} href=${link.refresh} target="_blank" rel="noopener"><${Icon} name="refresh-cw" /><span>حدّث الودجت</span></a>` : html`<${Btn} kind="soft" icon="plus" onClick=${() => app.open('builder')}>أضف موادي</${Btn}>`}
   </section>`;
 }
@@ -190,7 +202,7 @@ export function Today() {
       <div class="words"><p class="greet">${hello(minute)} يا ${book.prefs.name}، ${dateLine(today, minute)}</p>
         <h1>${news.title}</h1><p class="lead">${news.text}</p>
         <div class="acts">${news.act && html`<${Btn} kind="go lg" onClick=${() => app.act(news.act)}>${news.act[1]}</${Btn}>`}${news.also && html`<${Btn} kind="glass lg" onClick=${() => app.act(news.also)}>${news.also[1]}</${Btn}>`}</div>
-        ${news.id === 'hello' && html`<button type="button" class="more" onClick=${() => app.open('settings', { at: 'data' })}><${Icon} name="upload" size=${18} />انقل بياناتي من موقعي الأول</button>`}
+        ${news.id === 'hello' && html`<div class="also"><button type="button" class="more" onClick=${app.example}><${Icon} name="eye" size=${18} />شوف مثال</button><button type="button" class="more" onClick=${() => app.open('settings', { at: 'data' })}><${Icon} name="upload" size=${18} />انقل بياناتي من موقعي الأول</button></div>`}
       </div>
       <div class="crest-box"><${Crest} days=${week} today=${today} picked=${day === today ? null : day} pick=${pick} mood=${news.mood} news=${news.id} /></div>
     </div>

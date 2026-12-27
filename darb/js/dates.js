@@ -48,9 +48,14 @@ export function count(n, one, two, few, many = one) {
   const r = n % 100;
   return `${n}${NB}${r >= 3 && r <= 10 ? few : many}`;
 }
+// «بـ» joins the word after it, but not a number: «بمحاضرتين»، «بـ 5 محاضرات».
+export const by = (s) => (/^\d/.test(s) ? `بـ${NB}${s}` : `ب${s}`);
+// «لليوم»، «لبكرة»، «للثلاثاء».
+export const to = (s) => (s.startsWith('ال') ? `لل${s.slice(2)}` : `ل${s}`);
 export const lectures = (n) => count(n, 'محاضرة', 'محاضرتين', 'محاضرات', 'محاضرة');
 export const daysCount = (n) => count(n, 'يوم', 'يومين', 'أيام', 'يوم');
 export const tasksCount = (n) => count(n, 'مهمة', 'مهمتين', 'مهام', 'مهمة');
+export const stationsCount = (n) => count(n, 'محطة', 'محطتين', 'محطات', 'محطة');
 export const sessionsCount = (n) => count(n, 'جلسة', 'جلستين', 'جلسات', 'جلسة');
 export const treesCount = (n) => count(n, 'شجرة', 'شجرتين', 'شجرات', 'شجرة');
 export const cardsCount = (n) => count(n, 'بطاقة', 'بطاقتين', 'بطاقات', 'بطاقة');

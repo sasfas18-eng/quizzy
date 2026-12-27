@@ -41,8 +41,8 @@ const shim = () => {
   const drawn = () => p.evaluate(() => [...document.querySelectorAll('.sheet canvas')].filter((x) => x.width > 10).length);
 
   // a new subject from its files, in the afternoon, so that today still has room
-  await p.clock.install({ time: new Date(`${day(0)}T16:10:00`) }); await p.goto(url); await p.waitForSelector('.hero h1'); await p.getByRole('button', { name: 'ابدأ دربك' }).click();
-  await p.fill('.draft .name-in', 'الفسيولوجيا'); await p.fill('.draft input[type=date]', day(4));
+  await p.clock.install({ time: new Date(`${day(0)}T16:10:00`) }); await p.goto(url); await p.waitForSelector('.hero h1'); await p.locator('.hero').getByRole('button', { name: 'أضف مادة' }).click();
+  await p.fill('.draft .name-in', 'الفسيولوجيا'); await p.getByRole('button', { name: 'لها اختبار' }).click(); await p.fill('.draft input[type=date]', day(4));
   await p.setInputFiles('input[aria-label="عندي ملفات المحاضرات"]', five);
   ok(await p.inputValue('.draft textarea') === 'الدورة القلبية\nHeart sounds\nضغط الدم', 'names come from the files, in lecture order', JSON.stringify(await p.inputValue('.draft textarea')));
   ok(await p.locator('.draft .stepper input').first().inputValue() === '3', 'and so does their number'); await p.locator('.from-files').scrollIntoViewIfNeeded(); await shot('f1-draft'); await wide('the draft');

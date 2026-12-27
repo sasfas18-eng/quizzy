@@ -51,7 +51,7 @@ export function OpenPapers({ t }) {
 // ---- many files for one subject -----------------------------------------------------------------
 export function Match({ id, files }) {
   const app = useApp(); const { book, today, minute } = app; const s = A.subjectOf(book, id); const box = useShelf();
-  const lecs = s ? M.lecturesOf(book, id) : []; const grows = !!s && s.exam > today;
+  const lecs = s ? M.lecturesOf(book, id) : []; const grows = !!s && (!s.exam || s.exam > today);
   const [named] = useState(() => nameFiles(sift(files).good)); const [why] = useState(() => sift(files).why);
   const had = (f) => lecs.some((l) => M.filesOf(book, l.key).some((x) => x.name === f.file.name.normalize('NFC') && x.size === f.file.size));
   const [to, setTo] = useState(() => { const m = matchFiles(named, lecs.map((l) => ({ key: l.key, n: l.n, title: l.title, has: M.filesOf(book, l.key).length > 0 }))); return named.map((f, i) => (had(f) ? '' : m[i] || (grows ? 'new' : ''))); });

@@ -96,7 +96,7 @@ test('too much work is spread evenly and reported, never dropped', () => {
   const input = { today: T, subjects: [subject('A', 3)], units: units('A', 18), prefs: flat() };
   const p = makePlan(input);
   invariants(input, p);
-  assert.equal(p.state, 'crunch');
+  assert.equal(state(p.peak), 'crunch');
   assert.deepEqual(perDay(p).slice(0, 3), [6, 6, 6]);
   const r = remedies(input, p);
   assert.equal(r.extra, 90);
@@ -151,6 +151,61 @@ test('late in the evening today is not filled', () => {
 test('what is already on a day counts', () => {
   const input = { today: T, subjects: [subject('A', 4)], units: units('A', 4), prefs: flat(), fixed: { [T]: 180 } };
   assert.equal(perDay(makePlan(input))[0], 0);
+});
+
+test('what was done today takes its time from today and weighs on nobody', () => {
+  const input = { today: T, subjects: [subject('A', 9)], units: units('A', 8), prefs: flat(), left: 600 };
+  for (const mins of [180, 400]) {
+    const p = makePlan({ ...input, did: { [T]: mins } });
+    invariants(input, p);
+    assert.equal(perDay(p)[0], 0, 'a day that is used up gets nothing more');
+    assert.deepEqual([p.days[0].cap, p.days[0].load, p.days[0].ratio], [0, 0, 0]);
+    assert.equal(p.peak, 0.25, `${mins} minutes done are no crunch`);
+    assert.equal(remedies(input, p), null);
+    assert.ok(safeStart({ ...input, did: { [T]: mins } }).days > 0, 'and he can still wait');
+  }
+  // Half a day done leaves the other half.
+  const some = makePlan({ ...input, subjects: [subject('A', 1)], units: units('A', 3), did: { [T]: 90 } });
+  assert.deepEqual([some.days[0].cap, some.days[0].load, some.days[0].ratio], [90, 135, 0.75]);
+});
+
+test('one overfull day is no measure for the others', () => {
+  const own = { [add(T, 4)]: 400 }; // the student's own tasks on Thursday
+  for (const pace of ['light', 'early']) {
+    const input = { today: T, subjects: [subject('A', 20)], units: units('A', 24), prefs: { ...flat(), pace }, fixed: own };
+    const p = makePlan(input);
+    invariants(input, p);
+    assert.equal(perDay(p)[4], 0);
+    assert.ok(p.peak <= 0.75 + 1e-9, `${pace}: ${p.peak}`);
+    assert.equal(remedies(input, p), null);
+    // The same beside an exam that leaves no way around a crunch: only its own day is over the limit.
+    const both = { today: T, subjects: [subject('B', 1), subject('A', 20)], units: [...units('B', 7), ...units('A', 24)], prefs: { ...flat(), pace } };
+    const q = makePlan(both);
+    invariants(both, q);
+    assert.deepEqual(q.days.map((d) => d.ratio > 0.9), q.days.map((_, i) => i === 0), `${pace}: ${q.days.map((d) => d.ratio.toFixed(2))}`);
+    assert.equal(remedies(both, q).extra, 135);
+  }
+  const early = makePlan({ today: T, subjects: [subject('A', 20)], units: units('A', 9), prefs: { ...flat(), pace: 'early' }, fixed: { [add(T, 1)]: 300 } });
+  assert.deepEqual(perDay(early).slice(0, 5), [3, 0, 3, 3, 0]);
+});
+
+test('the last day before an exam stays open to it, however late it is and however much was done', () => {
+  const base = { today: T, subjects: [subject('A', 1), subject('B', 12)], units: [...units('A', 3), ...units('B', 6)], prefs: flat() };
+  for (const now of [{ left: 0 }, { left: 10 }, { left: 300, did: { [T]: 180 } }, { left: 300, did: { [T]: 500 } }]) {
+    const p = makePlan({ ...base, ...now });
+    assert.deepEqual(p.unplaced, []);
+    assert.equal(p.items.filter((i) => i.subj === 'A' && i.date === T).length, 3, JSON.stringify(now));
+    assert.equal(p.items.filter((i) => i.subj === 'B' && i.date === T).length, 0, 'the other subject has days of its own');
+    assert.equal(p.days[0].ratio, 0.75);
+  }
+  // A long lecture is still cut into sittings, one that is given tomorrow cannot be studied today, and a rest day is a rest day.
+  const long = makePlan({ ...base, subjects: [subject('A', 1)], units: units('A', 1, 170), left: 0 });
+  assert.deepEqual(long.items.map((i) => [i.mins, i.o, i.t]), [[85, 0, 170], [85, 85, 170]]);
+  assert.equal(makePlan({ ...base, subjects: [subject('A', 1)], units: units('A', 2).map((u, i) => (i ? { ...u, from: add(T, 1) } : u)), left: 0 }).unplaced.length, 1);
+  assert.equal(makePlan({ ...base, subjects: [subject('A', 1)], units: units('A', 2), left: 0, prefs: { ...flat(), except: [T] } }).unplaced.length, 2);
+  // More minutes a day are no help to a late evening.
+  const late = { ...base, subjects: [subject('A', 1)], units: units('A', 3), left: 60 };
+  assert.deepEqual(remedies(late, makePlan(late)), { extra: 0, usual: 45, shorter: 20 });
 });
 
 test('short reviews follow the lectures and never cause a crunch', () => {

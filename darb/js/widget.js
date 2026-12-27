@@ -32,7 +32,8 @@ function nameOf(book, t) {
 }
 const timeOf = (m) => (m === null || m === undefined ? '' : hourWords(m));
 
-// Today's lectures come first, then a few that were missed, then the coming days and the nearest exams.
+// Today's lectures come first, then a few that were missed, then the coming days and the nearest exams. What has no exam ahead is of
+// the kind «free», and the student's own are of the kind «task»: the widget may hold an old schedule, and neither was missed.
 export function feedOf(book, today) {
   const last = add(today, DAYS - 1);
   const open = M.tasksOf(book).filter((t) => !t.done && t.date >= today && t.date <= last).sort(M.taskOrder);
@@ -40,7 +41,7 @@ export function feedOf(book, today) {
   const list = [...open.filter((t) => t.date === today), ...late.slice(0, LATE), ...open.filter((t) => t.date > today), ...late.slice(LATE)].slice(0, ROOM - gates.length);
   const line = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'string' ? plainSpaces(v) : v]));
   const items = [
-    ...list.map((t) => { const s = subjectOf(book, t.subj); return line({ id: short(t.id), kind: 'study', day: t.date, time: timeOf(t.at), subject: s ? cut(s.name, 40) : '', tone: s ? s.tone : 0, title: nameOf(book, t), mins: t.mins }); }),
+    ...list.map((t) => { const s = subjectOf(book, t.subj); return line({ id: short(t.id), kind: t.kind === 'own' ? 'task' : M.isFree(s) ? 'free' : 'study', day: t.date, time: timeOf(t.at), subject: s ? cut(s.name, 40) : '', tone: s ? s.tone : 0, title: nameOf(book, t), mins: t.mins }); }),
     ...gates.map((s) => line({ id: gateKey(s), kind: 'exam', day: s.exam, time: timeOf(s.examAt), subject: cut(s.name, 40), tone: s.tone, title: 'اختبار', mins: 0 })),
   ];
   // The minutes of each day by the tone of their subject: «3-50 1-45».
@@ -54,7 +55,7 @@ export function feedOf(book, today) {
 
 // ---- its links ----------------------------------------------------------------------------------
 // #open-<key>  a lecture or an exam.
-// #add         its invitation to add lectures.
+// #add         its invitation to fill an empty schedule.
 // #run-        its clock, as it is now: <minutes><p if it waits, b if it is a break>-<the minute it began>-<the second it ends, or
 //              the seconds left>-<key of its lecture, or 0>.
 // #log-        up to six finished sessions, the newest first, since the widget cannot know which ones were kept: <minutes><p if it was
@@ -94,7 +95,7 @@ export function answerTo(book, asked, sure) {
     return sure ? ['gone'] : null;
   }
   if (!sure) return null;
-  if (asked.add) return M.subjectsOf(book).length ? ['added'] : ['builder', {}];
+  if (asked.add) return M.tasksOf(book).some((t) => !t.done) ? ['added'] : ['choose']; // a task or a subject: the first page asks which
   if (asked.fed) return ['fed', { at: asked.fed }];
   if (asked.run) {
     const { run } = asked; const t = book.timer; const mine = t?.id === run.id; const kept = book.sessions[run.id];

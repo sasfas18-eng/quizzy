@@ -21,12 +21,17 @@ test('the schedule: today first, then what was missed, then the coming days and 
   const b = put(M.emptyBook(), [subject, lec('s:0', 0, add(T, -2)), lec('s:1', 1, T, { at: 1050 }), lec('s:2', 2, add(T, 1)), lec('s:3', 3, add(T, 30)), lec('s:4', 4, T, { done: 5, doneOn: T }), ['tasks', { id: 'own', kind: 'own', title: 'شراء دفتر', date: T, mins: 20 }]]);
   const f = feedOf(b, T);
   assert.deepEqual(f.items.map((x) => [x.kind, x.day, x.subject, x.title, x.mins, x.tone]), [
-    ['study', T, 'الإحصاء', 'محاضرة 2', 50, 3], ['study', T, '', 'شراء دفتر', 20, 0], ['study', add(T, -2), 'الإحصاء', 'محاضرة 1', 50, 3], ['study', add(T, 1), 'الإحصاء', 'محاضرة 3', 50, 3], ['exam', add(T, 12), 'الإحصاء', 'اختبار', 0, 3],
+    ['study', T, 'الإحصاء', 'محاضرة 2', 50, 3], ['task', T, '', 'شراء دفتر', 20, 0], ['study', add(T, -2), 'الإحصاء', 'محاضرة 1', 50, 3], ['study', add(T, 1), 'الإحصاء', 'محاضرة 3', 50, 3], ['exam', add(T, 12), 'الإحصاء', 'اختبار', 0, 3],
   ]);
   assert.equal(f.items.find((x) => x.title === 'محاضرة 2').time, '5:30 م', 'a plain space, not the kind that never breaks');
   assert.equal(f.items[f.items.length - 1].time, '9:00 ص');
   assert.equal(f.days.length, 10); assert.equal(f.days[0].day, T);
   assert.deepEqual(f.days[0].load.split(' ').sort(), ['0-20', '3-50']); assert.equal(f.days[1].load, '3-50'); assert.equal(f.days[2].load, '');
+});
+
+test('what has no exam ahead is of a kind of its own, with its reviews, and so are the tasks of the student', () => {
+  const b = put(M.emptyBook(), [['subjects', { id: 's', name: 'التاريخ', tone: 2 }], lec('s:0', 0, T), ['tasks', { id: 'r', kind: 'rev', subj: 's', date: add(T, 1), mins: 10, refs: [{ lec: 's:0', stage: 0 }] }], ['tasks', { id: 'o', kind: 'own', subj: 's', title: 'واجب', date: add(T, 2), mins: 20 }]]);
+  assert.deepEqual(feedOf(b, T).items.map((x) => [x.kind, x.title]), [['free', 'محاضرة 1'], ['free', 'مراجعة 1'], ['task', 'واجب']]);
 });
 
 test('the schedule names a part, a review and a long title in few words', () => {
@@ -116,7 +121,7 @@ test('the widget\'s own word on a session that was kept here with another length
 });
 
 test('the invitation and the way back from the refresh', () => {
-  assert.deepEqual(answerTo(M.emptyBook(), { add: true }, true), ['builder', {}]); assert.deepEqual(answerTo(example(), { add: true }, true), ['added']); assert.equal(answerTo(M.emptyBook(), { add: true }, false), null);
+  assert.deepEqual(answerTo(M.emptyBook(), { add: true }, true), ['choose']); assert.deepEqual(answerTo(example(), { add: true }, true), ['added']); assert.equal(answerTo(M.emptyBook(), { add: true }, false), null);
   assert.deepEqual(answerTo(M.emptyBook(), askedBy(`fed-${sec36(NOON)}`, NOON), true), ['fed', { at: NOON }]);
 });
 
@@ -150,6 +155,16 @@ function widgetOf(data) {
     words: (now, family) => { const out = []; walk(w.render(ctx(now, family)), (n) => { if (n.type === 'Text') out.push(...n.kids.map(String)); }); return out.join(' | '); } };
 }
 const SIZES = ['small', 'medium', 'large', 'extraLarge', 'extraWide'];
+
+test('on the widget only a lecture before an exam is ever late: without one the subject moves on, and a task stays to be done', async () => {
+  const day = (i) => add(T, i); const item = (id, kind, i, subject) => ({ id, kind, day: day(i), time: '', subject, tone: 1, title: `محاضرة ${id}`, mins: 40 });
+  const w = widgetOf({ at: new Date(NOON).toISOString(), newDay: 240, days: [], items: [item('a', 'free', 0, 'التاريخ'), item('b', 'free', 1, 'التاريخ'), item('c', 'free', 3, 'التاريخ'), item('d', 'study', 0, 'الكيمياء'), item('e', 'free', 2, 'اللغة'), item('f', 'exam', 6, 'الكيمياء'), item('g', 'task', 0, 'اللغة')] }); await w.load(NOON);
+  assert.doesNotMatch(w.words(NOON, 'large'), /فاتت/);
+  const later = w.words(NOON + 864e5, 'extraLarge').split(' | '); // each row: its day, its minutes, its subject, its title
+  const dayOf = (id) => later[later.indexOf(`محاضرة ${id}`) - 3];
+  assert.deepEqual(['a', 'b', 'c', 'd', 'e', 'g'].map(dayOf), ['اليوم', 'بكرة', 'خميس', 'فاتت', 'بكرة', 'باقية'], later.join(' | '));
+  assert.equal([...w.state.items].find((x) => x.id === 'a').day, [...w.state.items].find((x) => x.id === 'd').day, 'what it was given stays as it is');
+});
 
 test('the widget takes the schedule as the page wrote it, and its links lead back to the same lectures', async () => {
   const b = example(); const feed = feedOf(b, T); const w = widgetOf({ at: new Date(NOON).toISOString(), ...feed }); await w.load(NOON);
@@ -200,7 +215,7 @@ test('a session that ran while the widget got its new code is known by its start
   await w.load(NOON); assert.equal(w.state.from, from); w.act('go', NOON + 6e4); assert.equal(askedBy(w.links(NOON + 36e5, 'large').find((x) => x.startsWith('run-')), NOON + 36e5).run.id, `widget:s${min36(from)}`);
 });
 
-test('an empty schedule invites to add lectures, and the link leads there', async () => {
+test('an empty schedule invites to fill it, and the link leads there', async () => {
   const w = widgetOf({ at: new Date(NOON).toISOString(), ...feedOf(M.emptyBook(), T) }); await w.load(NOON); for (const size of ['medium', 'large', 'extraLarge', 'extraWide']) assert.deepEqual(w.links(NOON, size), ['add'], size);
 });
 

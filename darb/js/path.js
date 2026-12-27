@@ -1,11 +1,11 @@
-// The road: every day until the last exam, with its stations, rest pools and exam gates.
+// The road: every day until the last exam, or the last lecture, with its stations, rest pools and exam gates.
 import { html, useEffect, useLayoutEffect, useRef, useState } from './vendor/htm-preact.js';
 import { Btn, Empty, Icon, LoadBars, STATE_WORD, Tag, Woven, capWords, loadWords, useApp } from './ui.js';
 import { Gate, Hoopoe, Oasis, Rover } from './art.js';
 import { SLEEP, SMALL_LIFE, calmMotion, fan, fly, nod, skip, still, useLife } from './motion.js';
-import { dayMonth, daysCount, diff, duration, hourWords, lectures, longDate, relDay } from './dates.js';
-import { partOf, reviewed, state, subjectOf, titleOf } from './actions.js';
-import { subjectProgress, subjectsOf, tasksOn } from './model.js';
+import { dayMonth, daysCount, diff, duration, hourWords, lectures, longDate, relDay, tasksCount } from './dates.js';
+import { lead, partOf, reviewed, stateOf, subjectOf, titleOf } from './actions.js';
+import { lastDay, subjectProgress, subjectsOf, tasksOf, tasksOn } from './model.js';
 
 const BEND = [30, 58]; // where the track crosses from one day to the next
 
@@ -25,7 +25,7 @@ function Chip({ t }) {
 function Day({ d, i, last }) {
   const app = useApp(); const { today } = app;
   const skip = app.book.skips[d.date]; const skipped = !!skip && !skip.x;
-  const tasks = tasksOn(app.book, d.date); const st = state(d.ratio); const rest = d.off && !tasks.length;
+  const tasks = tasksOn(app.book, d.date); const st = stateOf(d); const rest = d.off && !tasks.length;
   return html`<li class=${`road-day ${rest ? 'rest' : st} ${d.exams.length ? 'exam' : ''}`} id=${`d-${d.date}`}>
     <div class="rail"><${Track} i=${i} last=${last} /><span class="node" style=${{ insetInlineStart: `${88 - BEND[i % 2] - 30}px` }}>${d.exams.length ? html`<${Gate} size=${62} open=${d.date === today} />` : rest ? html`<${Oasis} size=${54} />` : html`<i class=${`post ${st}`}>${+d.date.slice(8)}</i>`}</span></div>
     <div class="road-body">
@@ -78,29 +78,36 @@ export function Path() {
   const app = useApp(); const { book, today, look } = app;
   const [more, setMore] = useState(false); const [picked, pick] = useState(null);
   const list = useRef();
-  const subjects = subjectsOf(book).filter((s) => s.exam);
-  const ahead = subjects.filter((s) => s.exam >= today); const over = subjects.filter((s) => s.exam < today);
+  // Those with an exam come first. Those without one go on until their last lecture is done.
+  const subjects = subjectsOf(book).map((s) => ({ s, p: subjectProgress(book, s.id) }));
+  const ahead = subjects.filter(({ s }) => s.exam >= today); const free = subjects.filter(({ s, p }) => !s.exam && p.done < p.total);
+  const over = subjects.filter(({ s, p }) => (s.exam ? s.exam < today : p.total > 0 && p.done === p.total)); const bare = subjects.filter(({ s, p }) => !s.exam && !p.total);
+  const todo = tasksOf(book).filter((t) => t.kind === 'own' && !t.done && t.date >= today).length; const said = lead(book, today);
   const room = new Map(look.room.map((r) => [r.id, r]));
   const days = look.all;
   let end = days.length; while (end > 1 && !days[end - 1].tasks && !days[end - 1].exams.length) end--;
   const shown = days.slice(0, more ? end : Math.min(end, 21));
   const goTo = (date) => { pick(date); if (diff(today, date) >= shown.length) setMore(true); setTimeout(() => document.getElementById(`d-${date}`)?.scrollIntoView({ behavior: calmMotion() ? 'auto' : 'smooth', block: 'center' }), 30); };
 
-  if (!subjects.length) {
-    return html`<div class="page-head"><h1>الدرب</h1></div><${Empty} art=${html`<${Hoopoe} size=${132} />`} level="h2" title="ما فيه درب للحين" act=${html`<div class="acts"><${Btn} kind="go lg" icon="route" onClick=${() => app.open('builder')}>وزّع محاضراتي</${Btn}></div>`}>اكتب موادك ومواعيد اختباراتها وعدد محاضراتها. أوزّعها كلها مع بعض، بحيث ما يصير فيه يوم زنقة.</${Empty}>`;
+  if (!subjects.length && !todo) {
+    return html`<div class="page-head"><h1>الدرب</h1></div><${Empty} art=${html`<${Hoopoe} size=${132} />`} level="h2" title="ما فيه درب للحين" act=${html`<div class="acts"><${Btn} kind="go lg" icon="route" onClick=${() => app.open('builder')}>أضف مادة</${Btn}></div>`}>اكتب اسم المادة وعدد محاضراتها، وأوزّعها على أيامك بحيث ما يصير فيه يوم زنقة. موعد الاختبار اختياري.</${Empty}>`;
   }
-  return html`<div class="page-head"><div><h1>الدرب</h1><p>${ahead.length ? `${daysCount(diff(today, ahead[ahead.length - 1].exam))} إلى آخر بوابة` : 'خلصت كل البوابات'}</p></div>
-      <div class="acts"><${Btn} kind="pri" icon="plus" onClick=${() => app.open('builder')}>أضف مادة</${Btn}><${Btn} kind="soft" icon="sliders-horizontal" onClick=${() => app.open('days')}>أيامي وطاقتي</${Btn}><${Btn} kind="soft" icon="refresh-cw" onClick=${() => app.open('preview')}>أعد التوزيع</${Btn}><${Btn} kind="soft" icon="copy" onClick=${() => app.open('copy')}>انسخ الجدول</${Btn}></div></div>
-    <ul class="subjects">${ahead.map((s) => {
-      const p = subjectProgress(book, s.id); const r = room.get(s.id); const n = diff(today, s.exam);
-      return html`<li key=${s.id} class=${`subject t${s.tone}`}><button type="button" onClick=${() => app.open('subject', { id: s.id })}>
-        <span class="subj-top"><${Gate} size=${46} open=${n === 0} /><span><strong>${s.name}</strong><small>${longDate(s.exam)}</small></span><b>${n === 0 ? 'اليوم' : daysCount(n)}</b></span>
+  const where = ahead.length ? `${daysCount(diff(today, ahead[ahead.length - 1].s.exam))} إلى آخر بوابة` : free.length ? `على هالمشي تخلّص محاضراتك ${relDay(lastDay(book), today)}` : todo ? `عندك ${tasksCount(todo)}` : 'خلّصت كل اللي عليك';
+  const card = ({ s, p }) => {
+    const r = room.get(s.id); const n = s.exam ? diff(today, s.exam) : 0; const good = lead(book, today, s.id);
+    return html`<li key=${s.id} class=${`subject t${s.tone}`}><button type="button" onClick=${() => app.open('subject', { id: s.id })}>
+        <span class="subj-top">${s.exam ? html`<${Gate} size=${46} open=${n === 0} />` : html`<${Oasis} size=${46} />`}<span><strong>${s.name}</strong><small>${s.exam ? longDate(s.exam) : 'على راحتك'}</small></span>${s.exam && html`<b>${n === 0 ? 'اليوم' : daysCount(n)}</b>`}</span>
         <${Woven} value=${p.done} max=${p.total} label=${`إنجاز ${s.name}`} />
-        <span class="subj-foot"><span>${p.done} من ${lectures(p.total)}</span>${r && html`<span class=${r.free < 0 ? 'bad' : ''}>${r.free >= 0 ? `فراغك قبله ${duration(r.free)}` : `ناقصك ${duration(-r.free)}`}</span>`}</span></button></li>`;
-    })}</ul>
-    <section class="crowd" aria-labelledby="crowd-h"><div class="sec-head"><div><h2 id="crowd-h">زحمة أيامك</h2><p>الرقم عدد المحاضرات، والخط المنقّط طاقتك: ${capWords(book.prefs)}</p></div></div>
+        <span class="subj-foot"><span>${p.done} من ${lectures(p.total)}</span>${r && r.free < 0 ? html`<span class="bad">ناقصك ${duration(-r.free)}</span>` : good ? html`<span class="good">${good}</span>` : r ? html`<span>فراغك قبله ${duration(r.free)}</span>` : !s.exam && html`<span>تخلّصها ${relDay(lastDay(book, s.id), today)}</span>`}</span></button></li>`;
+  };
+  const Row = ({ s, p }, words, act) => html`<li key=${s.id}><button type="button" onClick=${act}><${Tag} s=${s} /><span>${words}</span>${p.total > 0 && html`<span>${p.done} من ${lectures(p.total)}</span>`}</button></li>`;
+  return html`<div class="page-head"><div><h1>الدرب</h1><p>${where}${said ? html`، <b class="good">${said}</b>` : ''}</p></div>
+      <div class="acts"><${Btn} kind="pri" icon="plus" onClick=${() => app.open('builder')}>أضف مادة</${Btn}><${Btn} kind="soft" icon="sliders-horizontal" onClick=${() => app.open('days')}>أيامي وطاقتي</${Btn}><${Btn} kind="soft" icon="refresh-cw" onClick=${() => app.open('preview')}>أعد التوزيع</${Btn}><${Btn} kind="soft" icon="copy" onClick=${() => app.open('copy')}>انسخ الجدول</${Btn}></div></div>
+    ${ahead.length + free.length > 0 && html`<ul class="subjects">${[...ahead, ...free].map(card)}</ul>`}
+    <section class="crowd" aria-labelledby="crowd-h"><div class="sec-head"><div><h2 id="crowd-h">زحمة أيامك</h2><p>الرقم عدد المحاضرات، ${days[0]?.mins > days[0]?.todo ? 'والأخضر خلّصته، ' : ''}والخط المنقّط طاقتك: ${capWords(book.prefs)}</p></div></div>
       <${LoadBars} days=${days.slice(0, end)} today=${today} picked=${picked} pick=${goTo} /></section>
     <div class="road-box"><ol class="road" ref=${list}>${shown.map((d, i) => html`<${Day} key=${d.date} d=${d} i=${i} last=${i === shown.length - 1} />`)}</ol><${Scout} days=${days} wish=${picked} /></div>
     ${shown.length < end && html`<div class="acts center"><${Btn} kind="soft" icon="chevron-down" onClick=${() => setMore(true)}>كمّل الدرب (${daysCount(end - shown.length)})</${Btn}></div>`}
-    ${over.length > 0 && html`<section class="passed"><h2>بوابات عبرتها</h2><ul>${over.map((s) => { const p = subjectProgress(book, s.id); return html`<li key=${s.id}><button type="button" onClick=${() => app.open('builder', { edit: s.id })}><${Tag} s=${s} /><span>${longDate(s.exam)}</span><span>${p.done} من ${lectures(p.total)}</span></button></li>`; })}</ul></section>`}`;
+    ${over.length > 0 && html`<section class="passed"><h2>${over.every(({ s }) => s.exam) ? 'بوابات عبرتها' : 'مواد خلّصتها'}</h2><ul>${over.map((x) => (x.s.exam ? Row(x, longDate(x.s.exam), () => app.open('builder', { edit: x.s.id })) : Row(x, 'على راحتك', () => app.open('subject', { id: x.s.id }))))}</ul></section>`}
+    ${bare.length > 0 && html`<section class="passed"><h2>مواد بدون محاضرات</h2><ul>${bare.map((x) => Row(x, 'أضف محاضراتها', () => app.open('builder', { edit: x.s.id })))}</ul></section>`}`;
 }

@@ -51,7 +51,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;bor
 .segment button{flex:1 0 auto;min-height:42px;padding:6px 14px;border-radius:12px;text-align:center;font-weight:600;color:var(--muted);white-space:nowrap}
 .segment button[aria-pressed=true]{background:var(--card);color:var(--ink);box-shadow:0 1px 4px var(--shade)}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
-.chip{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:6px 16px;border-radius:99px;background:var(--field);color:var(--ink);font-weight:600}
+.chip{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:44px;min-height:44px;padding:6px 16px;border-radius:99px;background:var(--field);color:var(--ink);font-weight:600}
 .chip[aria-pressed=true]{background:var(--violet);color:var(--on-violet)}
 .stepper{display:inline-flex;align-items:center;background:var(--field);border-radius:14px;max-width:100%}
 .stepper button{display:grid;place-items:center;width:44px;height:46px;border-radius:14px;color:var(--violet-ink)}
@@ -74,7 +74,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;bor
 .state{display:inline-block;padding:1px 10px;border-radius:7px;font-weight:700;font-size:.875rem;white-space:nowrap}
 .state.calm{background:var(--violet-soft);color:var(--violet-ink)}.state.full{background:var(--full-soft);color:var(--full)}.state.crunch{background:var(--crunch-soft);color:var(--crunch)}
 .acts{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.acts.center{justify-content:center;margin-top:20px}
-.up{color:var(--green)}.down{color:var(--crunch)}
+.up{color:var(--green)}.down{color:var(--crunch)}.good{color:var(--green);font-weight:700}
 .empty{display:grid;justify-items:center;text-align:center;gap:10px;padding:36px 16px;color:var(--ink)}.empty p{max-width:46ch;color:var(--muted)}.empty .acts{justify-content:center;margin-top:8px}
 
 /* frame */
@@ -106,7 +106,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;bor
 .greet{color:light-dark(#4f4070,#c6b9e2);font-weight:600}
 .hero h1{font-size:clamp(2.1rem,4.4vw,3.5rem);line-height:1.18}
 .lead{font-size:1.16rem;max-width:44ch;line-height:1.75}
-.hero .acts{margin-top:8px}
+.hero .acts{margin-top:8px}.also{display:flex;flex-wrap:wrap;gap:0 24px}
 .crest-box{align-self:end;margin-bottom:-2px}
 
 .cols{max-width:1240px;margin:auto;padding:36px 24px 0;display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:48px;align-items:start;grid-template-rows:auto 1fr}
@@ -114,6 +114,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;bor
 .back{justify-self:start}
 .day-list{display:grid;gap:16px}
 
+.quick{position:relative}.quick input{padding-inline-end:54px!important}.quick .icon-btn{position:absolute;inset-inline-end:1px;top:1px}
 /* stations: round-topped milestones along a dotted track */
 .stations{position:relative;display:grid}
 .station{position:relative;display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:14px;align-items:center;padding:9px 0;--t:var(--violet);--ts:var(--violet-soft)}
@@ -133,7 +134,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;bor
 .station.on{background:var(--apricot-soft);border-radius:18px;padding-inline:10px;margin-inline:-10px}
 .station.on:before{display:none}
 .end{display:flex;align-items:center;gap:16px;padding:18px;border-radius:var(--r);background:var(--field)}.end h3{font-size:1.15rem}.end p{color:var(--muted)}.end .btn{margin-inline-start:auto}
-.late{display:grid;gap:8px;padding:18px;border-radius:var(--r);background:var(--crunch-soft)}.late-head{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.late{display:grid;gap:8px;padding:18px;border-radius:var(--r);background:var(--crunch-soft)}.late.own{background:var(--field)}.late.own .was{color:var(--muted)}.late-head{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
 
 /* timer */
 .col-side{display:grid;gap:32px;position:sticky;top:88px}
@@ -186,6 +187,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;bor
 .bar-col i{position:absolute;bottom:0;border-radius:9px 9px 4px 4px;transition:height .45s}
 .bar-col .new{inset-inline:14%;background:light-dark(#a78bdc,#8a6bd6);display:grid;justify-items:center;align-items:start}
 .bar-col .new.full{background:light-dark(#f2a65f,#e0924a)}.bar-col .new.crunch{background:var(--crunch-fill)}
+.bar-col .new u{position:absolute;inset-inline:0;bottom:0;border-radius:inherit;background:light-dark(#74c49b,#4fa37a);transition:height .45s}
 .wait{padding:18vh 0;text-align:center;font-size:1.25rem;color:var(--muted)}
 .bar-col .new[data-n]:before{text-shadow:0 0 3px var(--field),0 0 3px var(--field),0 0 4px var(--field),0 0 5px var(--field),0 0 6px var(--field);content:attr(data-n);font-weight:700;margin-top:-25px;font-size:.9375rem;color:var(--ink);line-height:24px;height:0;position:relative;z-index:1}
 .bar-col .new.in[data-n]:before{margin-top:3px;text-shadow:none;color:light-dark(#2a1f45,#140c26)}
@@ -377,7 +379,7 @@ body .mini~.toasts{bottom:96px}
 /* a phone held sideways, in full focus: the whole timer fits */
 @media(orientation:landscape) and (max-height:480px){.focus-panel{padding:14px 18px!important;max-height:calc(100dvh - 16px)!important}.focus-panel .face{gap:7px}.focus-panel .face.big .knob .time{font-size:3.4rem;line-height:1.05}.face.big .march{--w:38px;padding-top:26px;margin-top:-12px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important;animation-duration:.01ms!important;animation-iteration-count:1!important}}
-@media(max-width:480px){.sec-head{flex-wrap:nowrap}.sec-acts .add{padding:0;width:44px}.sec-acts .add span{display:none}}
+@media(max-width:480px){.end{flex-wrap:wrap}.end>div{flex:1;min-width:0}.end .btn{flex:1 0 100%}.sec-head{flex-wrap:nowrap}.sec-acts .add{padding:0;width:44px}.sec-acts .add span{display:none}}
 /* With Claude's own buttons in the header a small phone runs out of room: the name shrinks, then gives way to a warning. */
 @media(max-width:430px){.top-in:has(claude-share:not([hidden])) .brand b{font-size:1.2rem}.sync{padding:0 13px}}
 @media(max-width:385px){.top-in:has(claude-share:not([hidden])):has(.sync.offline,.sync.temporary,.sync.full) .brand b{display:none}}

@@ -21,8 +21,8 @@ const status=(p)=>p.evaluate(()=>document.querySelector('.sync').className.repla
 const until=async(f,ms=4000)=>{const t=Date.now();while(Date.now()-t<ms){if(await f())return true;await new Promise(r=>setTimeout(r,50))}return false};
 const phone=await device('phone',390,844);ok('phone joins the account',await until(async()=>await status(phone)==='synced'),await status(phone));
 // a photographed timetable
-await phone.getByRole('button',{name:'ابدأ دربك'}).click();await phone.getByRole('button',{name:'صورة الجدول'}).waitFor();
-await phone.setInputFiles('input[aria-label="صورة جدول الاختبارات"]',{name:'t.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==','base64')});
+await phone.locator('.hero').getByRole('button',{name:'أضف مادة'}).click();await phone.locator('button',{hasText:'صورة الجدول'}).waitFor();
+await phone.setInputFiles('input[aria-label="صورة الجدول"]',{name:'t.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==','base64')});
 ok('subjects come from the picture',await until(async()=>(await phone.locator('.draft').count())===2));await phone.screenshot({path:`${out}/1-photo.png`});
 await phone.getByRole('button',{name:'اعتمد الدرب'}).click();await phone.waitForSelector('.p-path .road');ok('plan goes up',await until(async()=>await status(phone)==='synced'&&docs.size>3));
 // a photographed syllabus names the lectures

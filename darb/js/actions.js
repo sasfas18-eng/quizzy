@@ -1,7 +1,7 @@
 // What the student can do, as changes to the book, and what the hoopoe has to say. No page code here.
-import { DAYS, add, clock, dayMonth, dayName, daysCount, diff, dow, duration, hourWords, lectures, plainSpaces, relDay, tasksCount, valid, westernDigits } from './dates.js';
+import { DAYS, add, by, clock, dayMonth, dayName, daysCount, diff, dow, duration, hourWords, lectures, plainSpaces, relDay, tasksCount, valid, westernDigits } from './dates.js';
 import { prayerWalls } from './prayers.js';
-import { capacityOf, cushions, makePlan, safeStart, state } from './planner.js';
+import { PACE, capacityOf, cushions, makePlan, safeStart, state, stateOf } from './planner.js';
 import * as M from './model.js';
 
 export const subjectOf = (book, id) => { const s = book.subjects[id]; return s && !s.x ? s : null; };
@@ -67,7 +67,7 @@ export function nameLectures(book, id, text, today, now = Date.now()) {
 // The same changes, and a new lecture for each further line.
 function withMore(book, id, out, lines, today, now) {
   const more = lines.filter((x) => x.trim()); const s = book.subjects[id];
-  if (!more.length || !s || s.exam <= today) return out;
+  if (!more.length || !s || (s.exam && s.exam <= today)) return out;
   const named = M.withChanges(book, out); const byId = new Map(out.map((c) => [`${c[0]}/${c[1].id}`, c]));
   for (const c of draftChanges(named, { ...draftOf(named, s, today), titles: more.join('\n') }, today, now)) byId.set(`${c[0]}/${c[1].id}`, c);
   return [...byId.values()];
@@ -123,13 +123,33 @@ export function editSeries(book, t, to) {
   const shift = t.rep[0] === 'w' ? diff(t.date, to.date) : 0; // a weekly one moved to another day takes the others along
   return seriesFrom(book, t).map((x) => ['tasks', x.id === t.id ? { ...x, ...to } : { ...x, title: to.title, subj: to.subj, mins: to.mins, at: to.at, date: add(x.date, shift) }]);
 }
-// The next lecture waiting on a later day, for a student who finished early.
+// What can be taken before its day: the next lecture, or else the next task that is bound to no hour and comes only once.
 export function nextAhead(book, today) {
-  return M.tasksOf(book).filter((t) => t.kind === 'lec' && !t.done && t.date > today && (!t.from || t.from <= today)).sort(M.taskOrder)[0] || null;
+  const later = M.tasksOf(book).filter((t) => !t.done && t.date > today).sort(M.taskOrder);
+  return later.find((t) => t.kind === 'lec' && (!t.from || t.from <= today)) || later.find((t) => t.kind === 'own' && t.at === null && !t.rep) || null;
+}
+// It comes to today and remembers its day: if today ends without it, it goes back there, and nothing was missed.
+export const takeAhead = (t, today) => [['tasks', { ...t, date: today, at: null, was: t.was || t.date }]];
+// What the page sets right by itself when a new day begins. Nothing of it was missed: what was taken before its day goes
+// back to it, and the lectures of subjects without an exam move on, each subject from its first undone one. The hour does
+// not count, so that every device sees the same.
+export function slide(book, today) {
+  const back = M.tasksOf(book).filter((t) => !t.done && t.date < today && t.was >= today).map((t) => ['tasks', { ...M.unbound(t), date: t.was }]);
+  const base = M.withChanges(book, back); const free = new Set(M.subjectsOf(base).filter(M.isFree).map((s) => s.id));
+  const isMine = (t) => t.kind !== 'own' && free.has(t.subj);
+  if (!M.tasksOf(base).some((t) => t.kind === 'lec' && isMine(t) && !t.done && t.date < today && !M.behind(base, t))) return back;
+  // All the rest stays where it is, so to these lectures it is time that is taken.
+  const input = M.plannerInput(base, today, 0); const fixed = { ...input.fixed };
+  for (const t of M.tasksOf(base)) if (!t.done && t.date >= today && t.kind !== 'own' && !isMine(t)) fixed[t.date] = (fixed[t.date] || 0) + t.mins;
+  const plan = makePlan({ ...input, keep: true, fixed, subjects: input.subjects.map((s) => ({ ...s, final: 0 })), units: input.units.filter((u) => free.has(u.subj)), learned: input.learned.filter((l) => free.has(l.subj)) });
+  const byId = new Map(back.map(([k, r]) => [r.id, [k, r]])); for (const [k, r] of M.planChanges(base, plan, today, free)) byId.set(r.id, [k, r]);
+  return [...byId.values()];
 }
 
 // ---- subjects -----------------------------------------------------------------------------------
-export const blankDraft = (tone = 0) => ({ key: M.uid(), id: null, name: '', tone: tone % M.TONES, exam: '', examAt: null, count: 10, mins: 45, titles: '', weekly: false, given: 1, per: 2, dow: 0, before: 0, scope: 'new', again: 20 });
+// `how` is what the student chose: 'exam', 'free' (no exam, at their own pace), or nothing yet: then a date says it.
+export const isDated = (d) => (d.how ? d.how === 'exam' : !!d.exam || !!d.next);
+export const blankDraft = (tone = 0) => ({ key: M.uid(), id: null, name: '', tone: tone % M.TONES, how: '', exam: '', examAt: null, rate: PACE, count: 10, mins: 45, titles: '', weekly: false, given: 1, per: 2, dow: 0, before: 0, scope: 'new', again: 20 });
 
 // '| 60', a tab, or «60 د» after a title sets that lecture's minutes.
 export function parseTitles(text, fallback) {
@@ -146,7 +166,7 @@ export function draftOf(book, s, today = '') {
   const lecs = M.lecturesOf(book, s.id); const all = M.lecturesOf(book, s.id, true);
   const usual = lecs.find((l) => !l.done) || all[all.length - 1];
   const mins = usual ? M.lengthOf(usual) : 45;
-  const d = { ...blankDraft(s.tone), key: s.id, id: s.id, name: s.name, exam: s.exam, wasExam: s.exam, examAt: s.examAt, mins, wasMins: mins };
+  const d = { ...blankDraft(s.tone), key: s.id, id: s.id, name: s.name, exam: s.exam, wasExam: s.exam, examAt: s.examAt, rate: s.rate || PACE, mins, wasMins: mins };
   if (today && s.exam && s.exam <= today) {
     // Lectures given since that exam are for the next one already.
     const old = all.filter((l) => !isBeyond(s, l)); const ahead = all.length - old.length;
@@ -160,18 +180,22 @@ export function draftOf(book, s, today = '') {
 
 export function draftProblem(d, today) {
   if (!d.name.trim()) return 'اكتب اسم المادة.';
-  if (d.id && (d.next ? !d.exam : d.exam === d.wasExam && d.exam <= today)) return ''; // no new exam yet, or never one: a new name is fine
-  if (!d.exam) return `حدّد موعد اختبار ${d.name}.`;
-  if (!valid(d.exam)) return 'تاريخ الاختبار غير صحيح.';
-  if (d.exam <= today) return `اختبار ${d.name} لازم يكون بعد اليوم.`;
-  if (diff(today, d.exam) > 380) return 'الاختبار أبعد من سنة. اختر تاريخًا أقرب.';
+  const dated = isDated(d);
+  if (dated && d.id && (d.next ? !d.exam && !d.touched && !d.titles.trim() : d.exam === d.wasExam && d.exam <= today)) return ''; // nothing new yet: a new name is fine
+  if (dated) {
+    if (!d.exam) return `حدّد موعد اختبار ${d.name}، أو خلّها على راحتك.`;
+    if (!valid(d.exam)) return 'تاريخ الاختبار غير صحيح.';
+    if (d.exam <= today) return `اختبار ${d.name} لازم يكون بعد اليوم.`;
+    if (diff(today, d.exam) > 380) return 'الاختبار أبعد من سنة. اختر تاريخًا أقرب.';
+  }
   const n = Math.max(d.count, parseTitles(d.titles, d.mins).length);
-  if (n < 1 && !(d.next && (d.ahead || (d.scope === 'all' && d.old)))) return `كم محاضرة ${d.next ? 'جديدة ' : ''}في ${d.name}؟`;
+  if (n < 1 && dated && !(d.next && (d.ahead || (d.scope === 'all' && d.old)))) return `كم محاضرة ${d.next ? 'جديدة ' : ''}في ${d.name}؟`;
   if (n > 300) return 'الحد 300 محاضرة للمادة الواحدة.';
   return '';
 }
 
-// An exam timetable pasted as text: one subject a line, in any order: name, date, time, lectures, minutes.
+// Subjects pasted as text, one a line: a name, and in any order what is known of its exam's date and time, its lectures
+// and their minutes. Where some lines say more than a name, those with a name alone are headings.
 const MONTH_WORDS = [['يناير', 'jan'], ['فبراير', 'feb'], ['مارس', 'mar'], ['ابريل', 'apr'], ['مايو', 'may'], ['يونيو', 'jun'], ['يوليو', 'jul'], ['اغسطس', 'aug'], ['سبتمبر', 'sep'], ['اكتوبر', 'oct'], ['نوفمبر', 'nov'], ['ديسمبر', 'dec']];
 const pad = (n) => String(n).padStart(2, '0');
 export function parseSchedule(text, today, tone = 0) {
@@ -194,12 +218,13 @@ export function parseSchedule(text, today, tone = 0) {
     const lecs = take(/(\d{1,3})\s*(?:محاضرات|محاضرة|محاضره|lectures?|lecs?)/i);
     const mins = take(/(\d{1,3})\s*(?:دقيقة|دقيقه|دقائق|د|minutes?|mins?)(?![\u0600-\u06ffa-z])/i);
     const name = M.clean(line.replace(/(?:^|\s)(?:يوم\s+)?(?:الأحد|الاحد|الاثنين|الإثنين|الثلاثاء|الأربعاء|الاربعاء|الخميس|الجمعة|السبت)(?=\s|$|[،,|\-–:])/g, ' ').replace(/(?:^|\s)(?:اختبار|الساعة|بتاريخ|تاريخ)(?=\s|$)/g, ' ').replace(/[|\t،,;:()\-–—]+/g, ' '), 80);
-    if (!name || (!exam && !lecs)) continue;
-    let at = null;
+    if (!name) continue;
+    let at = null; const bare = !exam && !lecs;
     if (time) { let h = +time[1]; const pm = /^(م|مساء|pm)/i.test(time[3] || ''); if (pm && h < 12) h += 12; if (!pm && time[3] && h === 12) h = 0; if (h < 24 && +time[2] < 60) at = h * 60 + +time[2]; }
-    out.push({ ...blankDraft(tone + out.length), name, exam, examAt: at, count: lecs ? Math.max(1, +lecs[1]) : 10, mins: mins ? Math.max(5, +mins[1]) : 45 });
+    out.push([bare, { name, exam, examAt: at, count: lecs ? Math.max(1, +lecs[1]) : 10, mins: mins ? Math.max(5, +mins[1]) : 45 }]);
   }
-  return out;
+  const heads = out.some(([bare]) => !bare);
+  return out.filter(([bare]) => !(bare && heads)).map(([, d], i) => ({ ...blankDraft(tone + i), ...d }));
 }
 
 // Subjects and lectures a draft would create or change, before any day is chosen for them.
@@ -207,8 +232,8 @@ export function draftChanges(book, d, today, now = Date.now()) {
   const id = d.id || `s${d.key}`;
   const old = d.id ? book.subjects[d.id] : null;
   const subject = { ...(old || { made: now, buffer: null, final: null, kindOf: '', gone: 0 }), id, x: 0, name: M.clean(d.name, 80), tone: d.tone };
-  if (d.next && !d.exam) return [['subjects', subject]];
-  Object.assign(subject, { exam: d.exam, examAt: d.examAt }, d.next ? { since: old.exam, setAt: now } : {});
+  const dated = isDated(d); if (d.next && dated && !d.exam) return [['subjects', subject]];
+  Object.assign(subject, { exam: dated ? d.exam : '', examAt: dated ? d.examAt : null, rate: d.rate || PACE }, d.next ? { since: old.exam, setAt: now } : {});
   const tasks = new Map(); const put = (t) => tasks.set(t.id, t);
   const titles = parseTitles(d.titles, d.mins);
   const all = M.lecturesOf(book, id, true); // `have` are those for the exam being set
@@ -243,7 +268,7 @@ export function draftChanges(book, d, today, now = Date.now()) {
   // An exam on everything: what was left comes back, and each finished lecture gets a shorter second look.
   if (d.next && d.scope === 'all') for (const l of all) {
     if (isBeyond(old, l)) continue;
-    if (l.done) { const key = `${l.key}*${d.exam}`; put({ ...blank, id: key, lec: key, n: l.n, o: 0, t: null, at: null, from: null, mins: d.again, title: `مراجعة ${l.title || `المحاضرة ${l.n + 1}`}`, again: 1 }); }
+    if (l.done) { const key = `${l.key}*${subject.exam || today}`; put({ ...blank, id: key, lec: key, n: l.n, o: 0, t: null, at: null, from: null, mins: d.again, title: `مراجعة ${l.title || `المحاضرة ${l.n + 1}`}`, again: 1 }); }
     else for (const t of l.parts) if (!t.done) put({ ...t, date: today, at: null });
   }
   return [['subjects', subject], ...[...tasks.values()].map((t) => ['tasks', t])];
@@ -265,13 +290,22 @@ export function parseCards(text) {
 }
 
 // ---- planning -----------------------------------------------------------------------------------
-// The new schedule and every record it changes. `also` are changes to make first (new subjects, days off).
-export function replan(book, today, minute, { keep = true, also = [], prefs = null } = {}) {
+// Is there a day that has more time than it had?
+function opened(book, base, today) {
+  const was = M.plannerPrefs(book); const is = M.plannerPrefs(base); const time = (p, d) => (p.off.includes(d) ? 0 : p.cap[d]);
+  return [0, 1, 2, 3, 4, 5, 6].some((d) => time(is, d) > time(was, d)) || was.except.some((d) => d >= today && !is.except.includes(d));
+}
+// The new schedule and every record it changes. `also` are changes to make first (new subjects, days off), and `fresh` is a
+// subject whose lectures forget the days they had.
+export function replan(book, today, minute, { keep = true, also = [], prefs = null, fresh = null } = {}) {
   let base = M.withChanges(book, also.map(([k, r]) => [k, M.cleanRecord(k, r.id, r)]).filter(([, r]) => r));
   if (prefs) base = { ...base, prefs: M.cleanPrefs({ ...base.prefs, ...prefs }) };
   const input = M.plannerInput(base, today, minute);
-  // A lecture that did not exist a moment ago has no day to stay close to.
-  for (const u of input.units) if (!book.tasks[u.id] || book.tasks[u.id].x) u.day = undefined;
+  // A lecture that did not exist a moment ago has no day to stay close to. Nor has one whose subject was just given an exam
+  // or relieved of it, or goes at another pace. And where time has opened up, those that were waiting for it are laid anew.
+  const more = opened(book, base, today) || also.some(([k, r]) => k === 'subjects' && r.x); const paces = new Map(input.free.map((s) => [s.id, s.rate]));
+  const anew = (id) => { const s = book.subjects[M.real(id)]; const rate = paces.get(id); return id === fresh || !s || s.x || (rate ? more || !!s.exam || rate !== (s.rate || PACE) : !s.exam); };
+  for (const u of input.units) if (!book.tasks[u.id] || book.tasks[u.id].x || anew(u.subj)) u.day = undefined;
   const plan = makePlan({ ...input, keep });
   const moves = M.planChanges(base, plan, today);
   const byId = new Map();
@@ -279,6 +313,7 @@ export function replan(book, today, minute, { keep = true, also = [], prefs = nu
   const changes = [...byId.values()];
   return { input, plan, changes, book: M.withChanges(base, moves.map(([k, r]) => [k, M.cleanRecord(k, r.id, r)])), moved: moves.filter(([, r]) => r.kind === 'lec' && !r.x).length };
 }
+// The last exam ahead, or today when there is none.
 export const lastExam = (book, today) => M.subjectsOf(book).reduce((m, s) => (s.exam > m ? s.exam : m), today);
 export function horizon(book, today, max = 400) {
   let last = lastExam(book, today);
@@ -296,7 +331,7 @@ export function peakOf(days) {
 export function shorten(book, mins) {
   const out = [];
   const lecs = new Map();
-  for (const t of M.tasksOf(book)) if (t.kind === 'lec' && !M.behind(book, t)) lecs.set(t.lec || t.id, [...(lecs.get(t.lec || t.id) || []), t]);
+  for (const t of M.tasksOf(book)) if (t.kind === 'lec' && !M.behind(book, t) && !M.inFree(book, t)) lecs.set(t.lec || t.id, [...(lecs.get(t.lec || t.id) || []), t]);
   for (const parts of lecs.values()) {
     if (parts.some((t) => t.done) || (parts[0].t || parts[0].mins) <= mins) continue;
     parts.sort((a, b) => (a.o || 0) - (b.o || 0)).forEach((t, i) => out.push(['tasks', i ? { ...t, x: 1 } : { ...t, mins, t: null }]));
@@ -323,7 +358,8 @@ export function rescues(book, today, minute) {
     return best;
   };
   const more = (extra) => ({ cap: p.cap.map((c) => Math.min(720, c + extra)), off: p.off });
-  const mins = now.input.units.map((u) => u.t || u.mins).sort((a, b) => a - b); const usual = mins[mins.length >> 1] || 45;
+  const loose = new Set(now.input.free.map((s) => s.id)); // lectures that can wait are not what makes it tight
+  const mins = now.input.units.filter((u) => !loose.has(u.subj)).map((u) => u.t || u.mins).sort((a, b) => a - b); const usual = mins[mins.length >> 1] || 45;
   const lengths = []; for (let m = Math.ceil(usual / 5) * 5 - 5; m >= Math.max(15, usual * 0.45); m -= 5) lengths.push(m);
 
   const time = least([15, 30, 45, 60, 90, 120, 180], (x) => replan(book, today, minute, { prefs: more(x) }));
@@ -350,10 +386,8 @@ export function rescues(book, today, minute) {
 }
 
 // Unfinished personal tasks from past days come to today; lectures are spread over the days ahead.
-export function catchUp(book, today, minute) {
-  const own = M.overdue(book, today).filter((t) => t.kind === 'own').map((t) => ['tasks', { ...t, date: today, at: null }]);
-  return replan(book, today, minute, { also: own });
-}
+export const missedOwn = (book, today) => M.overdue(book, today).filter((t) => t.kind === 'own').map((t) => ['tasks', { ...M.unbound(t), date: today, at: null }]);
+export const catchUp = (book, today, minute) => replan(book, today, minute, { also: missedOwn(book, today) });
 
 // What the pages show of the days ahead. `glance` costs nothing and follows every tap at once; `outlook` also
 // asks the planner what could be better and how long the student can wait, which takes a slow phone a moment.
@@ -367,7 +401,7 @@ export function outlook(book, today, minute) {
   const at = momentOf(today, minute);
   if (memo.value?.of === book && memo.value.at === at) return memo.value;
   const input = M.plannerInput(book, today, minute);
-  const next = replan(book, today, minute);
+  const next = catchUp(book, today, minute);
   const wait = input.units.length ? safeStart(input) : null;
   const value = { of: book, at, ...glance(book, today, minute), input, next, wait, nextPeak: peakOf(M.forecast(next.book, today, Math.max(7, horizon(next.book, today)))), room: cushions(input, next.plan), news: null };
   value.news = news(book, today, value);
@@ -375,11 +409,23 @@ export function outlook(book, today, minute) {
   return value;
 }
 
-const load = (d) => (d.lecs ? `${lectures(d.lecs)} (${duration(d.mins)})` : duration(d.mins));
+const load = (d) => (d.todoLecs ? `${lectures(d.todoLecs)} (${duration(d.todo)})` : duration(d.todo));
 // In a sentence, the rest of a day is named too when it is a good part of it: «محاضرة ومهام ثانية (2 س 35 د)».
-export const others = (d) => (d.lecs && d.mins - d.lecMins >= 40 ? ' ومهام ثانية' : '');
-const loads = (d) => (d.lecs ? `${lectures(d.lecs)}${others(d)} (${duration(d.mins)})` : duration(d.mins));
+export const others = (d) => (d.todoLecs && d.todo - d.todoLecMins >= 40 ? ' ومهام ثانية' : '');
+const loads = (d) => (d.todoLecs ? `${lectures(d.todoLecs)}${others(d)} (${duration(d.todo)})` : duration(d.todo));
+// Of today it says what is left, the lectures and the student's own tasks by number: «باقي لك اليوم محاضرة ومهمتين (1 س 45 د)».
+const leftToday = (open, all) => {
+  const own = open.filter((t) => t.kind === 'own').length; const lecs = new Set(open.filter((t) => t.kind === 'lec').map((t) => t.lec || t.id)).size;
+  const what = [lecs && lectures(lecs), own && tasksCount(own)].filter(Boolean).join(' و'); const time = duration(open.reduce((m, t) => m + t.mins, 0));
+  return `${open.length < all.length ? 'باقي لك' : 'عندك'} اليوم ${what ? `${what} (${time})` : time}.`;
+};
 const verdict = (r) => ({ calm: 'سالك', full: 'مضغوط بس يمشي', crunch: 'فوق طاقتك' }[state(r)]);
+
+// How far ahead of the plan the student is, in words: «سابق بمحاضرتين». Nothing when they are not.
+export function lead(book, today, id = null) {
+  const e = M.early(book, today, id);
+  return e.lecs ? `سابق ${by(lectures(e.lecs))}` : e.own ? `سابق ${by(tasksCount(e.own))}` : '';
+}
 
 // One piece of news: the most useful thing to know right now.
 function news(book, today, o) {
@@ -392,18 +438,17 @@ function news(book, today, o) {
   const names = (l) => l.map((s) => s.name).join(' و');
 
   if (!planned.length && !M.tasksOf(book).length) {
-    return { id: 'hello', mood: 'calm', title: 'وش عندك اختبارات؟', text: 'أعطني موادك ومواعيدها، وأوزّع لك المحاضرات على أيامك وأنبّهك قبل أي زحمة.', act: ['build', 'ابدأ دربك'], also: ['example', 'شوف مثال'] };
+    return { id: 'hello', mood: 'calm', title: 'وش بتنجز اليوم؟', text: 'أضف مهمة وخلّصها، أو أضف مادة وأوزّع محاضراتها على أيامك. ما يحتاج موعد اختبار.', act: ['task', 'أضف مهمة'], also: ['build', 'أضف مادة'] };
   }
   const lost = o.next.plan.unplaced.filter((u) => { const s = subjectOf(book, u.subj); return s && s.exam > today; });
   if (lost.length) {
     const s = subjectOf(book, lost[0].subj);
     return { id: 'lost', mood: 'crunch', title: `ما بقي يوم متاح قبل اختبار ${s.name}`, text: `${lectures(new Set(lost.map((u) => u.lec)).size)} بدون يوم، لأن الأيام الباقية راحة أو مستثناة.`, act: ['rescue', 'شوف الحلول'], also: ['adjust', 'عدّل أيامي'] };
   }
-  if (o.late.length) {
-    const lecs = o.late.filter((t) => t.kind === 'lec'); const own = o.late.length - lecs.length;
-    const what = lecs.length ? lectures(new Set(lecs.map((t) => t.lec)).size) : tasksCount(own);
+  const missed = o.late.filter((t) => t.kind === 'lec');
+  if (missed.length) {
     const top = o.nextPeak;
-    return { id: 'late', mood: top && state(top.ratio) === 'crunch' ? 'crunch' : 'full', title: `فاتتك ${what}`, text: lecs.length && top ? `لو أوزّعها على أيامك الجاية، يصير أثقل يوم ${relDay(top.date, today)}: ${loads(top)}، ${verdict(top.ratio)}.` : 'أنقلها لليوم وتكمل من هنا.', act: ['catch', lecs.length ? 'وزّعها' : 'انقلها لليوم'], also: ['preview', 'شوف التوزيع أول'] };
+    return { id: 'late', mood: top && state(top.ratio) === 'crunch' ? 'crunch' : 'full', title: `فاتتك ${lectures(new Set(missed.map((t) => t.lec)).size)}`, text: top ? `لو أوزّعها على أيامك الجاية، يصير أثقل يوم ${relDay(top.date, today)}: ${loads(top)}، ${verdict(top.ratio)}.` : 'أوزّعها على أيامك وتكمل من هنا.', act: ['catch', 'وزّعها'], also: ['preview', 'شوف التوزيع أول'] };
   }
   if (examToday.length) {
     const s = examToday[0];
@@ -421,21 +466,29 @@ function news(book, today, o) {
   }
   if (examNext.length) return { id: 'eve', mood: 'full', title: `بكرة اختبار ${names(examNext)}`, text: open.length ? `باقي لك اليوم ${duration(open.reduce((m, t) => m + t.mins, 0))}. خلّصها ونم بدري.` : 'خلّصت اللي عليك. نم بدري وموفّق.', act: M.live(book.cards).some((c) => examNext.some((s) => s.id === c.subj)) ? ['cards', 'مرّ على البطاقات'] : ['notes', 'ملاحظاتي', examNext[0].id] };
   const crossed = subjects.find((s) => s.exam && diff(s.exam, today) === 1);
-  if (crossed) return { id: 'crossed', mood: 'done', title: `عبرت بوابة ${crossed.name}`, text: 'إذا لها اختبار ثاني، حدّد موعده وأوزّع لك محاضراته الجديدة.', act: ['next', 'حدّد الاختبار الجاي', crossed.id] };
+  if (crossed) return { id: 'crossed', mood: 'done', title: `عبرت بوابة ${crossed.name}`, text: 'إذا لها اختبار ثاني، حدّد موعده وأوزّع لك محاضراته الجديدة. أو كمّلها على راحتك.', act: ['next', 'كمّل المادة', crossed.id] };
+  // A task of the student that was not done on its day is still there to be done, and no harm in that.
+  if (o.late.length) return { id: 'left', mood: 'calm', title: `باقي لك ${tasksCount(o.late.length)} من ${o.late.every((t) => t.date === add(today, -1)) ? 'أمس' : 'قبل'}`, text: 'أنقلها لليوم وتكمل من هنا.', act: ['catch', 'انقلها لليوم'] };
+  const said = lead(book, today); const good = said ? `وضعك كويس، ${said}` : '';
+  const next = nextAhead(book, today); const more = next ? ['ahead', 'استبق بمحطة'] : null;
   if (todayTasks.length && !open.length) {
     const t = o.week[1];
-    const ahead = nextAhead(book, today);
-    return { id: 'done', mood: 'done', title: 'خلّصت محطات اليوم', text: t && t.open ? `بكرة ${loads(t)}. ارتاح، أو خذ محطة منها الآن.` : 'ارتاح، بكرة فاضي.', act: ahead ? ['ahead', 'خذ محطة زيادة'] : null };
+    return { id: 'done', mood: 'done', title: 'خلّصت محطات اليوم', text: `${good || 'وضعك كويس'}. ${t && t.open ? `بكرة ${loads(t)}. ارتاح، أو استبق بمحطة منها الآن.` : 'ارتاح، بكرة فاضي.'}`, act: more };
   }
+  // An empty day with work still to come: a day off, or one the student has earned.
+  if (!todayTasks.length && next && (good || (!o.week[0].off && !planned.some((s) => s.exam > today)))) return { id: 'empty', mood: 'done', title: good || 'يومك فاضي', text: `${good && !o.week[0].off ? 'يومك فاضي لأنك سبقت. ' : ''}ارتاح، أو استبق بمحطة من ${relDay(next.date, today)}.`, act: more };
+  const top = o.peak; const w = o.wait; const now = open.length ? leftToday(open, todayTasks) : ''; const heaviest = !top ? '' : top.date === today ? now : `أثقل يوم قدّامك ${relDay(top.date, today)}: ${loads(top)}.`;
   if (!o.input.units.length) {
-    const left = planned.filter((s) => s.exam > today);
+    const left = planned.filter((s) => s.exam > today); const studied = M.tasksOf(book).some((t) => t.kind === 'lec');
     if (left.length) return { id: 'ready', mood: 'done', title: 'خلّصت كل المحاضرات', text: `باقي على اختبار ${left[0].name} ${daysCount(diff(today, left[0].exam))}. ثبّتها بالبطاقات والمراجعات.`, act: ['cards', 'راجع بالبطاقات'] };
-    return { id: 'free', mood: 'calm', title: open.length ? `عندك اليوم ${tasksCount(open.length)}` : 'ما عندك شي اليوم', text: 'أضف موادك ومواعيد اختباراتها، وأوزّعها لك.', act: ['build', 'أضف مادة'] };
+    if (open.length) return { id: 'free', mood: 'calm', title: good || `عندك اليوم ${tasksCount(open.length)}`, text: `${good ? `باقي لك اليوم ${tasksCount(open.length)}. ` : ''}${open.length > 1 ? 'خلّصها وحدة وحدة' : 'خلّصها وارتاح'}، وأي شي تخلّصه قبل يومه تسبق به.`, act: null };
+    return { id: 'free', mood: 'done', title: studied ? 'خلّصت كل المحاضرات' : 'ما عندك شي اليوم', text: studied ? 'وضعك كويس وما باقي عليك شي. أضف مهمة أو مادة متى ما بغيت.' : 'أضف مهمة إذا بغيت تنجز شي، أو ارتاح.', act: ['task', 'أضف مهمة'], also: ['build', 'أضف مادة'] };
   }
-  const top = o.peak; const w = o.wait;
   const slack = !w || w.days === Infinity ? '' : w.days >= 1 ? ` لو تأخرت، آخر يوم آمن تكمل فيه ${relDay(w.date, today)}.` : ' لا تأجّل اليوم: تأجيله يسوي لك زنقة.';
-  if (top && state(top.ratio) === 'full') return { id: 'full', mood: 'full', title: 'دربك مضغوط بس يمشي', text: `أثقل يوم قدّامك ${relDay(top.date, today)}: ${loads(top)}.${slack}` };
-  return { id: 'calm', mood: 'calm', title: 'دربك سالك', text: `${top ? `أثقل يوم قدّامك ${relDay(top.date, today)}: ${loads(top)}.` : ''}${slack}`.trim() };
+  if (top && state(top.ratio) === 'full') return { id: 'full', mood: 'full', title: 'دربك مضغوط بس يمشي', text: `${good ? `${good}. ` : ''}${heaviest}${slack}` };
+  // Without an exam ahead, what is worth knowing is when the lectures end.
+  const end = planned.some((s) => s.exam > today) ? '' : M.lastDay(book); const ends = end ? ` على هالمشي تخلّص محاضراتك ${relDay(end, today)}.` : '';
+  return { id: 'calm', mood: 'calm', title: good || 'دربك سالك', text: `${(end && now) || heaviest}${slack}${ends}`.trim(), act: todayTasks.length ? null : more };
 }
 
 // ---- calendar export ----------------------------------------------------------------------------
@@ -510,4 +563,4 @@ export function planText(book, today, days) {
   }
   return out.length ? plainSpaces(['جدولي من درب سعّد', ...out].join('\n')) : '';
 }
-export { state };
+export { state, stateOf };

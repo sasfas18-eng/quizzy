@@ -144,6 +144,30 @@ test('a device whose clock is behind still has the last word when it is the last
   assert.ok(!laptop.book.tasks.a.done, 'and the other way round');
 });
 
+// What the page moves by itself as the days pass is written quietly: `apply(changes, {}, '', true)`.
+async function pair() {
+  const s = server(); const phone = createStore({ use: s.use, schedule: fast }); const laptop = createStore({ use: s.use, schedule: fast });
+  await phone.connect(); await laptop.connect(); await wait(); phone.apply([task('a')]); await wait(20);
+  const apart = async (f) => { s.state.down = true; f(); await wait(20); s.state.down = false; await phone.flush(); await laptop.flush(); await wait(20); assert.deepEqual(phone.book.tasks.a, laptop.book.tasks.a, 'both show the same'); return phone.book.tasks.a; };
+  const moved = (store, date) => [['tasks', { ...store.book.tasks.a, date }]];
+  return { phone, laptop, apart, moved };
+}
+test('what the page moved by itself never buries what the student did on another device, in either order', async () => {
+  for (const turn of [0, 1]) {
+    const { phone, laptop, apart, moved } = await pair(); const auto = () => phone.apply(moved(phone, '2027-01-09'), {}, '', true); const tick = () => laptop.apply([['tasks', { ...laptop.book.tasks.a, done: 5, doneOn: '2027-01-03' }]]);
+    const a = await apart(() => { for (const f of turn ? [auto, tick] : [tick, auto]) f(); }); assert.equal(a.done, 5); assert.equal(a.date, '2027-01-03');
+  }
+});
+test('of two devices that moved it, the one that saw the later day wins; and day by day comes to the same as at once', async () => {
+  const one = await pair(); const a = await one.apart(() => { one.laptop.apply(one.moved(one.laptop, '2027-01-07'), {}, '', true); one.phone.apply(one.moved(one.phone, '2027-01-04'), {}, '', true); }); assert.equal(a.date, '2027-01-07');
+  const two = await pair(); const u = two.phone.book.tasks.a.u; const b = await two.apart(() => { for (const d of ['2027-01-04', '2027-01-05', '2027-01-06']) two.phone.apply(two.moved(two.phone, d), {}, '', true); two.laptop.apply(two.moved(two.laptop, '2027-01-06'), {}, '', true); });
+  assert.equal(b.date, '2027-01-06'); assert.equal(b.u, u + 3);
+});
+test('a quiet change is not one the student can take back', async () => {
+  const { phone, moved } = await pair(); phone.apply([task('b')], {}, 'إضافة'); phone.apply(moved(phone, '2027-01-04'), {}, '', true); assert.equal(phone.takeBack(), 'إضافة');
+  assert.ok(phone.book.tasks.b.x, 'the last thing the student did is taken back'); assert.equal(phone.book.tasks.a.date, '2027-01-04');
+});
+
 test('an old change that arrives late does not bury a newer one', async () => {
   const s = server(); let t = 9e8; const now = () => (t += 10); const wire = line(s);
   const phone = createStore({ use: wire.use, schedule: fast, now }); const laptop = createStore({ use: s.use, schedule: fast, now });

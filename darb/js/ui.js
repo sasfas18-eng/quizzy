@@ -2,7 +2,7 @@
 import { createContext, html, useContext, useEffect, useLayoutEffect, useRef, useState } from './vendor/htm-preact.js';
 import { ICONS } from './icons.js';
 import { DAYS, DAYS_SHORT, dayMonth, diff, dow, duration, lectures, relDay, tasksCount, westernDigits } from './dates.js';
-import { state } from './planner.js';
+import { isOver, state, stateOf } from './planner.js';
 
 export const App = createContext(null);
 export const useApp = () => useContext(App);
@@ -112,21 +112,21 @@ export const Tag = ({ s, children }) => html`<span class=${`tag t${s ? s.tone : 
 export const Empty = ({ art, title, children, act, level = 'h3' }) => html`<div class="empty">${art}<${level}>${title}</${level}>${children && html`<p>${children}</p>`}${act}</div>`;
 
 export const STATE_WORD = { calm: 'سالك', full: 'مضغوط', crunch: 'زنقة' };
-export const loadWords = (d) => `${d.lecs ? lectures(d.lecs) : d.tasks ? tasksCount(d.tasks) : 'فاضي'}${d.mins ? `، ${duration(d.mins)}` : ''}`;
+export const loadWords = (d) => `${d.lecs ? lectures(d.lecs) : d.tasks ? tasksCount(d.tasks) : 'فاضي'}${d.mins ? `، ${duration(d.mins)}` : ''}${d.mins > d.todo ? (d.todo ? `، باقي ${duration(d.todo)}` : '، خالص') : ''}`;
 
 const dayName = (d, i, today) => (i === 0 && d.date === today ? 'اليوم' : DAYS_SHORT[dow(d.date)]);
-// The days ahead as columns, today at the right. `before` draws the old load behind the new one.
+// The days ahead as columns, today at the right, the part that is done in green. `before` draws the old load behind the new one.
 export function LoadBars({ days, before = null, today, picked, pick, tall = 132 }) {
-  const top = Math.max(1.15, 1.2 * Math.max(0, ...days.map((d) => Math.min(2, d.ratio))), ...(before || []).map((d) => Math.min(2, d.ratio))); // room for the number above the highest
+  const top = Math.max(1.15, 1.2 * Math.max(0, ...days.map((d) => Math.min(2, d.full))), ...(before || []).map((d) => Math.min(2, d.full))); // room for the number above the highest
   const inside = (r) => r < 0.97 && (r / top) * tall >= 30; // the number goes inside its bar, unless that would put it on the dotted line
   const h = (r) => `${(Math.min(2, r) / top) * 100}%`;
   const box = useRef();
   return html`<div class="bars" ref=${box} style=${{ '--tall': `${tall}px`, '--cap': h(1) }} role=${pick ? 'group' : 'img'} aria-label=${pick ? 'حمل الأيام' : `حمل الأيام: ${days.filter((d) => d.mins).slice(0, 12).map((d) => `${relDay(d.date, today)} ${loadWords(d)}`).join('، ')}`} tabindex=${pick ? null : 0}>
     ${days.map((d, i) => {
-      const old = before?.[i]; const st = state(d.ratio);
+      const old = before?.[i]; const st = stateOf(d);
       const body = html`<span class="bar-col" aria-hidden="true">
-          ${old && old.mins > 0 && html`<i class="old" style=${{ height: h(old.ratio) }}></i>`}
-          ${d.mins > 0 && html`<i class=${`new ${st} ${inside(d.ratio) ? 'in' : ''}`} style=${{ height: h(d.ratio) }} data-n=${d.lecs || null}></i>`}
+          ${old && old.mins > 0 && html`<i class="old" style=${{ height: h(old.full) }}></i>`}
+          ${d.mins > 0 && html`<i class=${`new ${st} ${inside(d.full) ? 'in' : ''}`} style=${{ height: h(d.full) }} data-n=${d.lecs || null}>${d.mins > d.todo && html`<u style=${{ height: `${(1 - d.todo / d.mins) * 100}%` }}></u>`}</i>`}
           ${d.off && !d.mins && html`<em title="راحة"></em>`}
         </span>
         <span class="bar-day" aria-hidden="true">${dayName(d, i, today)}</span> <span class=${`bar-num ${d.exams.length ? 'exam' : ''}`} aria-hidden="true">${d.exams.length ? html`<${Icon} name="flag" size=${15} />` : +d.date.slice(8)}</span>`;
@@ -168,10 +168,10 @@ export function DayStrip({ days, today, value, set, add = 0, label = 'اختر �
   useEffect(() => { ref.current?.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'center' }); }, []);
   return html`<div class="strip" role="group" aria-label=${label} ref=${ref} id=${id}>${days.map((d) => {
     const mine = d.date === value;
-    const r = d.cap ? (d.mins + (mine ? 0 : add)) / d.cap : 9;
-    const st = d.cap ? state(r) : 'off';
-    return html`<button key=${d.date} type="button" class=${st} aria-pressed=${mine} onClick=${() => set(d.date)} aria-label=${`${relDay(d.date, today).split(' ')[0]} ${dayMonth(d.date)} ${d.off ? 'راحة' : d.mins ? `${duration(d.mins)}، ${loadWords(d).split('،')[0]}، ${STATE_WORD[st] || ''}` : 'فاضي'}`}>
-      <b>${relDay(d.date, today).split(' ')[0]}</b> <small>${dayMonth(d.date)}</small> <i><u style=${{ height: `${Math.min(100, (d.cap ? d.mins / d.cap : 0) * 100)}%` }}></u></i><small>${d.off ? 'راحة' : d.mins ? duration(d.mins) : 'فاضي'}</small></button>`;
+    const r = d.cap ? (d.todo + (mine ? 0 : add)) / d.cap : 9;
+    const st = d.cap ? state(r) : 'off'; const none = isOver(d) ? 'خالص' : 'فاضي';
+    return html`<button key=${d.date} type="button" class=${st} aria-pressed=${mine} onClick=${() => set(d.date)} aria-label=${`${relDay(d.date, today).split(' ')[0]} ${dayMonth(d.date)} ${d.off ? 'راحة' : d.todo ? `${duration(d.todo)}، ${d.todoLecs ? lectures(d.todoLecs) : tasksCount(d.open)}، ${STATE_WORD[st] || ''}` : none}`}>
+      <b>${relDay(d.date, today).split(' ')[0]}</b> <small>${dayMonth(d.date)}</small> <i><u style=${{ height: `${Math.min(100, (d.cap ? d.todo / d.cap : 0) * 100)}%` }}></u></i><small>${d.off ? 'راحة' : d.todo ? duration(d.todo) : none}</small></button>`;
   })}</div>`;
 }
 

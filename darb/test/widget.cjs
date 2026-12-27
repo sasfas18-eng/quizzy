@@ -9,14 +9,14 @@ const [,, url, out, W, H, dark] = process.argv;
   const p = await device(); ok(await sync(p), 'the page joins the account'); await p.waitForTimeout(3000); ok(!docs.has('widget') && state.writes === 0, 'someone who only looks leaves nothing in it');
   await p.getByRole('button', { name: 'شوف مثال' }).click(); ok(await until(() => docs.has('widget')), 'the schedule follows a moment after the plan');
   const feed = () => docs.get('widget'); const open = items('tasks').filter((t) => !t.done); const today = feed().days[0].day;
-  ok(feed().items.length === 20 && feed().items[0].day === today && feed().items.filter((x) => x.kind === 'exam').length === 3, 'today comes first, and the three exams are in it', JSON.stringify(feed().items.map((x) => [x.kind, x.day])));
+  ok(feed().items.length === 20 && feed().items[0].day === today && feed().items.filter((x) => x.kind === 'exam').length === 2 && feed().items.some((x) => x.kind === 'free'), 'today comes first, and the two exams are in it', JSON.stringify(feed().items.map((x) => [x.kind, x.day])));
   await p.locator('.day-list .station:not(.done) .stone').first().click(); await p.evaluate(() => { Object.defineProperty(document, 'hidden', { get: () => true, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); });
-  ok(await until(() => feed().items.filter((x) => x.day === today && x.kind === 'study').length < open.filter((t) => t.date === today).length, 1500), 'a tick goes along at once when the page is left');
+  ok(await until(() => feed().items.filter((x) => x.day === today && x.kind !== 'exam').length < open.filter((t) => t.date === today).length, 1500), 'a tick goes along at once when the page is left');
   const writes = state.writes; await p.waitForTimeout(3200); ok(state.writes - writes <= 1, 'and then it is quiet', `${state.writes - writes}`);
   await p.evaluate(() => { delete document.hidden; });
 
   // A lecture, opened by a browser that has to ask the account first.
-  state.slow = 900; const first = feed().items.find((x) => x.kind === 'study' && x.day > today && !x.title.startsWith('مراجعة')); const q = await device(`#open-${first.id}`);
+  state.slow = 900; const first = feed().items.find((x) => x.kind !== 'exam' && x.day > today && !x.title.startsWith('مراجعة')); const q = await device(`#open-${first.id}`);
   ok(!(await q.locator('dialog[open]').count()) && /لحظة/.test(await q.locator('.hero h1').innerText()), 'it waits for the account'); await q.waitForSelector('dialog[open]');
   const named = await title(q); ok(first.title.split(' (')[0] === named, 'then the lecture opens', `${named} / ${first.title}`); ok(await hash(q) === '#today', 'and the address is the page itself again', await hash(q)); state.slow = 0; await fits(q, 'w1-open');
   await q.keyboard.press('Escape'); await q.waitForSelector('dialog[open]', { state: 'detached' }); ok((await q.locator('.pick select').evaluate((s) => s.selectedOptions[0].textContent)).includes(named), 'the timer is set to it');
@@ -35,7 +35,7 @@ const [,, url, out, W, H, dark] = process.argv;
   ok(items('sessions').filter((s) => s.id.startsWith('widget:')).length === 1, 'and keeps it once');
 
   // Several, of which one is known.
-  const other = feed().items.filter((x) => x.kind === 'study')[2]; await q.evaluate((h) => { location.hash = h; }, `log-25p-${min36(2)}-${other.id}-180-${min36(200)}-0-${link.slice(4)}`); await q.waitForSelector('dialog[open]');
+  const other = feed().items.filter((x) => x.kind !== 'exam')[2]; await q.evaluate((h) => { location.hash = h; }, `log-25p-${min36(2)}-${other.id}-180-${min36(200)}-0-${link.slice(4)}`); await q.waitForSelector('dialog[open]');
   ok(await title(q) === 'جلسات من الودجت' && (await q.locator('dialog[open] select').count()) === 2, 'only the two that are new are asked about'); await fits(q, 'w4-several');
   await q.selectOption('#w-1', 'no'); await q.getByRole('button', { name: 'سجّل جلسة' }).click(); ok(await until(() => items('sessions').filter((s) => s.id.startsWith('widget:') && !s.x).length === 2 && items('sessions').filter((s) => s.id.startsWith('widget:') && s.x).length === 1), 'one is kept, the other turned down'); ok(items('sessions').find((s) => s.mins === 25 && s.id.startsWith('widget:')).part === 1, 'a session ended early is a sapling');
   await q.locator('.toast').getByRole('button', { name: 'تراجع' }).click(); ok(await until(() => items('sessions').filter((s) => s.id.startsWith('widget:') && !s.x).length === 1), 'and it can be taken back');

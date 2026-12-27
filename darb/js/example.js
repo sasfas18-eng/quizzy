@@ -1,4 +1,5 @@
-// Three made-up subjects in the middle of a term, so that a new student sees the page at work in one tap.
+// Three made-up subjects in the middle of a term, so that a new student sees the page at work in one tap: two with an exam,
+// and one without, in which the student is a lecture ahead (`early`: how many days before its day each one was done).
 // Every record's id or subject starts with `demo:`; one tap takes them all away again.
 import { add } from './dates.js';
 import { cleanRecord, live } from './model.js';
@@ -6,7 +7,7 @@ import { cleanRecord, live } from './model.js';
 const SUBJECTS = [
   { id: 'demo:stat', name: 'الإحصاء', tone: 0, exam: 8, at: 540, mins: 45, studied: [-7, -6, -4, -2, -1], titles: ['أنواع البيانات', 'المتوسط والوسيط', 'الانحراف المعياري', 'مبادئ الاحتمال', 'التوزيع الطبيعي', 'العينات', 'فترات الثقة', 'اختبار الفرضيات', 'اختبار ت', 'مربع كاي', 'الارتباط', 'الانحدار الخطي'] },
   { id: 'demo:chem', name: 'الكيمياء', tone: 1, exam: 13, at: 600, mins: 50, studied: [-8, -5, -3, -1, 0], titles: ['بنية الذرة', 'الجدول الدوري', 'الرابطة الأيونية', 'الرابطة التساهمية', 'المول', 'موازنة المعادلات', 'الحسابات الكيميائية', 'المحاليل', 'الغازات', 'الكيمياء الحرارية', 'سرعة التفاعل', 'الاتزان الكيميائي', 'الأحماض والقواعد', 'الأكسدة والاختزال'] },
-  { id: 'demo:hist', name: 'التاريخ', tone: 2, exam: 18, at: null, mins: 40, studied: [-3], titles: ['الدولة السعودية الأولى', 'الدرعية', 'الدولة السعودية الثانية', 'استرداد الرياض', 'توحيد المملكة', 'اكتشاف النفط', 'التعليم', 'المدن', 'رؤية 2030'] },
+  { id: 'demo:hist', name: 'التاريخ', tone: 2, exam: null, at: null, mins: 40, studied: [-4, -3, -1], early: [0, 0, 2], titles: ['الدولة السعودية الأولى', 'الدرعية', 'الدولة السعودية الثانية', 'استرداد الرياض', 'توحيد المملكة', 'اكتشاف النفط', 'التعليم', 'المدن', 'رؤية 2030'] },
 ];
 const CARDS = [
   ['demo:stat', 'وش الفرق بين المتوسط والوسيط؟', 'المتوسط مجموع القيم على عددها. الوسيط القيمة اللي في النص بعد الترتيب، وما يتأثر بالقيم الشاذة.', 0, 1],
@@ -23,10 +24,10 @@ export const hasExample = (book) => SUBJECTS.some((s) => book.subjects[s.id] && 
 export function exampleChanges(today, now) {
   const out = []; const day = 864e5; let tree = 0;
   for (const s of SUBJECTS) {
-    out.push(['subjects', { id: s.id, name: s.name, tone: s.tone, exam: add(today, s.exam), examAt: s.at, made: now }]);
+    out.push(['subjects', { id: s.id, name: s.name, tone: s.tone, exam: s.exam ? add(today, s.exam) : '', examAt: s.at, made: now }]);
     s.titles.forEach((title, n) => {
       const id = `${s.id}:${n}`; const on = s.studied[n]; const done = on !== undefined;
-      out.push(['tasks', { id, lec: id, kind: 'lec', subj: s.id, n, o: 0, t: null, title, mins: s.mins, note: '', from: null, date: done ? add(today, on) : today, done: done ? now + on * day : 0, doneOn: done ? add(today, on) : null }]);
+      out.push(['tasks', { id, lec: id, kind: 'lec', subj: s.id, n, o: 0, t: null, title, mins: s.mins, note: '', from: null, date: done ? add(today, on + (s.early?.[n] || 0)) : today, done: done ? now + on * day : 0, doneOn: done ? add(today, on) : null }]);
       if (!done) return;
       const sits = n % 2 ? [25, 25] : [s.mins];
       sits.forEach((mins, k) => {

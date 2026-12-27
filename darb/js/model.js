@@ -1,7 +1,7 @@
 // The student's book: plain records, each with `u` (when it last changed) and `x: 1` once removed.
 // Two copies of a book can always be merged: the newer record wins. No conflict question is needed.
 import { add, diff, dow, iso, num, valid, minuteOfDay } from './dates.js';
-import { makePlan, capacityOf, DEFAULTS } from './planner.js';
+import { makePlan, capacityOf, DEFAULTS, PACE, PACES } from './planner.js';
 import { CITIES } from './prayers.js';
 
 export const KINDS = ['subjects', 'tasks', 'sessions', 'cards', 'skips', 'files'];
@@ -17,6 +17,8 @@ export const emptyBook = () => ({
   subjects: {}, tasks: {}, sessions: {}, cards: {}, skips: {}, files: {},
 });
 export const uid = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID().slice(0, 13) : Math.random().toString(36).slice(2, 12) + Date.now().toString(36));
+// A task of the student: the ids sort by time, so the tasks of a day stand as they were added.
+export const taskId = (now = Date.now()) => `t${now.toString(36)}${uid()}`;
 
 const cacheOf = new WeakMap();
 // Live records of one kind, remembered per book object.
@@ -30,6 +32,10 @@ export const tasksOf = (book) => live(book.tasks);
 export const subjectsOf = (book) => live(book.subjects).filter((s) => !s.gone).sort(byExam);
 export const skipsOf = (book) => live(book.skips).map((s) => s.id);
 export const isPlan = (t) => t.kind !== 'own';
+// An exam date is the student's to give or to leave out. Without one, a subject's lectures go at their own pace and
+// none of them is ever late: one that was not done moves on, and the ones after it move with it.
+export const isFree = (s) => !!s && !s.x && !s.gone && !s.exam;
+export const inFree = (book, t) => t.kind === 'lec' && isFree(book.subjects[t.subj]);
 
 const kindRank = { own: 0, lec: 1, rev: 2, fin: 3 };
 export const taskOrder = (a, b) => a.date.localeCompare(b.date) || (a.at ?? 1441) - (b.at ?? 1441)
@@ -83,14 +89,14 @@ export const behind = (book, t) => {
 // belongs to the next one. The planner knows these as a subject of their own, with a soft end a week later.
 export const beyond = (s, t) => t.kind === 'lec' && !!t.from && !!s?.exam && t.from >= s.exam;
 const NEXT = '+';
-const real = (id) => (id.endsWith(NEXT) ? id.slice(0, -1) : id);
+export const real = (id) => (id.endsWith(NEXT) ? id.slice(0, -1) : id);
 
 // Undone work whose day has passed. Missed reviews are not chased (the next plan makes them again), nor
 // is anything of a subject whose exam is over.
 // A task that repeats is let go once a newer time of it has come: five missed days are not five tasks today.
 const latest = (book, today) => { const m = new Map(); for (const t of tasksOf(book)) if (t.rep && t.date <= today && !(m.get(t.rep) > t.date)) m.set(t.rep, t.date); return m; };
 export const overdue = (book, today, last = latest(book, today)) => tasksOf(book).filter((t) => {
-  if (t.done || t.date >= today || t.kind === 'rev' || t.kind === 'fin' || behind(book, t) || (t.rep && t.date < last.get(t.rep))) return false;
+  if (t.done || t.date >= today || t.kind === 'rev' || t.kind === 'fin' || inFree(book, t) || behind(book, t) || (t.rep && t.date < last.get(t.rep))) return false;
   const s = book.subjects[t.subj];
   return !(t.kind === 'lec' && s && s.exam && s.exam <= today && !beyond(s, t));
 }).sort(taskOrder);
@@ -100,17 +106,18 @@ export function plannerInput(book, today, minute = minuteOfDay()) {
   const p = book.prefs;
   const subjects = subjectsOf(book).filter((s) => valid(s.exam)).map((s) => ({ id: s.id, exam: s.exam, buffer: s.buffer ?? p.buffer, final: p.buffer ? (s.final ?? p.final) : 0 }));
   const open = new Map(subjects.filter((s) => s.exam > today).map((s) => [s.id, s]));
-  const units = []; const fixed = {}; const learned = new Map(); const reviewed = new Set();
+  const free = subjectsOf(book).filter(isFree).map((s) => ({ id: s.id, rate: s.rate || PACE })); const loose = new Set(free.map((s) => s.id));
+  const units = []; const fixed = {}; const did = { [today]: 0 }; const learned = new Map(); const reviewed = new Set();
   const waiting = new Set(); const after = new Map(); const mine = new Map(subjects.map((s) => [s.id, s]));
   for (const t of tasksOf(book)) {
     const next = !t.done && beyond(mine.get(t.subj), t);
-    if (t.kind === 'lec' && !t.done && (next || open.has(t.subj))) {
+    if (t.kind === 'lec' && !t.done && (next || open.has(t.subj) || loose.has(t.subj))) {
       if (behind(book, t)) continue;
       units.push({ id: t.id, lec: t.lec || t.id, subj: next ? t.subj + NEXT : t.subj, n: t.n, o: t.o || 0, t: t.t, mins: t.mins, from: t.from, day: t.date, again: t.again });
       waiting.add(t.lec || t.id);
       if (next) after.set(t.subj, [after.get(t.subj) || today, t.from].sort()[1]);
     } else if (t.done) {
-      if (t.doneOn === today) fixed[today] = (fixed[today] || 0) + t.mins;
+      if (t.doneOn === today) did[today] += t.mins;
       if (t.kind === 'lec' && !t.again && !behind(book, t)) {
         const key = t.lec || t.id; const old = learned.get(key);
         learned.set(key, { lec: key, subj: t.subj, date: old && old.date > t.doneOn ? old.date : t.doneOn, mins: t.t || t.mins });
@@ -123,11 +130,13 @@ export function plannerInput(book, today, minute = minuteOfDay()) {
   for (const s of subjects) if (finished.has(s.id)) s.final = 0;
   for (const [id, last] of after) subjects.push({ id: id + NEXT, exam: add(last, 8), buffer: 0, final: 0, soft: true });
   return {
-    today, subjects, units, fixed, learned: [...learned.values()], reviewed,
+    today, subjects, free, units, fixed, did, learned: [...learned.values()], reviewed,
     left: Math.max(0, p.dayEnd - minute), prefs: plannerPrefs(book),
   };
 }
 
+// A task that has a day of its own again: it no longer counts as taken before its day.
+export const unbound = ({ was, ...t }) => t;
 // Turn a plan into record changes: moved lectures, new parts, fresh reviews.
 export function planChanges(book, plan, today, only = null) {
   const out = []; // [kind, record]
@@ -139,9 +148,10 @@ export function planChanges(book, plan, today, only = null) {
     const old = book.tasks[it.id];
     const next = { date: it.date, mins: it.mins, o: it.o || 0, t: it.t || null };
     if (old && !old.x) {
-      if (old.date !== next.date || old.mins !== next.mins || (old.o || 0) !== next.o || (old.t || null) !== next.t) out.push(['tasks', { ...old, ...next, at: old.date === next.date ? old.at ?? null : null }]);
+      if (old.date !== next.date) out.push(['tasks', { ...unbound(old), ...next, at: null }]);
+      else if (old.mins !== next.mins || (old.o || 0) !== next.o || (old.t || null) !== next.t) out.push(['tasks', { ...old, ...next }]);
     } else {
-      const base = tasksOf(book).find((t) => (t.lec || t.id) === it.lec) || {};
+      const base = unbound(tasksOf(book).find((t) => (t.lec || t.id) === it.lec) || {});
       out.push(['tasks', { ...base, x: 0, done: 0, doneOn: null, note: '', at: null, id: it.id, kind: 'lec', lec: it.lec, subj: real(it.subj), n: it.n, title: base.title || '', from: it.from || null, ...next }]);
     }
   }
@@ -187,7 +197,8 @@ export const withChanges = (book, changes) => {
 };
 
 const REST_ROOM = 120; // minutes of personal tasks a rest day takes before it stops being one
-// Minutes and lectures on each of the days ahead, from the schedule as it stands.
+// Minutes and lectures on each of the days ahead, from the schedule as it stands. `todo` is the part that is not done yet.
+// Only that part weighs on a day (`ratio`), so nobody gets a crunch for having done more; `full` is the height of a bar.
 export function forecast(book, today, n = 7, minute = null) {
   const prefs = plannerPrefs(book);
   const exams = new Map();
@@ -196,18 +207,20 @@ export function forecast(book, today, n = 7, minute = null) {
     const date = add(today, i);
     let cap = capacityOf(date, prefs);
     if (cap && exams.has(date)) cap = Math.round(cap * (1 - prefs.examDay));
-    return { date, cap, mins: 0, lecs: 0, lecMins: 0, tasks: 0, open: 0, doneMins: 0, exams: exams.get(date) || [], off: capacityOf(date, prefs) === 0 };
+    return { date, cap, mins: 0, lecs: 0, tasks: 0, open: 0, todo: 0, todoLecs: 0, todoLecMins: 0, exams: exams.get(date) || [], off: capacityOf(date, prefs) === 0 };
   });
-  const lecs = days.map(() => new Set());
+  const lecs = days.map(() => new Set()); const todo = days.map(() => new Set());
   for (const t of tasksOf(book)) {
     const i = diff(today, dayOf(t));
     if (i < 0 || i >= n) continue;
     const d = days[i];
     d.mins += t.mins; d.tasks++;
-    if (t.kind === 'lec') { lecs[i].add(t.lec || t.id); d.lecMins += t.mins; }
-    if (t.done) d.doneMins += t.mins; else d.open++;
+    if (t.kind === 'lec') lecs[i].add(t.lec || t.id);
+    if (t.done) continue;
+    d.open++; d.todo += t.mins;
+    if (t.kind === 'lec') { todo[i].add(t.lec || t.id); d.todoLecMins += t.mins; }
   }
-  days.forEach((d, i) => { d.lecs = lecs[i].size; d.ratio = d.mins / (d.cap || REST_ROOM); });
+  days.forEach((d, i) => { const room = d.cap || REST_ROOM; d.lecs = lecs[i].size; d.todoLecs = todo[i].size; d.ratio = d.todo / room; d.full = d.mins / room; });
   if (minute !== null && days.length) days[0].leftNow = Math.max(0, book.prefs.dayEnd - minute);
   return days;
 }
@@ -227,6 +240,26 @@ export function lecturesOf(book, id, all = false) {
   return [...m.values()].sort((a, b) => a.n - b.n);
 }
 export const lengthOf = (l) => l.parts[0].t || l.parts.reduce((m, t) => m + t.mins, 0);
+
+// What was done before its day came: how many lectures, and how many tasks of the student's own. It holds until that
+// day is over, so whoever does tomorrow's lecture tonight is ahead tonight and all of tomorrow.
+export function early(book, today, id = null) {
+  const lecs = new Map(); let own = 0;
+  for (const t of tasksOf(book)) {
+    if ((id !== null && t.subj !== id) || t.kind === 'rev' || t.kind === 'fin' || behind(book, t)) continue;
+    const day = t.was || t.date; const is = !!t.done && day > t.doneOn && day >= today;
+    if (t.kind === 'own') { if (is) own++; continue; }
+    const key = t.lec || t.id; const l = lecs.get(key) || { whole: true, is: false };
+    lecs.set(key, { whole: l.whole && !!t.done, is: l.is || is });
+  }
+  return { lecs: [...lecs.values()].filter((l) => l.whole && l.is).length, own };
+}
+// The day the last of a subject's lectures is planned for; without a subject, of all those that have no exam.
+export function lastDay(book, id = null) {
+  let last = '';
+  for (const t of tasksOf(book)) if (t.kind === 'lec' && !t.done && (id === null ? inFree(book, t) : t.subj === id) && !behind(book, t) && t.date > last) last = t.date;
+  return last;
+}
 
 export function subjectProgress(book, id) {
   const lecs = new Map();
@@ -312,7 +345,7 @@ export function cleanRecord(kind, id, r) {
   const base = { id, u: int(r.u, 0, 9e15, 0), x: r.x ? 1 : 0 };
   if (kind === 'skips') return valid(id) ? base : null;
   if (kind === 'subjects') {
-    return { ...base, name: str(r.name, 80) || 'مادة', tone: int(r.tone, 0, TONES - 1, 0), exam: valid(r.exam) ? r.exam : '', examAt: r.examAt === null || r.examAt === undefined ? null : int(r.examAt, 0, 1439, null), kindOf: str(r.kindOf, 30), buffer: r.buffer === undefined || r.buffer === null ? null : int(r.buffer, 0, 5, 1), final: r.final === undefined || r.final === null ? null : int(r.final, 0, 300, 60), gone: r.gone ? 1 : 0, since: valid(r.since) ? r.since : '', setAt: int(r.setAt, 0, 9e15, 0), made: int(r.made, 0, 9e15, 0) };
+    return { ...base, name: str(r.name, 80) || 'مادة', tone: int(r.tone, 0, TONES - 1, 0), exam: valid(r.exam) ? r.exam : '', examAt: r.examAt === null || r.examAt === undefined ? null : int(r.examAt, 0, 1439, null), kindOf: str(r.kindOf, 30), buffer: r.buffer === undefined || r.buffer === null ? null : int(r.buffer, 0, 5, 1), final: r.final === undefined || r.final === null ? null : int(r.final, 0, 300, 60), gone: r.gone ? 1 : 0, since: valid(r.since) ? r.since : '', setAt: int(r.setAt, 0, 9e15, 0), rate: PACES.includes(+r.rate) ? +r.rate : PACE, made: int(r.made, 0, 9e15, 0) };
   }
   if (kind === 'tasks') {
     if (!valid(r.date)) return null;
@@ -321,6 +354,7 @@ export function cleanRecord(kind, id, r) {
     if (t.kind === 'own' && /^[wd]./.test(r.rep || '')) t.rep = str(r.rep, 40); // one of a series: weekly or daily
     if (t.kind === 'own' && r.src) t.src = str(r.src, 90); // the lecture or task it goes back to
     if (t.kind === 'rev') t.refs = Array.isArray(r.refs) ? r.refs.slice(0, 60).filter((x) => x && typeof x.lec === 'string').map((x) => ({ lec: x.lec.slice(0, 90), stage: int(x.stage, 0, 9, 0) })) : [];
+    if ((t.kind === 'lec' || t.kind === 'own') && valid(r.was)) t.was = r.was; // its day in the plan, when it was taken before that
     if (r.pos !== undefined && r.pos !== null) t.pos = int(r.pos, -1e6, 1e6, 0);
     return t;
   }

@@ -1,8 +1,8 @@
 // Where the time went, and whether the plan is being kept.
 import { html, useMemo, useState } from './vendor/htm-preact.js';
 import { Btn, Icon, IconBtn, Tag, Woven, useApp } from './ui.js';
-import { DAYS, DAYS_SHORT, add, dayMonth, daysCount, dow, duration, lectures, range } from './dates.js';
-import { behind as past, beyond, live, realPace, streak, subjectsOf, tasksOf, dayOf } from './model.js';
+import { DAYS, DAYS_SHORT, add, by, dayMonth, daysCount, dow, duration, lectures, range } from './dates.js';
+import { behind as past, beyond, early, live, realPace, streak, subjectsOf, tasksOf, dayOf } from './model.js';
 import { replan, subjectOf } from './actions.js';
 import { between, weekOf } from './share.js';
 
@@ -31,12 +31,11 @@ export function Stats() {
   const lecDone = new Set(tasksOf(book).filter((t) => t.kind === 'lec' && t.done && dayOf(t) >= add(today, -dow(today))).map((t) => t.lec)).size;
   const goal = book.prefs.goal; const top = Math.max(goal, ...w.days.map((x) => x.mins)) * 1.08;
   const steps = [0, 0.01, 0.35, 0.7, 1]; const heatOf = (m) => { let k = 0; steps.forEach((v, i) => { if (m / goal >= v && m > 0) k = i; }); return k; };
-  const track = subjectsOf(book).filter((x) => x.exam && x.exam >= today).map((x) => {
+  const track = subjectsOf(book).filter((x) => !x.exam || x.exam >= today).map((x) => {
     const lecs = tasksOf(book).filter((t) => t.subj === x.id && t.kind === 'lec' && !past(book, t) && !beyond(x, t)); const total = new Set(lecs.map((t) => t.lec)).size;
     const open = new Set(lecs.filter((t) => !t.done).map((t) => t.lec)); const behind = new Set(lecs.filter((t) => !t.done && t.date < today).map((t) => t.lec)).size;
-    const early = new Set(lecs.filter((t) => t.done && t.date > t.doneOn && !open.has(t.lec) && t.date > today).map((t) => t.lec)).size;
-    return { x, total, done: total - open.size, behind, early };
-  });
+    return { x, total, done: total - open.size, behind, ahead: early(book, today, x.id).lecs };
+  }).filter((r) => r.x.exam || r.done < r.total);
   const delta = w.mins - w.before; const best = [...s.parts].sort((a, b) => b[1] - a[1])[0];
   const applyPace = (p) => {
     const also = tasksOf(book).filter((t) => t.subj === p.subj && t.kind === 'lec' && !t.again && !t.done && !t.t && !past(book, t)).map((t) => ['tasks', { ...t, mins: p.real }]);
@@ -51,7 +50,7 @@ export function Stats() {
           <p><b class="big-n">${duration(w.mins)}</b>${w.before > 0 && html` <span class=${delta >= 0 ? 'up' : 'down'}>${delta ? `${delta > 0 ? 'أكثر' : 'أقل'} بـ ${duration(Math.abs(delta))} من ${back ? 'اللي قبله' : 'الأسبوع الماضي'}` : `نفس ${back ? 'اللي قبله' : 'الأسبوع الماضي'}`}</span>`}${back > 0 && w.lecs > 0 && html` <span>وخلصت ${lectures(w.lecs)}</span>`}</p></div>
         <div class="week" role="img" aria-label=${w.days.map((x) => `${DAYS[dow(x.date)]} ${duration(x.mins)}`).join('، ')} style=${{ '--goal': goal / top }}>${w.days.map((x) => html`<span key=${x.date} class=${x.date === today ? 'now' : ''} title=${`${DAYS[dow(x.date)]} ${dayMonth(x.date)}: ${duration(x.mins)}`}><i class=${`${x.mins >= goal ? 'met' : x.mins >= goal * 0.84 ? 'in' : ''}`} style=${{ height: `${(x.mins / top) * 100}%` }}>${x.mins > 0 && html`<small>${brief(x.mins)}</small>`}</i><b>${DAYS_SHORT[dow(x.date)]}</b></span>`)}</div><p class="muted">الخط المنقّط هدفك: ${duration(goal)} في اليوم</p></section>
       <section class="panel nums"><div><b>${run}</b><span>سلسلة أيام المذاكرة</span></div><div><b>${lecDone}</b><span>محاضرات خلصتها هذا الأسبوع</span></div><div><b>${duration(s.avg)}</b><span>متوسط يوم المذاكرة</span></div><p class="muted">أيام راحتك ما تقطع السلسلة.</p></section>
-      ${track.length > 0 && html`<section class="panel wide"><h2>ماشي على الدرب؟</h2><ul class="track-list">${track.map(({ x, total, done, behind, early }) => html`<li key=${x.id}><${Tag} s=${x} /><${Woven} value=${done} max=${total} label=${`إنجاز ${x.name}`} /><span>${done} من ${total}</span><b class=${behind ? 'down' : 'up'}>${behind ? `متأخر ${lectures(behind)}` : early ? `سابق بـ ${lectures(early)}` : 'على الموعد'}</b></li>`)}</ul></section>`}
+      ${track.length > 0 && html`<section class="panel wide"><h2>ماشي على الدرب؟</h2><ul class="track-list">${track.map(({ x, total, done, behind, ahead }) => html`<li key=${x.id}><${Tag} s=${x} /><${Woven} value=${done} max=${total} label=${`إنجاز ${x.name}`} /><span>${done} من ${total}</span><b class=${behind ? 'down' : 'up'}>${behind ? `متأخر ${lectures(behind)}` : ahead ? `سابق ${by(lectures(ahead))}` : x.exam ? 'على الموعد' : 'على راحتك'}</b></li>`)}</ul></section>`}
       <section class="panel"><h2>وقتك على المواد</h2>${s.subj.length ? html`<ul class="hbars">${s.subj.slice(0, 7).map(([k, m]) => { const x = subjectOf(book, k); return html`<li key=${k} class=${`t${x ? x.tone : 0}`}><span>${x ? x.name : k || 'تركيز حر'}</span><i><u style=${{ width: `${(m / s.subj[0][1]) * 100}%` }}></u></i><b>${duration(m)}</b></li>`; })}</ul>` : html`<p class="muted">يظهر هنا بعد أول جلسة.</p>`}</section>
       <section class="panel"><h2>متى تذاكر؟</h2>${s.all ? html`<p>أكثر وقتك <b>${best[0]}</b></p><ul class="hbars">${s.parts.map(([n, m]) => html`<li key=${n}><span>${n}</span><i><u style=${{ width: `${(m / Math.max(1, best[1])) * 100}%` }}></u></i><b>${duration(m)}</b></li>`)}</ul>` : html`<p class="muted">يظهر هنا بعد أول جلسة.</p>`}</section>
       <section class="panel wide"><h2>آخر 6 شهور</h2><div class="heat" role="img" aria-label=${`ذاكرت في ${daysCount(s.heat.filter((x) => x.m).length)} من آخر 6 شهور`}>${s.heat.map((x) => html`<i key=${x.d} class=${`h${heatOf(x.m)} ${x.d > today ? 'later' : ''} ${x.d === today ? 'now' : ''}`} title=${`${dayMonth(x.d)}: ${duration(x.m)}`}></i>`)}</div><div class="heat-key"><span>أقل</span>${[0, 1, 2, 3, 4].map((k) => html`<i class=${`h${k}`}></i>`)}<span>هدف كامل</span></div></section>

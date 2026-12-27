@@ -83,7 +83,7 @@ test('pasted titles', () => {
 
 test('what a draft still needs', () => {
   assert.match(A.draftProblem(draft('', 5, 3), T), /اسم/);
-  assert.match(A.draftProblem({ ...draft('أ', 5, 3), exam: '' }, T), /موعد/);
+  assert.match(A.draftProblem({ ...draft('أ', 5, 3), how: 'exam', exam: '' }, T), /موعد/);
   assert.match(A.draftProblem({ ...draft('أ', 0, 3) }, T), /بعد اليوم/);
   assert.equal(A.draftProblem(draft('أ', 5, 3), T), '');
 });

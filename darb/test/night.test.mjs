@@ -76,7 +76,7 @@ test('lectures studied before a subject was added are done, and weigh on no day 
   assert.deepEqual(M.subjectProgress(r.book, `s${d.key}`), { total: 10, done: 4, mins: 450, doneMins: 180 });
   assert.equal(r.plan.items.length, 6);
   assert.equal(Math.min(...r.plan.items.map((i) => i.n)), 4);
-  assert.equal(M.forecast(r.book, TODAY, 7)[0].doneMins, 0);
+  assert.deepEqual(M.plannerInput(r.book, TODAY, 600).did, { [TODAY]: 0 }); assert.equal(M.tasksOn(r.book, TODAY).filter((t) => t.done).length, 0);
   const early = r.plan.reviews.flatMap((x) => x.refs).filter((x) => +x.lec.split(':')[1] < 4);
   assert.equal(early.length, 0, 'no review for what was learned long ago');
 });

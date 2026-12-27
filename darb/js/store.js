@@ -1,5 +1,6 @@
 // Keeps the book: at once on this device, and in the student's own Claude account when the page is
 // opened there, so a phone and a laptop show the same thing. Works offline and catches up later.
+import { diff } from './dates.js';
 import { KINDS, cleanBook, cleanPrefs, cleanRecord, cleanTimer, emptyBook, merge } from './model.js';
 import { cleanLink } from './widget.js';
 
@@ -50,6 +51,9 @@ export function createStore({ now = Date.now, schedule = setTimeout, use = null 
   // Two changes in the same millisecond still have an order. And a change is later than what it changes, even where this
   // device's clock is behind the one that wrote it; the odd milliseconds keep two such devices from a tie.
   const stamp = (was) => { last = Math.max(last + 1, now()); const u = was?.u || 0; return last > u ? last : u + 1 + Math.floor(Math.random() * 999); };
+  // What the page moves by itself as the days pass counts as just after what it changes, by a step for each day it moves.
+  // So whatever the student did meanwhile, on any device, is stronger; and of two devices the later day wins.
+  const hush = (was, rec) => (was?.u || 0) + Math.max(1, was?.date ? diff(was.date, rec.date) : 1);
   const tell = () => { for (const f of subs) f(); };
   const setStatus = (s) => { if (s !== status) { status = s; tell(); } };
 
@@ -77,8 +81,9 @@ export function createStore({ now = Date.now, schedule = setTimeout, use = null 
     tell();
   }
 
-  // changes: [[kind, record]], patch: {prefs, timer}. `label` makes the change one the student can take back.
-  function apply(changes, patch = {}, label = '') {
+  // changes: [[kind, record]], patch: {prefs, timer}. `label` makes the change one the student can take back. `quiet` is for
+  // what the page moved by itself.
+  function apply(changes, patch = {}, label = '', quiet = false) {
     const next = { ...book };
     const touched = []; const before = [];
     for (const [kind, rec] of changes) {
@@ -86,7 +91,7 @@ export function createStore({ now = Date.now, schedule = setTimeout, use = null 
       if (!ok) continue;
       if (next[kind] === book[kind]) next[kind] = { ...book[kind] };
       before.push([kind, book[kind][ok.id] || { ...ok, x: 1 }]);
-      next[kind][ok.id] = { ...ok, u: stamp(book[kind][ok.id]) };
+      next[kind][ok.id] = { ...ok, u: (quiet ? hush : stamp)(book[kind][ok.id], ok) };
       touched.push([shardOf(kind, rec.id), rec.id]);
     }
     let prefsBefore = null;

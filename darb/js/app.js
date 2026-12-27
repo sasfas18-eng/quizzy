@@ -4,8 +4,8 @@ import { App, Btn, Empty, Icon, IconBtn, Toasts, useDark, useNow } from './ui.js
 import { Hoopoe, Mark } from './art.js';
 import { createStore } from './store.js';
 import { duration, relDay } from './dates.js';
-import { catchUp, dropTask, glance, momentOf, nextAhead, outlook, peakOf, replan, subjectOf, titleOf, toggleLecture, toggleTask, horizon } from './actions.js';
-import { KINDS, forecast } from './model.js';
+import { catchUp, dropTask, glance, momentOf, nextAhead, outlook, peakOf, replan, slide, subjectOf, takeAhead, titleOf, toggleLecture, toggleTask, horizon } from './actions.js';
+import { KINDS, forecast, withChanges } from './model.js';
 import { KEEP_FROM, MODES, dayNow, isOn, isOver, leftOf, newTimer, nextBreak, pause, resume, running, sessionOf } from './timer.js';
 import { chime, playSound, setVolume, stopSound, wake } from './audio.js';
 import { Today, FocusView, WAIT, clockFace } from './today.js';
@@ -27,6 +27,15 @@ const ROUTES = [['today', 'اليوم', 'house', Today], ['path', 'الدرب', 
 const readRoute = () => { const h = location.hash.slice(1); return h === 'plans' ? 'path' : ROUTES.some((r) => r[0] === h) ? h : 'today'; };
 export const kept = { builder: null, card: null }; // what was being typed, kept if a dialog closes by accident
 
+// The book as it stands on this day: what was missed of a subject without an exam has moved on by itself. It is worked out
+// from what is kept, on every device alike, and written down only with the student's next change.
+const stand = { of: null, today: '', moved: [], book: null };
+function bookOn(today) {
+  const { book } = store;
+  if (stand.of !== book || stand.today !== today) { const moved = slide(book, today); Object.assign(stand, { of: book, today, moved, book: moved.length ? withChanges(book, moved) : book }); }
+  return stand;
+}
+
 const UNDO = 'تراجع';
 const SYNC = {
   device: ['smartphone', 'محفوظ على هذا الجهاز'], temporary: ['triangle-alert', 'المتصفح يمنع الحفظ'], connecting: ['refresh-cw', 'يتصل بحسابك'], saving: ['refresh-cw', 'يحفظ'],
@@ -45,8 +54,8 @@ function Root() {
   const [sound, setSound] = useState(null);
   const [chosen, choose] = useState('');
   const dialogRef = useRef(null); dialogRef.current = dialog || reading; const readRef = useRef(null); readRef.current = reading;
-  const { book } = store;
   const { today, minute } = clock;
+  const { book } = bookOn(today);
 
   useEffect(() => { const again = () => redraw((n) => n + 1); again(); return store.subscribe(again); }, []); // and whatever changed before this ran
   useEffect(() => {
@@ -81,9 +90,11 @@ function Root() {
   const place = () => (readRef.current ? setOver : setDialog);
   const open = (name, props = {}, back = null) => place()({ name, props, back, key: Math.random() });
   const close = () => place()((d) => (d?.back ? { name: d.back[0], props: d.back[1], back: null, key: Math.random() } : null));
+  // The student changes what they see, so what had moved by itself is written down first.
+  const write = (changes, patch = {}, label = '') => { const { moved } = bookOn(today); if (moved.length) store.apply(moved, {}, '', true); store.apply(changes, patch, label); };
   // One change by the student: applied, and offered back.
   const run = (changes, { prefs = null, label = '', text = '' } = {}) => {
-    store.apply(changes, prefs ? { prefs } : {}, label);
+    write(changes, prefs ? { prefs } : {}, label);
     if (text) toast(text, label ? [UNDO, undo] : null);
   };
 
@@ -166,38 +177,38 @@ function Root() {
 
   const app = {
     store, toasts, drop, shelve, read: (id, task = '') => setReading({ id, task, key: Math.random() }), book, today, minute, look, route, focus, sound, chosen, kept, waiting,
-    go: (r) => { location.hash = r; }, open, close, toast, run, undo, choose, start, toggle, finish, hear, setFocus,
+    go: (r) => { location.hash = r; }, open, close, toast, write, run, undo, choose, start, toggle, finish, hear, setFocus,
     stop: () => finish(true),
     tick: (id) => {
       const t = book.tasks[id]; if (!t) return;
-      store.apply(toggleTask(book, id, today));
+      write(toggleTask(book, id, today));
       if (!t.done && isOn(timer) && timer.task === id) finish(true);
     },
-    tickLecture: (l) => { if (l.parts.length === 1) app.tick(l.parts[0].id); else { store.apply(toggleLecture(book, l, today)); if (!l.done && isOn(timer) && l.parts.some((t) => t.id === timer.task)) finish(true); } },
+    tickLecture: (l) => { if (l.parts.length === 1) app.tick(l.parts[0].id); else { write(toggleLecture(book, l, today)); if (!l.done && isOn(timer) && l.parts.some((t) => t.id === timer.task)) finish(true); } },
     remove: (id) => { const t = book.tasks[id]; if (t) run(dropTask(book, id), { label: `حذف ${titleOf(book, t)}`, text: `حذفت ${titleOf(book, t)}` }); },
     catchUp: () => {
       const r = catchUp(book, today, minute);
       const top = peakOf(forecast(r.book, today, Math.max(7, horizon(r.book, today))));
-      run(r.changes, { label: 'التوزيع الجديد', text: top ? `وزّعتها. أثقل يوم الآن ${relDay(top.date, today)}: ${duration(top.mins)}` : 'نقلتها لليوم' });
+      run(r.changes, { label: 'التوزيع الجديد', text: top && r.changes.some(([, x]) => x.kind === 'lec') ? `وزّعتها. أثقل يوم الآن ${relDay(top.date, today)}: ${duration(top.todo)}` : 'نقلتها لليوم' });
     },
-    ahead: () => { const t = nextAhead(book, today); if (t) run([['tasks', { ...t, date: today, at: null }]], { label: 'تقديم محاضرة', text: `جبت لك ${titleOf(book, t)}` }); },
+    ahead: () => { const t = nextAhead(book, today); if (t) run(takeAhead(t, today), { label: 'تقديم محطة', text: `جبت لك ${titleOf(book, t)}` }); },
     example: () => { run(replan(book, today, minute, { also: exampleChanges(today, Date.now()) }).changes, { label: 'المثال', text: 'هذا مثال لطالب بنص الترم. جرّب براحتك.' }); },
     clear: () => { if (isOn(timer) && timer.subj.startsWith('demo:')) store.apply([], { timer: null }); run(clearExample(book), { label: 'مسح المثال', text: 'مسحت المثال' }); open('builder'); },
     restDay: (date, on) => {
       const also = [['skips', { id: date, x: on ? 0 : 1 }]];
       const r = replan(book, today, minute, { also });
       const top = peakOf(forecast(r.book, today, Math.max(7, horizon(r.book, today))));
-      run(r.changes, { label: on ? `راحة ${relDay(date, today)}` : `فتح ${relDay(date, today)}`, text: `${on ? `${relDay(date, today)} صار راحة` : `رجع ${relDay(date, today)} للمذاكرة`}${top ? `. أثقل يوم: ${duration(top.mins)}` : ''}` });
+      run(r.changes, { label: on ? `راحة ${relDay(date, today)}` : `فتح ${relDay(date, today)}`, text: `${on ? `${relDay(date, today)} صار راحة` : `رجع ${relDay(date, today)} للمذاكرة`}${top ? `. أثقل يوم: ${duration(top.todo)}` : ''}` });
     },
   };
   app.act = ([what, , id]) => ({
-    build: () => open('builder'), example: app.example, next: () => open('builder', { edit: id }), rescue: () => open('rescue'), adjust: () => open('days'), catch: app.catchUp, ahead: app.ahead,
+    task: () => open('task', { date: today }), build: () => open('builder'), example: app.example, next: () => open('builder', { edit: id }), rescue: () => open('rescue'), adjust: () => open('days'), catch: app.catchUp, ahead: app.ahead,
     preview: () => open('preview'), cards: () => app.go('cards'), notes: () => open('notes', { subj: id }),
   }[what]?.());
 
   // The iPad's widget. Its schedule follows the book a moment later, and at once when the student leaves the page.
   useEffect(() => {
-    const give = () => store.leave(feedOf(store.book, today)); const id = setTimeout(give, 2500);
+    const give = () => store.leave(feedOf(bookOn(today).book, today)); const id = setTimeout(give, 2500);
     const off = () => { if (document.hidden) give(); };
     document.addEventListener('visibilitychange', off);
     return () => { clearTimeout(id); document.removeEventListener('visibilitychange', off); };
@@ -210,7 +221,8 @@ function Root() {
     else if (what === 'run') follow(props.run);
     else if (what === 'over') toast('هذه الجلسة أنهيتها هنا قبل.', ['كمّلها', () => follow(props.run)], 12000);
     else if (what === 'fed') { store.sent(props.at); if (store.link) toast('وصل جدولك للودجت. يظهر فيه خلال دقائق، وأحيانًا يطول إلى ساعة.'); }
-    else if (what === 'added') { toast(store.link ? 'موادك موجودة هنا. اضغط «حدّث الودجت» وتطلع فيه.' : 'موادك موجودة هنا، وتطلع في الودجت مع تحديثه الجاي.'); document.getElementById('widget-h')?.scrollIntoView({ block: 'center' }); }
+    else if (what === 'choose') scrollTo(0, 0);
+    else if (what === 'added') { toast(store.link ? 'جدولك موجود هنا. اضغط «حدّث الودجت» ويطلع فيه.' : 'جدولك موجود هنا، ويطلع في الودجت مع تحديثه الجاي.'); document.getElementById('widget-h')?.scrollIntoView({ block: 'center' }); }
     else if (what === 'gone') toast(store.status === 'offline' ? 'ما وصلت لحسابك الآن. جرّب مرة ثانية إذا رجع الاتصال.' : 'ما لقيت هذه المحطة. يمكن تغيّر جدولك بعد آخر تحديث للودجت.');
     else {
       if (what === 'task') choose(props.id);

@@ -13,7 +13,7 @@ let fails = 0; const ok = (c, what) => { console.log(`${c ? 'ok ' : 'NOT OK'} ${
   const wide = async (n) => { const o = await p.evaluate(() => { const w = document.documentElement.clientWidth; return [document.documentElement.scrollWidth - w, [...document.querySelectorAll('body *')].filter((e) => { const r = e.getBoundingClientRect(); if (!(r.width && (r.right > w + 1 || r.left < -1))) return false; for (let a = e.parentElement; a; a = a.parentElement) { const s = getComputedStyle(a); if (/auto|scroll|hidden|clip/.test(s.overflowX)) return false; } return !e.closest('svg'); }).slice(0, 4).map((e) => `${e.tagName}.${e.className}`)]; }); ok(o[0] <= 0 && !o[1].length, `${n}: no sideways scroll ${o[0] > 0 || o[1].length ? JSON.stringify(o) : ''}`); };
   await p.clock.install({ time: new Date(`${day(0)}T18:10:00`) });
   await p.goto(url); await p.waitForSelector('.hero h1'); await wide('empty');
-  await p.getByRole('button', { name: 'ابدأ دربك' }).click();
+  await p.locator('.hero').getByRole('button', { name: 'أضف مادة' }).click();
   await p.getByRole('button', { name: 'عندي جدول، بألصقه' }).click();
   await p.fill('#paste', `التشريح ${day(9)} 9:00 14 محاضرة\nالفسيولوجيا ${day(13)} 12 محاضرة 50 دقيقة\nعلم الأدوية ${day(17)} ١٦ محاضرة`);
   await p.getByRole('button', { name: /أضف 3/ }).click();

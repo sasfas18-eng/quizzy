@@ -1,7 +1,7 @@
 // Drawings: the hoopoe whose crest is the week's gauge, trees, the Najdi gate, milestones, the oasis.
 import { html, useEffect, useLayoutEffect, useRef, useState } from './vendor/htm-preact.js';
 import { DAYS_SHORT, diff, dow, duration, lectures, relDay, tasksCount } from './dates.js';
-import { state } from './planner.js';
+import { isOver, stateOf } from './planner.js';
 import { BIG_LIFE, FOLDED, SLEEP, SMALL_LIFE, angleOf, arrive, call, cheer, giving, greet, look, poke, startle, still, tickle, useGaze, useLife } from './motion.js';
 
 // Follow a list of numbers smoothly, so that a re-planned week visibly evens out.
@@ -65,7 +65,7 @@ export const bird = (mood, touch) => html`<g class="bird" aria-hidden="true" onC
 
 export function dayWords(d, today) {
   const what = d.lecs ? lectures(d.lecs) : d.tasks ? tasksCount(d.tasks) : 'فاضي';
-  const st = { calm: 'سالك', full: 'مضغوط', crunch: 'زنقة' }[state(d.ratio)];
+  const st = isOver(d) ? 'خالص' : { calm: 'سالك', full: 'مضغوط', crunch: 'زنقة' }[stateOf(d)];
   const ahead = diff(today, d.date);
   return `${ahead > 0 && ahead < 7 ? DAYS_SHORT[dow(d.date)] : relDay(d.date, today)}${ahead === 1 ? '، بكرة' : ''}: ${what}${d.mins ? `، ${duration(d.mins)}` : ''}${d.off ? '، يوم راحة' : d.mins ? `، ${st}` : ''}${d.exams.length ? `، اختبار ${d.exams.map((s) => s.name).join(' و')}` : ''}`;
 }
@@ -74,7 +74,7 @@ export function dayWords(d, today) {
 // week his crest lies folded. `news` is what he has to say: when it changes, he says it.
 let met = '';
 export function Crest({ days, today, picked, pick, mood = 'calm', news = '', folded = false }) {
-  const eased = useEased(days.map((d) => Math.min(1.42, d.ratio)));
+  const eased = useEased(days.map((d) => Math.min(1.42, d.full)));
   const [cx, cy] = CROWN; const box = useRef(); const was = useRef({ picked, mood, news });
   useLayoutEffect(() => { if (!folded) arrive(box.current, met === 'up' ? 'again' : met ? 'open' : 'first'); met = folded ? 'folded' : 'up'; }, []);
   useLife(box, folded ? FOLDED : BIG_LIFE, { first: folded ? 700 : 5200 }); useGaze(box);
@@ -93,7 +93,7 @@ export function Crest({ days, today, picked, pick, mood = 'calm', news = '', fol
     <text class="cap-word" aria-hidden="true" x=${cap[0]} y=${cap[1] + 4}>طاقتك</text>
     ${days.map((d, i) => {
       const r = reach(eased[i]);
-      const st = d.off && !d.mins ? 'off' : state(d.ratio);
+      const st = d.off && !d.mins ? 'off' : stateOf(d);
       // Names sit on one ring outside the arc, so short feathers never push them into each other.
       const at = crestSpot(angle(i), Math.max(FULL + 20, r + 18));
       const side = angle(i) > 24 ? 'end' : angle(i) < -24 ? 'start' : 'middle'; // written away from the arc
