@@ -128,7 +128,7 @@ widget = {
     const buttons = o => HStack({ spacing: 8, ...WIDTH }, phase === "done" ? [again(ring), big(o)] : [phase === "idle" ? step(-5) : ends, big(o), step(5)]);
     // Small and medium have 1 more button beside the crest: the length of the next session, or the end of this one.
     const to = [25, 50, 90, 180].find(m => m > lengthOf(ctx)) ?? 25, corner = phase === "done" ? again(CORNER) : phase === "idle" ? round("timer", "غيّر المدة", "longer", { to }, CORNER) : round("stop", stops, "finish", {}, { style: "fill", ...CORNER });
-    const top = (h, o) => HStack({ height: h, ...WIDTH }, crest(h, open), Spacer({ minLength: 0 }), corner);
+    const top = h => HStack({ align: "top", height: h, ...WIDTH }, crest(h, open), Spacer({ minLength: 0 }), corner);
     // A ROW, from the right: the bar of the subject, its name over the lecture, and the day over the minutes. Medium has the day beside the lecture.
     const mark = { color: MARK, weight: "semibold" }, soft = { opacity: 0.74 }, day = x => (x.day === today ? "اليوم" : x.day === today + 1 ? "بكرة" : x.exam ? ar(daysIn(x.day - today)) : SHORT[partsOf(x.day).weekday]);
     const status = x => (held && x.id === s.what ? [phase === "run" ? "الحين" : "متوقف", mark] : !x.exam && studied(ctx, x) ? ["ذاكرتها"] : x.day < today ? ["فاتت", mark] : [x.time && x.day === today && !x.exam ? ar(x.time) : day(x)]);
@@ -143,7 +143,7 @@ widget = {
 
     if (f === "small") {
       const foot = (button, above, below, o) => { const two = above && below.length <= (button ? 13 : 21); return HStack({ spacing: 8, height: 40, ...WIDTH }, button, VStack({ align: "trailing", spacing: 4, ...RIGHT }, two ? second(above, 13, RIGHT) : null, t(below, 13, "semibold", { ...RIGHT, minScale: 0.7, lineLimit: two ? 1 : 2, ...o }))); };
-      const page = (first, below) => VStack({ spacing: 0, height: 84, ...WIDTH }, first, Spacer({ minLength: 0 }), below), hint = x => (old ? "جدول قديم" : brief(x.title, 10)), free = page(clock(28), foot(disc({}), "", "تركيز حر"));
+      const page = (first, below) => VStack({ spacing: 0, height: 84, ...WIDTH }, first, Spacer({ minLength: 0 }), below), hint = x => (old ? "جدول قديم" : brief(x.title, 10)), free = page(clock(28), foot(disc({}), old ? "جدول قديم" : "", "تركيز حر"));
       const pages = [next || !rows.length ? null : free, ...rows.map(x => (x.exam ? page(clock(28, day(x)), Link(linkOf(x), foot(null, dateWords(x.day), title(x)))) : page(clock(28), foot(disc({ id: x.id }), hint(x), x.name))))].filter(Boolean);
       if (phase === "idle" && pages.length > 1) return List({ ...base, id: "schedule" }, Header({ height: 38 }, crest(36, 0)), pages);
       return VStack({ ...base, spacing: 2 }, top(36), phase === "idle" ? pages[0] ?? free : page(clock(28), phase === "done" ? HStack({ spacing: 8, ...WIDTH }, disc({}), Link(log, foot(null, ar(length(Math.round(s.total / MIN))), "سجّلها", { color: MARK }))) : foot(disc({}), phase === "pause" ? state : phase === "run" ? brief(s.title, 10) : "", phase === "rest" ? state : whom)));
@@ -151,14 +151,14 @@ widget = {
     if (f === "medium") {
       const two = (above, below, url) => Link(url, VStack({ align: "trailing", spacing: 6, ...FULL, frameAlign: "trailing" }, t(above, 15, "semibold", RIGHT), t(below, 15, "regular", { color: MARK, ...RIGHT })));
       const notice = old ? HStack({ height: 47, ...WIDTH }, second(state, 13, RIGHT)) : null;
-      return HStack({ ...base, spacing: 14 }, rows.length ? List(LIST, notice, rows.map(lean)) : phase === "done" ? two(took, "سجّلها في الصفحة", log) : two("ما عندك محاضرات", "أضفها في درب سعّد", PAGE), VStack({ spacing: 0, width: 114 }, top(40), clock(28), Spacer({ minLength: 0 }), big({ icon })));
+      return HStack({ ...base, spacing: 14 }, rows.length ? List(LIST, notice, rows.map(lean)) : phase === "done" ? two(took, "سجّلها في الصفحة", log) : two(old ? state : "ما عندك محاضرات", old ? "افتح درب سعّد" : "أضفها في درب سعّد", PAGE), VStack({ spacing: 0, width: 114, maxHeight: "infinity" }, top(40), clock(28), Spacer({ minLength: 0 }), big({ icon })));
     }
 
     // The next 7 days: a block for each lecture, in the color of its subject. With no lectures: the dates.
     const week = h => { const all = Array.from({ length: 7 }, (_, i) => ({ day: today + 6 - i, load: s.days.find(d => d.day === today + 6 - i)?.load ?? [] })), most = Math.max(120, ...all.map(d => d.load.reduce((m, p) => m + p[1], 0)));
       return HStack({ spacing: 4, height: h, font: 13, ...WIDTH, label: "توزيع الأسبوع" }, all.map(d => VStack({ spacing: 4, ...(d.day === today ? { width: 48 } : WIDTH) }, VStack({ spacing: 2, height: h - 20, frameAlign: "bottom" }, d.load.length ? d.load.map(([tone, m]) => RoundedRectangle({ radius: 3, fill: TONES[tone], width: 30, height: Math.max(4, Math.floor(m / most * (h - 20)) - 2) })) : Circle({ fill: ink, opacity: 0.25, width: 6, height: 6 })),
         d.day === today ? Text("اليوم", { weight: "semibold" }) : Text(LETTER[partsOf(d.day).weekday], soft)))); };
-    const dates = HStack({ spacing: 4, height: 44, font: 15, ...WIDTH }, Array.from({ length: 7 }, (_, i) => today + 6 - i).map(d => VStack({ spacing: 4, ...WIDTH, ...(d === today ? { weight: "semibold", color: MARK } : soft) }, Text(LETTER[partsOf(d).weekday]), Text(String(partsOf(d).n)))));
+    const dates = HStack({ spacing: 4, height: 48, font: 15, ...WIDTH }, Array.from({ length: 7 }, (_, i) => today + 6 - i).map(d => VStack({ spacing: 8, ...WIDTH, ...(d === today ? { weight: "semibold", color: MARK } : soft) }, Text(LETTER[partsOf(d).weekday]), Text(String(partsOf(d).n)))));
     const record = o => Link(log, HStack({ height: 32, ...o }, t("سجّلها في الصفحة", 15, "semibold", { color: MARK, ...o })));
     const hero = HStack({ spacing: 16, height: 94, ...WIDTH }, VStack({ spacing: 4, ...FULL }, second(state, 15, RIGHT), phase === "done" ? record(RIGHT) : t(name, name.length > 16 ? 15 : 20, "semibold", { minScale: 0.7, ...RIGHT }), Spacer({ minLength: 0 }), buttons()), VStack({ spacing: 0, width: 118 }, crest(58, open), clock(28)));
     const tall = (h, last, o) => VStack({ spacing: 0, ...FULL, ...o }, crest(h, open), clock(48), phase === "done" ? record() : HStack({ height: 32, ...WIDTH }, second(sentence, 15, { minScale: 0.7 })), Spacer({ minLength: 0 }), buttons({ icon }), last ? Spacer({ minLength: 8 }) : null, last);
@@ -169,7 +169,7 @@ widget = {
     const exam = rows.find(x => x.exam), gate = exam && HStack({ height: 40, ...WIDTH }, t(exam.day > today + 1 ? ar("بعد " + daysIn(exam.day - today)) : day(exam), 15, "semibold"), Spacer(), second(title(exam), 15, { minScale: 0.7 }));
     // With no lectures yet the schedule is the month, with today in it.
     const { year, month } = partsOf(today), from = dayAt(year, month, 1) - partsOf(dayAt(year, month, 1)).weekday, line7 = (height, cell) => HStack({ spacing: 4, height, font: 15, ...WIDTH }, [6, 5, 4, 3, 2, 1, 0].map(cell));
-    const calendar = VStack({ spacing: 0, ...WIDTH }, line7(24, i => Text(LETTER[i], { ...soft, ...WIDTH })), Array.from({ length: Math.ceil((dayAt(year, month + 1, 1) - from) / 7) }, (_, w) => line7(28, i => { const d = from + 7 * w + i; return Text(String(partsOf(d).n), { ...WIDTH, ...(d === today ? { weight: "bold", color: MARK } : {}), hidden: partsOf(d).month !== month || undefined }); })));
+    const calendar = VStack({ spacing: 0, ...WIDTH }, line7(24, i => Text(LETTER[i], { ...soft, ...RIGHT })), Array.from({ length: Math.ceil((dayAt(year, month + 1, 1) - from) / 7) }, (_, w) => line7(28, i => { const d = from + 7 * w + i; return Text(String(partsOf(d).n), { ...RIGHT, ...(d === today ? { weight: "bold", color: MARK } : {}), hidden: partsOf(d).month !== month || undefined }); })));
     const first = VStack({ align: "trailing", spacing: 12, ...FULL }, t(dateWords(today, DAYS), 20, "semibold", RIGHT), calendar, VStack({ align: "trailing", spacing: 0, ...RIGHT }, second("ما عندك محاضرات بعد", 15, RIGHT), invite(RIGHT)));
     return HStack({ ...base, spacing: 32 }, n ? VStack({ spacing: 10, ...FULL }, week(n > 4 ? 60 : Math.min(150, 308 - 56 * n)), table(56, 15)) : first, tall(exam ? 124 : 158, gate));
   },
