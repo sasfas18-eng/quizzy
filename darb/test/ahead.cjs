@@ -11,7 +11,7 @@ const [,, url, out, W, H, dark] = process.argv;
   const bar = (p) => p.locator('.crowd .bar').first(); const said = async (p) => flat(await bar(p).getAttribute('title')); const green = (p) => bar(p).evaluate((b) => { const all = b.querySelector('.new'); const u = all?.querySelector('u'); return u ? Math.round((u.offsetHeight / all.clientHeight) * 100) : 0; });
 
   // ---- six lectures where one was asked for
-  const p = await device(); await go(p, 'path', '.p-path'); await button(p, 'أضف مادة').first().click(); await p.locator('.draft .name-in').fill('الأحياء'); await p.locator('.build-view .bar').first().waitFor(); await button(p, 'اعتمد الدرب').click(); await p.waitForSelector('.subject');
+  const p = await device(); await go(p, 'path', '.p-path'); await button(p, 'أضف مادة').first().click(); await button(p, 'مادة كاملة أو اختبار').click(); await p.locator('.draft .name-in').fill('الأحياء'); await p.locator('.build-view .bar').first().waitFor(); await button(p, 'اعتمد الدرب').click(); await p.waitForSelector('.subject');
   await go(p, 'today', '.station'); ok(/محاضرة \(45 د\)/.test(await hero(p)), 'one lecture today', await hero(p));
   for (let i = 0; i < 6; i++) {
     if (i) { await p.locator('.end, .hero').getByRole('button', { name: 'استبق بمحطة' }).first().click(); await stone(p).waitFor(); ok(/وضعك كويس/.test(await hero(p)) && !SCOLD.test(await hero(p)), `lecture ${i + 1} is taken, and no day is too heavy`, await hero(p)); }

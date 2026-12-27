@@ -301,12 +301,13 @@ plainColours();
 let started = false;
 function start(seed) {
   if (started) return; started = true;
-  if (seed?.builder) kept.builder = seed.builder;
+  if (seed?.builder) kept.builder = Array.isArray(seed.builder) ? { mode: 'whole', drafts: seed.builder } : seed.builder; // a list alone is from an older page
   if (seed?.card) kept.card = seed.card;
   const root = document.getElementById('app'); root.textContent = '';
   store.connect(); // first, so that the page knows from its first moment that an answer is on its way
   render(html`<${Safe}><${Root} /></${Safe}>`, root);
 }
 const hot = globalThis.claude?.hot;
-hot?.snapshot?.(() => ({ ...kept, builder: kept.builder?.map(({ files, ...d }) => d) })); // files cannot travel to a new version of the page
+const bare = (l) => l?.map(({ files, ...d }) => d); // files cannot travel to a new version of the page
+hot?.snapshot?.(() => ({ ...kept, builder: kept.builder && { ...kept.builder, drafts: bare(kept.builder.drafts), rest: bare(kept.builder.rest) } }));
 if (hot?.ready) hot.ready(start); else start(hot?.data);

@@ -35,6 +35,10 @@ export const isPlan = (t) => t.kind !== 'own';
 // An exam date is the student's to give or to leave out. Without one, a subject's lectures go at their own pace and
 // none of them is ever late: one that was not done moves on, and the ones after it move with it.
 export const isFree = (s) => !!s && !s.x && !s.gone && !s.exam;
+// How they go: `rate` lectures in two study days, or evenly until the day `by`, for whoever says «these are for this week». Once that
+// day is over, what is left goes at the pace.
+export const paceOf = (s, today) => ({ id: s.id, rate: s.rate || PACE, by: s.by >= today ? s.by : '' });
+export const byWeek = (s) => isFree(s) && !!s.by;
 export const inFree = (book, t) => t.kind === 'lec' && isFree(book.subjects[t.subj]);
 
 const kindRank = { own: 0, lec: 1, rev: 2, fin: 3 };
@@ -106,7 +110,7 @@ export function plannerInput(book, today, minute = minuteOfDay()) {
   const p = book.prefs;
   const subjects = subjectsOf(book).filter((s) => valid(s.exam)).map((s) => ({ id: s.id, exam: s.exam, buffer: s.buffer ?? p.buffer, final: p.buffer ? (s.final ?? p.final) : 0 }));
   const open = new Map(subjects.filter((s) => s.exam > today).map((s) => [s.id, s]));
-  const free = subjectsOf(book).filter(isFree).map((s) => ({ id: s.id, rate: s.rate || PACE })); const loose = new Set(free.map((s) => s.id));
+  const free = subjectsOf(book).filter(isFree).map((s) => paceOf(s, today)); const loose = new Set(free.map((s) => s.id));
   const units = []; const fixed = {}; const did = { [today]: 0 }; const learned = new Map(); const reviewed = new Set();
   const waiting = new Set(); const after = new Map(); const mine = new Map(subjects.map((s) => [s.id, s]));
   for (const t of tasksOf(book)) {
@@ -345,7 +349,7 @@ export function cleanRecord(kind, id, r) {
   const base = { id, u: int(r.u, 0, 9e15, 0), x: r.x ? 1 : 0 };
   if (kind === 'skips') return valid(id) ? base : null;
   if (kind === 'subjects') {
-    return { ...base, name: str(r.name, 80) || 'مادة', tone: int(r.tone, 0, TONES - 1, 0), exam: valid(r.exam) ? r.exam : '', examAt: r.examAt === null || r.examAt === undefined ? null : int(r.examAt, 0, 1439, null), kindOf: str(r.kindOf, 30), buffer: r.buffer === undefined || r.buffer === null ? null : int(r.buffer, 0, 5, 1), final: r.final === undefined || r.final === null ? null : int(r.final, 0, 300, 60), gone: r.gone ? 1 : 0, since: valid(r.since) ? r.since : '', setAt: int(r.setAt, 0, 9e15, 0), rate: PACES.includes(+r.rate) ? +r.rate : PACE, made: int(r.made, 0, 9e15, 0) };
+    return { ...base, name: str(r.name, 80) || 'مادة', tone: int(r.tone, 0, TONES - 1, 0), exam: valid(r.exam) ? r.exam : '', examAt: r.examAt === null || r.examAt === undefined ? null : int(r.examAt, 0, 1439, null), kindOf: str(r.kindOf, 30), buffer: r.buffer === undefined || r.buffer === null ? null : int(r.buffer, 0, 5, 1), final: r.final === undefined || r.final === null ? null : int(r.final, 0, 300, 60), gone: r.gone ? 1 : 0, since: valid(r.since) ? r.since : '', setAt: int(r.setAt, 0, 9e15, 0), rate: PACES.includes(+r.rate) ? +r.rate : PACE, by: valid(r.by) ? r.by : '', made: int(r.made, 0, 9e15, 0) };
   }
   if (kind === 'tasks') {
     if (!valid(r.date)) return null;

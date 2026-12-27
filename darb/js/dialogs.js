@@ -3,7 +3,7 @@ import { html, useEffect, useLayoutEffect, useMemo, useRef, useState } from './v
 import { Btn, CapEditor, DayStrip, Dialog, Field, Icon, IconBtn, LoadBars, STATE_WORD, Segment, Stepper, Switch, Tag, Woven, capWords, useApp, useLater } from './ui.js';
 import { Hoopoe, Rover, TREES, Tree } from './art.js';
 import { fly, greet, skip, sprout, still } from './motion.js';
-import { DAYS, clock, count, daysCount, diff, duration, hourWords, lectures, longDate, parseClock, relDay, stationsCount, studyNow, to, valid, cardsCount, sessionsCount, tasksCount } from './dates.js';
+import { DAYS, add, clock, count, daysCount, diff, duration, hourWords, lectures, longDate, parseClock, relDay, stationsCount, studyNow, to, valid, cardsCount, sessionsCount, tasksCount } from './dates.js';
 import * as A from './actions.js';
 import * as M from './model.js';
 import { remedies } from './planner.js';
@@ -21,6 +21,7 @@ import { sessionFrom } from './widget.js';
 const aiTrouble = (e) => (['not_granted', 'sampling_disabled', 'not_declared', 'capability_disabled', 'capability_removed', 'images_unavailable'].includes(e?.code) ? 'Claude غير متاح في هذه الصفحة. اكتبها بنفسك.'
   : e?.code === 'rate_limited' ? 'وصلت حد الاستخدام الآن. جرّب بعد شوي.' : e?.code === 'image_rejected' ? 'ما قدرت أفتح هذه الصورة. جرّب صورة ثانية.' : 'ما ضبطت هذه المرة. جرّب مرة ثانية، أو اكتبها بنفسك.');
 const pagesShot = (n) => count(n, 'صفحة مصوّرة وحدة', 'صفحتين مصوّرتين', 'صفحات مصوّرة', 'صفحة مصوّرة');
+const subjectsCount = (n) => count(n, 'مادة', 'مادتين', 'مواد', 'مادة');
 const timesCount = (n) => count(n, 'مرة وحدة', 'مرتين', 'مرات', 'مرة');
 const span = (book, today) => Math.max(7, A.horizon(book, today));
 function Verdict({ res, before, today, extra }) {
@@ -54,34 +55,44 @@ function Weekly({ d, up, id }) {
     ${after > 0 ? html`<p class="late-say">${lectures(after)} تنزل بعد الاختبار، فأخليها للاختبار اللي بعده.</p>${need > d.per && html`<div class="chips"><button type="button" class="chip" onClick=${() => up({ per: need, perSet: true })}>خلّها ${need} في الأسبوع</button></div>`}` : html`<p class="muted">${last ? `آخرها تنزل ${longDate(last)}. ` : ''}ما أحط محاضرة قبل يوم نزولها.</p>`}</div>`;
 }
 
-// A subject has an exam, or it has none and goes at the student's own pace: then nothing asks for a date.
+// Lecture files chosen for a subject: their names are its lectures, and their number is the count.
+function withFiles(d, list) {
+  const { good, why } = sift(list); const had = d.files || []; const fresh = nameFiles(good.filter((f) => !had.some((x) => x.file.name === f.name && x.file.size === f.size)));
+  const titles = [d.titles.trimEnd(), ...fresh.map((x) => A.asLine(x.title))].filter(Boolean).join('\n'); const n = A.parseTitles(titles, d.mins).length;
+  return [why, fresh.length ? { titles, files: [...had, ...fresh], count: d.touched ? Math.max(n, d.count) : n } : null];
+}
+
+// Until which day the lectures of a week are spread.
+function Until({ id, value, set, today }) {
+  const days = [...new Set([...Array.from({ length: 21 }, (_, i) => add(today, i + 1)), value])].sort();
+  return html`<${Field} id=${id} label="أوزّعها إلى"><select id=${id} value=${value} onChange=${(e) => set(e.target.value)}>${days.map((d) => html`<option key=${d} value=${d}>${diff(today, d) < 2 ? `${relDay(d, today)}، ` : ''}${longDate(d)}</option>`)}</select></${Field}>`;
+}
+
+// A subject has an exam, or it has none: then its lectures are for a week, or go at the student's own pace, and nothing asks for a date.
 const PACE_WORDS = [[1, 'كل يومين وحدة'], [2, '1', 'محاضرة في اليوم'], [4, '2', 'محاضرتين في اليوم'], [6, '3', '3 محاضرات في اليوم'], [99, 'اللي يمديني']];
 function Draft({ d, set, drop, today, only, wrong, ends }) {
-  const id = `d-${d.key}`; const dated = A.isDated(d);
+  const id = `d-${d.key}`; const dated = A.isDated(d); const week = d.how === 'week' && d.by >= today;
   const up = (o) => { const n = { ...d, ...o }; set(n.weekly && !n.perSet && n.exam && A.isDated(n) ? { ...n, per: M.weeklyNeed(n, today) } : n); };
   const [more, setMore] = useState(!!d.titles); const seen = (d.old || 0) - (d.left || 0); const [odd, setOdd] = useState('');
-  const take = (l) => { // lecture files: their names are the lectures, and their number is the count
-    const { good, why } = sift(l); const had = d.files || []; const fresh = nameFiles(good.filter((f) => !had.some((x) => x.file.name === f.name && x.file.size === f.size))); setOdd(why); if (!fresh.length) return;
-    const titles = [d.titles.trimEnd(), ...fresh.map((x) => A.asLine(x.title))].filter(Boolean).join('\n'); const n = A.parseTitles(titles, d.mins).length;
-    up({ titles, files: [...had, ...fresh], count: d.touched ? Math.max(n, d.count) : n }); setMore(true);
-  };
+  const take = (l) => { const [why, got] = withFiles(d, l); setOdd(why); if (got) { up(got); setMore(true); } };
   return html`<fieldset class=${`draft t${d.tone}`}><legend class="sr">${d.name || 'مادة'}</legend>
     <div class="draft-top"><button type="button" class="dot-pick" aria-label="غيّر لون المادة" title="غيّر اللون" onClick=${() => up({ tone: (d.tone + 1) % M.TONES })}></button>
       <input id=${`${id}-name`} class="name-in" aria-label="اسم المادة" placeholder="اسم المادة" maxlength="80" value=${d.name} onInput=${(e) => up({ name: e.target.value })} />
       ${!only && html`<${IconBtn} icon="trash-2" label=${`شيل ${d.name || 'المادة'}`} onClick=${drop} />`}</div>
-    <${Segment} label="على راحتك، أو لها اختبار" value=${dated ? 'exam' : 'free'} set=${(how) => up({ how })} options=${d.next ? [['free', 'أكملها على راحتي'], ['exam', 'لها اختبار ثاني']] : [['free', 'على راحتي'], ['exam', 'لها اختبار']]} />
+    <${Segment} label=${d.id && !d.next ? 'هالأسبوع، أو على راحتك، أو لها اختبار' : 'على راحتك، أو لها اختبار'} value=${dated ? 'exam' : week ? 'week' : 'free'} set=${(how) => up(how === 'week' ? { how, by: d.by >= today ? d.by : A.weekEnd(today) } : { how })} options=${d.next ? [['free', 'أكملها على راحتي'], ['exam', 'لها اختبار ثاني']] : [...(d.id ? [['week', 'هالأسبوع']] : []), ['free', 'على راحتي'], ['exam', 'لها اختبار']]} />
     ${d.next && d.old > 0 && html`<div class="field"><span class="lbl">${dated ? 'وش يدخل في الاختبار الجاي؟' : 'وش بقي لك فيها؟'}</span><${Segment} label=${dated ? 'وش يدخل في الاختبار الجاي' : 'وش بقي لك فيها'} value=${d.scope} set=${(scope) => up({ scope })} options=${[['new', 'الجديد فقط'], ['all', 'كل شي من البداية']]} /></div>`}
     <div class="draft-grid">
       ${dated && html`<${Field} id=${`${id}-exam`} label=${d.next ? 'موعد الاختبار الجاي' : 'موعد الاختبار'}><input id=${`${id}-exam`} type="date" min=${today} value=${d.exam} onInput=${(e) => up({ exam: e.target.value, how: 'exam' })} /></${Field}>`}
+      ${week && html`<${Until} id=${`${id}-by`} value=${d.by} set=${(by) => up({ by })} today=${today} />`}
       <div class="field"><span class="lbl">${d.next ? 'محاضرات جديدة' : 'عدد المحاضرات'}</span><${Stepper} label=${d.next ? 'محاضرات جديدة' : 'عدد المحاضرات'} value=${d.count} set=${(count) => up({ count, touched: true })} min=${d.next ? 0 : d.id ? Math.max(1, d.done) : 1} max=${300} /></div>
       <div class="field"><span class="lbl">وقت المحاضرة</span><${Stepper} label="دقائق المحاضرة" value=${d.mins} set=${(mins) => up({ mins })} min=${5} max=${600} step=${5} unit="د" /></div>
       ${d.next && d.scope === 'all' && seen > 0 && html`<div class="field"><span class="lbl">مراجعة كل محاضرة قديمة</span><${Stepper} label="دقائق مراجعة المحاضرة القديمة" value=${d.again} set=${(again) => up({ again })} min=${5} max=${180} step=${5} unit="د" /></div>`}
     </div>
-    ${!dated && html`<div class="field"><span class="lbl">كم محاضرة في اليوم؟</span><div class="chips" role="group" aria-label="كم محاضرة في اليوم">${PACE_WORDS.map(([rate, words, whole]) => html`<button key=${rate} type="button" class="chip" aria-label=${whole || null} aria-pressed=${d.rate === rate} onClick=${() => up({ rate })}>${words}</button>`)}</div><small>${ends ? `على هالمشي تخلّصها ${relDay(ends, today)}. ` : ''}وتقدر تسبق متى ما بغيت.</small></div>`}
+    ${!dated && !week && html`<div class="field"><span class="lbl">كم محاضرة في اليوم؟</span><div class="chips" role="group" aria-label="كم محاضرة في اليوم">${PACE_WORDS.map(([rate, words, whole]) => html`<button key=${rate} type="button" class="chip" aria-label=${whole || null} aria-pressed=${d.rate === rate} onClick=${() => up({ rate })}>${words}</button>`)}</div><small>${ends ? `على هالمشي تخلّصها ${relDay(ends, today)}. ` : ''}وتقدر تسبق متى ما بغيت.</small></div>`}
     ${(!d.id || d.next) && html`<div class="from-files"><${PickFiles} label=${d.files?.length ? 'أضف ملفات ثانية' : 'عندي ملفات المحاضرات'} hint=${d.files?.length ? '' : 'اخترها كلها مرة وحدة، وآخذ منها الأسماء والعدد'} onFiles=${take} />${odd && html`<small role="status">${odd}</small>`}${d.files?.length > 0 && html`<${KeepWords} files=${d.files.map((x) => x.file)} />`}</div>`}
     ${d.next && d.scope === 'all' && d.old > 0 && html`<p class="muted">${[seen > 0 ? `أوزّع لك مراجعة ${lectures(seen)} خلصتها: ${duration(seen * d.again)}` : '', d.left > 0 ? `${lectures(d.left)} ما خلصتها ترجع للجدول` : ''].filter(Boolean).join('، و')}.</p>`}
     ${d.next && d.ahead > 0 && html`<p class="muted">${lectures(d.ahead)} نزلت بعد الاختبار الماضي، وهي محسوبة ${dated ? 'معه' : 'منها'}.</p>`}
-    <div class="field"><span class="lbl">نزلت كلها؟</span><${Segment} label="نزول المحاضرات" value=${d.weekly} set=${(weekly) => up({ weekly })} options=${[[false, 'نزلت كلها'], [true, 'تنزل كل أسبوع']]} /></div>
+    ${(!week || d.weekly) && html`<div class="field"><span class="lbl">نزلت كلها؟</span><${Segment} label="نزول المحاضرات" value=${d.weekly} set=${(weekly) => up({ weekly })} options=${[[false, 'نزلت كلها'], [true, 'تنزل كل أسبوع']]} /></div>`}
     ${d.weekly && html`<${Weekly} d=${d} up=${up} id=${id} />`}
     <button type="button" class="more" aria-expanded=${more} onClick=${() => setMore(!more)}><${Icon} name="chevron-down" size=${18} />${dated ? `${d.examAt !== null ? `الساعة ${hourWords(d.examAt)}` : 'الساعة'}، ${d.id ? 'و' : ''}` : ''}${d.id ? 'أسماء محاضرات جديدة' : 'أسماء المحاضرات، واللي خلصته منها'}</button>
     ${more && html`<div class="draft-more">
@@ -93,42 +104,93 @@ function Draft({ d, set, drop, today, only, wrong, ends }) {
   </fieldset>`;
 }
 
+// «هالأسبوع»: a line for each subject, its name and how many lectures. The names of the lectures, or their files, are there for whoever wants them.
+function WeekLine({ d, set, drop, next, only, wrong, hint }) {
+  const id = `w-${d.key}`; const who = d.name.trim() || 'المادة'; const up = (o) => set({ ...d, ...o });
+  const [more, setMore] = useState(!!d.titles); const [odd, setOdd] = useState('');
+  const take = (l) => { const [why, got] = withFiles(d, l); setOdd(why); if (got) up(got); };
+  return html`<fieldset class=${`week-line t${d.tone}`}><legend class="sr">${who}</legend>
+    <button type="button" class="dot-pick" aria-label=${`غيّر لون ${who}`} title="غيّر اللون" onClick=${() => up({ tone: (d.tone + 1) % M.TONES })}></button>
+    ${d.id ? html`<p class="name-is"><strong>${d.name}</strong>${d.left > 0 && html`<small>باقي منها ${d.left}</small>`}</p>`
+      : html`<input id=${`${id}-name`} class="name-in" aria-label="اسم المادة" placeholder="اسم المادة" maxlength="80" enterkeyhint="next" value=${d.name} onInput=${(e) => up({ name: e.target.value })} onKeyDown=${(e) => { if (e.key === 'Enter') { e.preventDefault(); next(e.target); } }} />`}
+    <div class="how-many"><span>${d.id ? 'محاضرات جديدة' : 'كم محاضرة؟'}</span><${Stepper} label=${`محاضرات ${who}`} value=${d.count} set=${(count) => up({ count, touched: true })} min=${d.id ? 0 : 1} max=${100} /></div>
+    <${IconBtn} icon="list" label=${`أسماء محاضرات ${who}`} aria-expanded=${more} onClick=${() => setMore(!more)} />
+    ${!d.id && !only && html`<${IconBtn} icon="trash-2" label=${`شيل ${who}`} onClick=${drop} />`}
+    ${more && html`<div class="week-more"><${Field} id=${`${id}-titles`} label="أسماء محاضراتها (اختياري)" hint="كل محاضرة بسطر، والعدد يمشي معها. لو مدتها مختلفة اكتبها بعد خط: القلب | 60"><textarea id=${`${id}-titles`} rows="4" value=${d.titles} onInput=${(e) => { const titles = e.target.value; const n = A.parseTitles(titles, 0).length; up({ titles, count: !n ? d.count : d.touched ? Math.max(n, d.count) : n }); }}></textarea></${Field}>
+      <${PickFiles} label=${d.files?.length ? 'أضف ملفات ثانية' : 'عندي ملفاتها'} onFiles=${take} />${odd && html`<small role="status">${odd}</small>`}${d.files?.length > 0 && html`<${KeepWords} files=${d.files.map((x) => x.file)} />`}</div>`}
+    ${wrong ? html`<p class="err" role="alert">${wrong}</p>` : hint && html`<p class="hint">${hint}</p>`}
+  </fieldset>`;
+}
+// The days until then, each with its lectures: the student sees the week before taking it.
+function WeekPlan({ book, today, until }) {
+  const lecsOf = (tasks) => { const by = new Map(); for (const t of tasks) if (t.kind === 'lec') { const l = by.get(t.subj) || by.set(t.subj, []).get(t.subj); if (!l.some((x) => x.lec === t.lec)) l.push(t); } return [...by]; };
+  const Lecs = ([subj, l]) => { const s = A.subjectOf(book, subj); const plain = l.filter((t) => !t.title).map((t) => t.n + 1); return [...(plain.length ? [html`<${Tag} key=${subj} s=${s}>${s.name} ${plain.join('، ')}</${Tag}>`] : []), ...l.filter((t) => t.title).map((t) => html`<${Tag} key=${t.id} s=${s}>${s.name}: ${t.title}</${Tag}>`)]; };
+  return html`<ol class="week-plan">${M.forecast(book, today, diff(today, until) + 1).map((d) => {
+    const tasks = M.tasksOn(book, d.date).filter((t) => !t.done); const own = tasks.filter((t) => t.kind === 'own').length; const rest = [own && tasksCount(own), tasks.some((t) => t.kind === 'rev' || t.kind === 'fin') && 'مراجعة'].filter(Boolean).join(' و');
+    return html`<li key=${d.date} class=${`${d.date === today ? 'now' : ''} ${d.exams.length || tasks.length ? '' : 'none'}`}><b>${relDay(d.date, today)}</b><span>${d.exams.map((s) => html`<span key=${s.id} class="state full">اختبار ${s.name}</span>`)}${lecsOf(tasks).map(Lecs)}${rest && html`<small>${rest}</small>`}${!d.exams.length && !tasks.length && html`<small>${d.off ? 'راحة' : 'فاضي'}</small>`}</span>${d.todo > 0 && html`<small>${duration(d.todo)}</small>`}</li>`;
+  })}</ol>`;
+}
+
 function Builder({ edit = null }) {
-  const app = useApp(); const { book, today, minute, kept } = app;
-  const old = edit ? book.subjects[edit] : null;
-  const [drafts, setDrafts] = useState(() => (old ? [A.draftOf(book, old, today)] : kept.builder || [A.blankDraft(M.subjectsOf(book).length)]));
+  const app = useApp(); const { book, today, minute, kept } = app; const tone = A.freshTone(book);
+  const old = edit ? book.subjects[edit] : null; const was = old ? null : kept.builder;
+  // Two forms of the same drafts: a few lectures of several subjects for this week, or whole subjects, with an exam or without.
+  const [mode, setMode] = useState(() => (old ? 'whole' : was?.mode || (A.plansWeeks(book) ? 'week' : 'whole'))); const week = mode === 'week';
+  const [drafts, setDrafts] = useState(() => (old ? [A.draftOf(book, old, today)] : week ? A.weekRows(book, was?.drafts) : was?.drafts || [A.blankDraft(tone)]));
+  const [till, setTill] = useState(() => ({ by: was?.till?.by > today ? was.till.by : A.nextEnd(book, today), mins: was?.till?.mins || A.usualMins(book) }));
+  const rest = useRef(was?.rest || []); // the rows of subjects the student has, while the other form is open
+  const here = useRef(); here.current = { mode, drafts }; // a photo is read for a while, and the student goes on typing
   const [prefs, setPrefs] = useState(null); const [tried, setTried] = useState(false);
   const [paste, setPaste] = useState(null); const [showCap, setShowCap] = useState(false);
   const eye = useEye(!edit); const [reading, setReading] = useState(false); const [trouble, setTrouble] = useState(''); const photo = useRef();
-  useEffect(() => { if (!edit) kept.builder = drafts.some((d) => d.name || d.exam || d.titles) ? drafts : null; }, [drafts]);
-  const merge = (got) => { setDrafts((l) => [...l.filter((d) => d.name || d.exam), ...got]); setPaste(null); };
+  const parked = () => !week && rest.current.some(A.isTyped);
+  useEffect(() => { if (!edit) kept.builder = drafts.some((d) => (week ? A.isTyped(d) : d.name || d.exam || d.titles)) || parked() ? { mode, drafts, till, rest: rest.current } : null; }, [drafts, mode, till]);
+  const turn = (to) => { // what was typed goes along to the other form
+    if (to === mode) return;
+    const typed = drafts.filter((d) => !d.id && (d.name.trim() || d.titles.trim())); if (week) rest.current = drafts.filter((d) => d.id);
+    setDrafts(to === 'week' ? A.weekRows(book, [...rest.current, ...typed.map((d) => ({ ...d, how: 'week', count: d.touched || d.titles ? d.count : A.WEEK_COUNT }))])
+      : typed.length ? typed.map((d) => ({ ...d, how: d.exam ? 'exam' : '', mins: till.mins, count: d.touched || d.titles ? d.count : 10 })) : [A.blankDraft(tone)]);
+    setMode(to); setTried(false);
+  };
+  const merge = (got) => {
+    const { mode: form, drafts: l } = here.current; setPaste(null);
+    if (form === 'week' && !got.some((d) => d.exam)) { setDrafts(A.fillRows(book, l, got)); return; }
+    const typed = form === 'whole' ? l.filter((d) => d.name || d.exam) : l.filter((d) => !d.id && A.isTyped(d)).map((d) => ({ ...d, how: '', mins: till.mins }));
+    setDrafts([...typed, ...A.inFreshTones(book, typed, got)]); if (form === 'week') { rest.current = l.filter((d) => d.id); setMode('whole'); } // with an exam it is a whole subject
+  };
+  const addRow = () => { setDrafts((l) => [...l, A.anotherRow(book, l)]); setTimeout(() => [...document.querySelectorAll('.week-line .name-in')].pop()?.focus(), 40); };
+  const nextRow = (el) => { const l = [...document.querySelectorAll('.week-line .name-in')]; const to = l[l.indexOf(el) + 1]; if (to) to.focus(); else addRow(); };
   const look = async (e) => {
     const f = e.target.files[0]; e.target.value = ''; if (!f) return;
     setReading(true); setTrouble('');
     try {
-      const out = await eye.json(`في الصورة مواد طالب: جدول محاضراته، أو جدول اختباراته، أو قائمة مواده. استخرج كل مادة مرة واحدة. date وtime هما موعد اختبارها وساعته إن كانا مكتوبين، وإلا null. موعد المحاضرة الأسبوعية ليس موعد اختبار. lectures عدد محاضراتها كلها إن كان مكتوبًا، وإلا null. اليوم ${today}. إذا التاريخ هجري حوّله للميلادي. إذا السنة غير مكتوبة فاختر أقرب موعد قادم. لا تخمّن شيئًا غير ظاهر.\nأجب بـ JSON فقط بهذا الشكل: {"subjects":[{"name":"اسم المادة","date":"YYYY-MM-DD","time":"HH:MM","lectures":null}]}`, { images: f, cache: false });
-      const got = (Array.isArray(out) ? out : out?.subjects || out?.exams || []).slice(0, 20).map((x, i) => ({ ...A.blankDraft(M.subjectsOf(book).length + i), name: M.clean(x?.name, 80), exam: valid(x?.date) ? x.date : '', examAt: parseClock(x?.time), count: Number.isFinite(x?.lectures) && x.lectures > 0 ? Math.min(300, Math.round(x.lectures)) : 10 })).filter((x) => x.name);
+      const out = await eye.json(`في الصورة مواد طالب: جدول محاضراته، أو جدول اختباراته، أو قائمة مواده. استخرج كل مادة مرة واحدة. date وtime هما موعد اختبارها وساعته إن كانا مكتوبين، وإلا null. موعد المحاضرة الأسبوعية ليس موعد اختبار. ${week ? 'lectures كم محاضرة لها في الأسبوع: المكتوب، أو كم مرة تظهر في جدول المحاضرات، وإلا null' : 'lectures عدد محاضراتها كلها إن كان مكتوبًا، وإلا null'}. titles عناوين محاضراتها إن كانت مكتوبة، وإلا قائمة فارغة. اليوم ${today}. إذا التاريخ هجري حوّله للميلادي. إذا السنة غير مكتوبة فاختر أقرب موعد قادم. لا تخمّن شيئًا غير ظاهر.\nأجب بـ JSON فقط بهذا الشكل: {"subjects":[{"name":"اسم المادة","date":"YYYY-MM-DD","time":"HH:MM","lectures":null,"titles":[]}]}`, { images: f, cache: false });
+      const got = (Array.isArray(out) ? out : out?.subjects || out?.exams || []).slice(0, 20).map((x) => {
+        const titles = (Array.isArray(x?.titles) ? x.titles : []).map((t) => A.asLine(String(t ?? ''))).filter(Boolean).slice(0, 100); const n = Number.isFinite(x?.lectures) && x.lectures > 0 ? Math.min(300, Math.round(x.lectures)) : 0;
+        return { ...A.blankDraft(), name: M.clean(x?.name, 80), exam: valid(x?.date) ? x.date : '', examAt: parseClock(x?.time), titles: titles.join('\n'), count: Math.max(n, titles.length) || (week ? A.WEEK_COUNT : 10) };
+      }).filter((x) => x.name);
       if (got.length) merge(got); else setTrouble('ما لقيت مواد في الصورة. جرّب صورة أوضح.');
     } catch (err) { setTrouble(aiTrouble(err)); }
     setReading(false);
   };
-  const problems = drafts.map((d) => A.draftProblem(d, today));
-  const ready = drafts.filter((d, i) => !problems[i]);
+  const rows = week ? drafts.filter(A.isWritten) : drafts; const made = week ? rows.map((r) => A.weekDraft(book, r, till, today)) : drafts;
+  const problems = made.map((d, i) => A.draftProblem(d, today) || (week && made.slice(0, i).some((x) => (d.id ? x.id === d.id : A.sameName(x.name, d.name))) ? `${d.name} مكتوبة مرتين. اجمعها في سطر واحد.` : ''));
+  const ready = made.filter((d, i) => !problems[i]);
   const demo = !old && hasExample(book); // the example makes room for the student's own subjects
-  const [res, now] = useLater(() => (ready.length ? A.replan(book, today, minute, { also: [...(demo ? clearExample(book) : []), ...ready.flatMap((d) => A.draftChanges(book, d, today))], prefs }) : null), [drafts, prefs]);
+  const [res, now] = useLater(() => (ready.length ? A.replan(book, today, minute, { also: [...(demo ? clearExample(book) : []), ...ready.flatMap((d) => A.draftChanges(book, d, today))], prefs }) : null), [drafts, prefs, mode, till]);
+  const pasted = paste === null ? [] : A.parseSchedule(paste, today, tone, week);
   const p = { ...book.prefs, ...prefs };
   const fix = res && remedies(res.input, res.plan);
   const save = () => {
     setTried(true);
-    const at = problems.findIndex(Boolean);
-    if (at >= 0) { setTimeout(() => document.querySelector('.draft .err')?.scrollIntoView({ block: 'center' }), 0); return; }
-    kept.builder = null;
+    if (!made.length || problems.some(Boolean)) { setTimeout(() => document.querySelector('.build-form .err')?.scrollIntoView({ block: 'center' }), 0); return; }
+    kept.builder = parked() ? { mode: 'week', drafts: rest.current, till } : null;
     const last = now(); const n = last.plan.items.length; const top = A.peakOf(M.forecast(last.book, today, span(last.book, today)));
-    app.run(last.changes, { prefs, label: old ? `تعديل ${old.name}` : drafts.length > 1 ? 'إضافة المواد' : `إضافة ${drafts[0].name}`, text: `${old ? 'عدّلتها' : 'رسمت لك الدرب'}${n && top ? `. أثقل يوم ${relDay(top.date, today)}: ${duration(top.todo)}` : ''}` });
+    app.run(last.changes, { prefs, label: old ? `تعديل ${old.name}` : week ? 'توزيع الأسبوع' : drafts.length > 1 ? 'إضافة المواد' : `إضافة ${drafts[0].name}`, text: `${old ? 'عدّلتها' : week ? `وزّعتها لك إلى ${relDay(till.by, today)}` : 'رسمت لك الدرب'}${n && top ? `. أثقل يوم ${relDay(top.date, today)}: ${duration(top.todo)}` : ''}` });
     if (isOn(app.store.book.timer) && !A.subjectOf(app.store.book, app.store.book.timer.subj)) app.store.apply([], { timer: null });
     app.close(); if (!old) app.go('path');
     shelf().then((box) => { // the lecture files go up while the student looks at the plan
-      const all = box ? drafts.flatMap((d) => A.draftFiles(app.store.book, d)).filter((x) => typeOf(x.file) && x.file.size <= MOST) : [];
+      const all = box ? made.flatMap((d) => A.draftFiles(app.store.book, d)).filter((x) => typeOf(x.file) && x.file.size <= MOST) : [];
       const sure = all.filter((x) => x.of); if (sure.length) app.shelve(sure);
       const rest = all.filter((x) => !x.of); if (rest.length) app.open('match', { id: rest[0].subj, files: rest.filter((x) => x.subj === rest[0].subj).map((x) => x.file) });
     });
@@ -136,19 +198,30 @@ function Builder({ edit = null }) {
   const days = res && M.forecast(res.book, today, span(res.book, today));
   const peak = days && A.peakOf(days); const pst = peak ? A.state(peak.ratio) : 'calm';
   const foot = res?.plan.unplaced.length ? ['crunch', 'ما فيه مكان', 'لبعض المحاضرات'] : [pst, STATE_WORD[pst], peak ? `أثقل يوم ${relDay(peak.date, today)}: ${duration(peak.todo)}` : ''];
-  const more = fix && html`<div class="chips fix">${fix.extra > 0 && html`<button type="button" class="chip" onClick=${() => setPrefs({ off: p.off, cap: p.cap.map((c) => Math.min(720, c + Math.ceil(fix.extra / 15) * 15)) })}>زد ${duration(Math.ceil(fix.extra / 15) * 15)} في اليوم</button>`}${fix.shorter && fix.shorter < fix.usual && html`<button type="button" class="chip" onClick=${() => setDrafts(drafts.map((d) => ({ ...d, mins: Math.min(d.mins, fix.shorter) })))}>خلّ المحاضرة ${duration(fix.shorter)}</button>`}</div>`;
-  return html`<${Dialog} size="wide" title=${old ? old.name : 'ارسم دربك'} sub=${demo ? 'مواد المثال تنمسح أول ما تعتمد موادك' : !old ? 'أوزّع محاضراتها على أيامك بأخف شكل. موعد الاختبار اختياري' : drafts[0].next ? `${old.exam === today ? 'اختبارها اليوم' : 'عبرت بوابتها'}. كمّلها على راحتك، أو حدّد اختبارها الجاي` : null} onClose=${app.close}
-    foot=${html`${days && html`<p class=${`foot-say ${foot[0]}`}><b>${foot[1]}</b> ${foot[2]}</p>`}<${Btn} kind="go lg" icon=${old ? 'check' : 'route'} onClick=${save}>${old ? 'احفظ ووزّع' : 'اعتمد الدرب'}</${Btn}>${old && html`<${Btn} kind="danger" icon="trash-2" onClick=${() => { const c = A.dropSubject(book, old.id); const r = A.replan(book, today, minute, { also: c }); app.run(r.changes, { label: `حذف ${old.name}`, text: `حذفت ${old.name} ومحاضراتها` }); app.close(); }}>احذف المادة</${Btn}>`}`}>
+  // Those of the week that its days have no time for go on after it.
+  const ours = new Set(week && res ? ready.filter((d) => d.how === 'week').map((d) => d.id || `s${d.key}`) : []); const late = !ours.size ? [] : M.tasksOf(res.book).filter((t) => t.kind === 'lec' && !t.done && ours.has(t.subj) && t.date > till.by); const lateEnd = late.reduce((m, t) => (t.date > m ? t.date : m), '');
+  const more = fix && html`<div class="chips fix">${fix.extra > 0 && html`<button type="button" class="chip" onClick=${() => setPrefs({ off: p.off, cap: p.cap.map((c) => Math.min(720, c + Math.ceil(fix.extra / 15) * 15)) })}>زد ${duration(Math.ceil(fix.extra / 15) * 15)} في اليوم</button>`}${fix.shorter && fix.shorter < fix.usual && html`<button type="button" class="chip" onClick=${() => (week ? setTill({ ...till, mins: Math.min(till.mins, fix.shorter) }) : setDrafts(drafts.map((d) => ({ ...d, mins: Math.min(d.mins, fix.shorter) }))))}>خلّ المحاضرة ${duration(fix.shorter)}</button>`}</div>`;
+  return html`<${Dialog} size="wide" title=${old ? old.name : 'ارسم دربك'} sub=${demo ? 'مواد المثال تنمسح أول ما تعتمد موادك' : week ? 'اكتب موادك وكم محاضرة من كل وحدة، وأوزّعها لك على أيامك' : !old ? 'أوزّع محاضراتها على أيامك بأخف شكل. موعد الاختبار اختياري' : drafts[0].next ? `${old.exam === today ? 'اختبارها اليوم' : 'عبرت بوابتها'}. كمّلها على راحتك، أو حدّد اختبارها الجاي` : null} onClose=${app.close}
+    foot=${html`${days && html`<p class=${`foot-say ${foot[0]}`}><b>${foot[1]}</b> ${foot[2]}</p>`}<${Btn} kind="go lg" icon=${old ? 'check' : 'route'} onClick=${save}>${old ? 'احفظ ووزّع' : week ? 'وزّعها لي' : 'اعتمد الدرب'}</${Btn}>${old && html`<${Btn} kind="danger" icon="trash-2" onClick=${() => { const c = A.dropSubject(book, old.id); const r = A.replan(book, today, minute, { also: c }); app.run(r.changes, { label: `حذف ${old.name}`, text: `حذفت ${old.name} ومحاضراتها` }); app.close(); }}>احذف المادة</${Btn}>`}`}>
     <div class="builder"><div class="build-form">
-      ${!old && html`<div class="paste">${paste === null ? html`<div class="acts"><${Btn} kind="soft" icon="copy" onClick=${() => setPaste('')}>عندي جدول، بألصقه</${Btn}>${eye && html`<${Btn} kind="soft" icon="image" disabled=${reading} onClick=${() => photo.current.click()}>${reading ? 'أقرأ الصورة' : 'صورة الجدول'}</${Btn}><input ref=${photo} type="file" accept="image/*" class="sr" tabindex="-1" aria-label="صورة الجدول" onChange=${look} />`}</div>${eye && html`<small class="muted">Claude يقرأ الصورة ويعبّي المواد، وأنت تراجعها. تُحسب من استخدامك.</small>`}${trouble && html`<p class="err" role="alert">${trouble}</p>`}` : html`<${Field} id="paste" label="الصق موادك" hint="كل مادة بسطر: الكيمياء 14 محاضرة. وإذا لها اختبار اكتب تاريخه: الإحصاء 10/1 12 محاضرة"><textarea id="paste" rows="4" value=${paste} onInput=${(e) => setPaste(e.target.value)}></textarea></${Field}>
-        <div class="acts"><${Btn} kind="pri" disabled=${!A.parseSchedule(paste, today).length} onClick=${() => { const got = A.parseSchedule(paste, today, M.subjectsOf(book).length); merge(got); }}>${A.parseSchedule(paste, today).length ? `أضف ${A.parseSchedule(paste, today).length} مواد` : 'أضفها'}</${Btn}><${Btn} kind="quiet" onClick=${() => setPaste(null)}>رجوع</${Btn}></div>`}</div>`}
-      ${drafts.map((d, i) => html`<${Draft} key=${d.key} d=${d} today=${today} only=${drafts.length === 1} wrong=${tried && problems[i]} ends=${res && !problems[i] && !A.isDated(d) ? M.lastDay(res.book, d.id || `s${d.key}`) : ''} set=${(n) => setDrafts((l) => l.map((x) => (x.key === d.key ? n : x)))} drop=${() => setDrafts((l) => l.filter((x) => x.key !== d.key))} />`)}
-      ${!old && html`<${Btn} kind="soft wide" icon="plus" onClick=${() => setDrafts([...drafts, A.blankDraft(M.subjectsOf(book).length + drafts.length)])}>مادة ثانية</${Btn}>`}
+      ${!old && html`<${Segment} label="وش أوزّع لك؟" value=${mode} set=${turn} options=${[['week', 'هالأسبوع'], ['whole', 'مادة كاملة أو اختبار']]} />`}
+      ${week && html`<div class="week-lines"><div class="week-cap" aria-hidden="true"><span>المادة</span><span>${drafts.some((d) => d.id) ? 'محاضرات جديدة' : 'كم محاضرة؟'}</span></div>${drafts.map((d) => { const i = rows.indexOf(d); const m = made[i];
+          return html`<${WeekLine} key=${d.key} d=${d} only=${drafts.length === 1} next=${nextRow} set=${(n) => setDrafts((l) => l.map((x) => (x.key === d.key ? n : x)))} drop=${() => setDrafts((l) => l.filter((x) => x.key !== d.key))}
+            wrong=${tried && (i >= 0 ? problems[i] : !rows.length && d === drafts[0] && (d.id ? 'زد عدد المحاضرات الجديدة، أو أضف مادة ثانية.' : 'اكتب اسم المادة.'))}
+            hint=${m && m.id && !d.id && !problems[i] ? `${m.name} عندك من قبل. ${m.how === 'exam' ? 'أضيفها لها، وأوزّعها قبل اختبارها.' : m.how === 'free' ? 'أضيفها في آخرها، وتمشي على راحتك.' : 'أضيفها لها.'}` : ''} />`; })}</div>
+        <${Btn} kind="soft wide" icon="plus" onClick=${addRow}>مادة ثانية</${Btn}>
+        <div class="draft-grid week-set"><${Until} id="w-by" value=${till.by} set=${(by) => setTill({ ...till, by })} today=${today} /><div class="field"><span class="lbl">وقت المحاضرة</span><${Stepper} label="دقائق المحاضرة" value=${till.mins} set=${(mins) => setTill({ ...till, mins })} min=${5} max=${600} step=${5} unit="د" /></div></div>`}
+      ${!old && html`<div class="paste">${paste === null ? html`<div class="acts"><${Btn} kind="soft" icon="copy" onClick=${() => setPaste('')}>عندي جدول، بألصقه</${Btn}>${eye && html`<${Btn} kind="soft" icon="image" disabled=${reading} onClick=${() => photo.current.click()}>${reading ? 'أقرأ الصورة' : 'صورة الجدول'}</${Btn}><input ref=${photo} type="file" accept="image/*" class="sr" tabindex="-1" aria-label="صورة الجدول" onChange=${look} />`}</div>${eye && html`<small class="muted">Claude يقرأ الصورة ويعبّي المواد، وأنت تراجعها. تُحسب من استخدامك.</small>`}${trouble && html`<p class="err" role="alert">${trouble}</p>`}` : html`<${Field} id="paste" label="الصق موادك" hint=${week ? 'كل مادة بسطر مع عدد محاضراتها: التشريح 4' : 'كل مادة بسطر: الكيمياء 14 محاضرة. وإذا لها اختبار اكتب تاريخه: الإحصاء 10/1 12 محاضرة'}><textarea id="paste" rows="4" value=${paste} onInput=${(e) => setPaste(e.target.value)}></textarea></${Field}>
+        <div class="acts"><${Btn} kind="pri" disabled=${!pasted.length} onClick=${() => merge(pasted)}>${pasted.length ? `أضف ${subjectsCount(pasted.length)}` : 'أضفها'}</${Btn}><${Btn} kind="quiet" onClick=${() => setPaste(null)}>رجوع</${Btn}></div>`}</div>`}
+      ${!week && drafts.map((d, i) => html`<${Draft} key=${d.key} d=${d} today=${today} only=${drafts.length === 1} wrong=${tried && problems[i]} ends=${res && !problems[i] && !A.isDated(d) ? M.lastDay(res.book, d.id || `s${d.key}`) : ''} set=${(n) => setDrafts((l) => l.map((x) => (x.key === d.key ? n : x)))} drop=${() => setDrafts((l) => l.filter((x) => x.key !== d.key))} />`)}
+      ${!old && !week && html`<${Btn} kind="soft wide" icon="plus" onClick=${() => setDrafts([...drafts, A.blankDraft(A.freshTone(book, drafts))])}>مادة ثانية</${Btn}>`}
       <button type="button" class="more" aria-expanded=${showCap} onClick=${() => setShowCap(!showCap)}><${Icon} name="chevron-down" size=${18} />أيامي وطاقتي: ${capWords(p)}</button>
       ${showCap && html`<${CapEditor} cap=${p.cap} off=${p.off} set=${setPrefs} idp="b" />`}
     </div>
-    <div class="build-view" aria-live="polite">${res ? html`<${Verdict} res=${res} today=${today} extra=${more} /><${LoadBars} days=${days} today=${today} tall=${170} /><p class="muted">الرقم على كل عمود عدد محاضراته، والخط المنقّط طاقتك.</p>`
-      : html`<div class="build-wait"><${Hoopoe} size=${110} /><p>اكتب اسم المادة وعدد محاضراتها، ويطلع لك التوزيع هنا مباشرة.</p></div>`}</div></div>
+    <div class="build-view" aria-live=${week ? 'off' : 'polite'}>${res ? html`<${Verdict} res=${res} today=${today} extra=${more} />${week ? html`<${WeekPlan} book=${res.book} today=${today} until=${till.by} />
+        ${late.length > 0 && html`<div class="over-say"><p>أيامك ما تكفيها كلها: ${lectures(new Set(late.map((t) => t.lec)).size)} تكمل بعد ${relDay(till.by, today)}.</p><div class="chips"><button type="button" class="chip" onClick=${() => setTill({ ...till, by: lateEnd })}>مدّدها إلى ${relDay(lateEnd, today)}</button></div></div>`}`
+        : html`<${LoadBars} days=${days} today=${today} tall=${170} /><p class="muted">الرقم على كل عمود عدد محاضراته، والخط المنقّط طاقتك.</p>`}`
+      : html`<div class="build-wait"><${Hoopoe} size=${110} /><p>${week ? 'اكتب أول مادة، ويطلع لك توزيع أيامك هنا مباشرة.' : 'اكتب اسم المادة وعدد محاضراتها، ويطلع لك التوزيع هنا مباشرة.'}</p></div>`}</div></div>
   </${Dialog}>`;
 }
 
@@ -278,7 +351,7 @@ function Subject({ id, at = null }) {
   const Row = (l) => html`<li key=${l.key} id=${`l-${l.key}`} class=${`station t${s.tone} ${l.done ? 'done' : ''}`}>
     <button type="button" class="stone" aria-pressed=${l.done} aria-label=${`${l.done ? 'ألغِ إنجاز' : 'خلصت'} المحاضرة ${l.n + 1}${l.title ? `: ${l.title}` : ''}`} onClick=${() => app.tickLecture(l)}>${l.done ? html`<${Icon} name="check" size=${20} />` : html`<b>${l.n + 1}</b>`}</button>
     <button type="button" class="station-main" onClick=${() => app.open('task', { id: (l.parts.find((t) => !t.done) || l.parts[0]).id }, ['subject', { id, at: l.key }])}><strong>${l.title || `المحاضرة\u00a0${l.n + 1}`}</strong><span class="meta"><span class=${!l.done && l.parts.some((t) => !t.done && t.date < today) ? 'was' : ''}>${when(l)}</span><span>${duration(M.lengthOf(l))}</span>${M.filesOf(book, l.key).length > 0 && html`<${Icon} name="paperclip" size=${15} />`}</span></button></li>`;
-  return html`<${Dialog} title=${s.name} sub=${s.exam ? `الاختبار ${longDate(s.exam)}${s.exam > today ? `، بعد ${daysCount(diff(today, s.exam))}` : ''}` : ends ? `على راحتك، وتخلّصها ${relDay(ends, today)}` : lecs.length ? 'خلّصتها كلها' : null} onClose=${app.close}
+  return html`<${Dialog} title=${s.name} sub=${s.exam ? `الاختبار ${longDate(s.exam)}${s.exam > today ? `، بعد ${daysCount(diff(today, s.exam))}` : ''}` : ends ? `${A.manner(s, today)}، وتخلّصها ${relDay(ends, today)}` : lecs.length ? 'خلّصتها كلها' : null} onClose=${app.close}
     foot=${names !== null ? html`<${Btn} kind="go lg" icon="check" onClick=${rename}>احفظ الأسماء</${Btn}><${Btn} kind="soft lg" onClick=${() => setNames(null)}>رجوع</${Btn}>`
       : html`${first && html`<${Btn} kind="go lg" icon="play" onClick=${() => { app.start('focus', first); app.close(); app.go('today'); }}>ابدأ ${A.titleOf(book, first)}</${Btn}>`}<${Btn} kind="soft lg" icon="sliders-horizontal" onClick=${() => app.open('builder', { edit: id }, ['subject', { id }])}>عدّل المادة</${Btn}>`}>
     ${names !== null ? html`<${Field} id="l-names" label="أسماء المحاضرات بالترتيب" hint="كل محاضرة بسطر. السطر الزايد يصير محاضرة جديدة. لو مدتها مختلفة اكتبها بعد خط: القلب | 60"><textarea id="l-names" class="names" rows=${Math.min(16, Math.max(8, lecs.length + 1))} value=${names} onInput=${(e) => setNames(e.target.value)}></textarea></${Field}>

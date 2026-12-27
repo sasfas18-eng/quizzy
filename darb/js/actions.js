@@ -2,6 +2,7 @@
 import { DAYS, add, by, clock, dayMonth, dayName, daysCount, diff, dow, duration, hourWords, lectures, plainSpaces, relDay, tasksCount, valid, westernDigits } from './dates.js';
 import { prayerWalls } from './prayers.js';
 import { PACE, capacityOf, cushions, makePlan, safeStart, state, stateOf } from './planner.js';
+import { isExample } from './example.js';
 import * as M from './model.js';
 
 export const subjectOf = (book, id) => { const s = book.subjects[id]; return s && !s.x ? s : null; };
@@ -69,7 +70,8 @@ function withMore(book, id, out, lines, today, now) {
   const more = lines.filter((x) => x.trim()); const s = book.subjects[id];
   if (!more.length || !s || (s.exam && s.exam <= today)) return out;
   const named = M.withChanges(book, out); const byId = new Map(out.map((c) => [`${c[0]}/${c[1].id}`, c]));
-  for (const c of draftChanges(named, { ...draftOf(named, s, today), titles: more.join('\n') }, today, now)) byId.set(`${c[0]}/${c[1].id}`, c);
+  const d = draftOf(named, s, today); if (d.how === 'week' && d.by < today) d.by = weekEnd(today); // more of what is given a week at a time
+  for (const c of draftChanges(named, { ...d, titles: more.join('\n') }, today, now)) byId.set(`${c[0]}/${c[1].id}`, c);
   return [...byId.values()];
 }
 // What the files chosen for a subject change in it. Each is {title, to}: a lecture's key, 'new' for a lecture of
@@ -147,9 +149,10 @@ export function slide(book, today) {
 }
 
 // ---- subjects -----------------------------------------------------------------------------------
-// `how` is what the student chose: 'exam', 'free' (no exam, at their own pace), or nothing yet: then a date says it.
+// `how` is what the student chose: 'exam', 'week' (these lectures until the day `by`), 'free' (no exam, at their own pace), or
+// nothing yet: then a date says it.
 export const isDated = (d) => (d.how ? d.how === 'exam' : !!d.exam || !!d.next);
-export const blankDraft = (tone = 0) => ({ key: M.uid(), id: null, name: '', tone: tone % M.TONES, how: '', exam: '', examAt: null, rate: PACE, count: 10, mins: 45, titles: '', weekly: false, given: 1, per: 2, dow: 0, before: 0, scope: 'new', again: 20 });
+export const blankDraft = (tone = 0) => ({ key: M.uid(), id: null, name: '', tone: tone % M.TONES, how: '', exam: '', examAt: null, rate: PACE, by: '', count: 10, mins: 45, titles: '', weekly: false, given: 1, per: 2, dow: 0, before: 0, scope: 'new', again: 20 });
 
 // '| 60', a tab, or «60 د» after a title sets that lecture's minutes.
 export function parseTitles(text, fallback) {
@@ -166,7 +169,7 @@ export function draftOf(book, s, today = '') {
   const lecs = M.lecturesOf(book, s.id); const all = M.lecturesOf(book, s.id, true);
   const usual = lecs.find((l) => !l.done) || all[all.length - 1];
   const mins = usual ? M.lengthOf(usual) : 45;
-  const d = { ...blankDraft(s.tone), key: s.id, id: s.id, name: s.name, exam: s.exam, wasExam: s.exam, examAt: s.examAt, rate: s.rate || PACE, mins, wasMins: mins };
+  const d = { ...blankDraft(s.tone), key: s.id, id: s.id, name: s.name, how: M.byWeek(s) ? 'week' : '', exam: s.exam, wasExam: s.exam, examAt: s.examAt, rate: s.rate || PACE, by: s.by || '', mins, wasMins: mins };
   if (today && s.exam && s.exam <= today) {
     // Lectures given since that exam are for the next one already.
     const old = all.filter((l) => !isBeyond(s, l)); const ahead = all.length - old.length;
@@ -195,10 +198,11 @@ export function draftProblem(d, today) {
 }
 
 // Subjects pasted as text, one a line: a name, and in any order what is known of its exam's date and time, its lectures
-// and their minutes. Where some lines say more than a name, those with a name alone are headings.
+// and their minutes. Where some lines say more than a name, those with a name alone are headings. For a week a number at the end
+// is that of its lectures, and only a line that ends with a colon is a heading.
 const MONTH_WORDS = [['يناير', 'jan'], ['فبراير', 'feb'], ['مارس', 'mar'], ['ابريل', 'apr'], ['مايو', 'may'], ['يونيو', 'jun'], ['يوليو', 'jul'], ['اغسطس', 'aug'], ['سبتمبر', 'sep'], ['اكتوبر', 'oct'], ['نوفمبر', 'nov'], ['ديسمبر', 'dec']];
 const pad = (n) => String(n).padStart(2, '0');
-export function parseSchedule(text, today, tone = 0) {
+export function parseSchedule(text, today, tone = 0, week = false) {
   const out = [];
   for (const raw of String(text || '').split(/\r?\n/)) {
     let line = westernDigits(raw).replace(/[إأآ](?=بريل|غسطس|كتوبر)/g, 'ا').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim();
@@ -217,11 +221,12 @@ export function parseSchedule(text, today, tone = 0) {
     const time = take(/(\d{1,2}):(\d{2})\s*(ص|صباحا|صباحًا|م|مساء|مساءً|am|pm)?(?![\u0600-\u06ffa-z])/i);
     const lecs = take(/(\d{1,3})\s*(?:محاضرات|محاضرة|محاضره|lectures?|lecs?)/i);
     const mins = take(/(\d{1,3})\s*(?:دقيقة|دقيقه|دقائق|د|minutes?|mins?)(?![\u0600-\u06ffa-z])/i);
+    const last = week && !lecs && take(/(?:^|\s)[x×]?\s*(\d{1,2})\s*$/i); if (week && /[:：]\s*$/.test(line)) continue;
     const name = M.clean(line.replace(/(?:^|\s)(?:يوم\s+)?(?:الأحد|الاحد|الاثنين|الإثنين|الثلاثاء|الأربعاء|الاربعاء|الخميس|الجمعة|السبت)(?=\s|$|[،,|\-–:])/g, ' ').replace(/(?:^|\s)(?:اختبار|الساعة|بتاريخ|تاريخ)(?=\s|$)/g, ' ').replace(/[|\t،,;:()\-–—]+/g, ' '), 80);
     if (!name) continue;
-    let at = null; const bare = !exam && !lecs;
+    let at = null; const bare = !week && !exam && !lecs; const n = lecs || last;
     if (time) { let h = +time[1]; const pm = /^(م|مساء|pm)/i.test(time[3] || ''); if (pm && h < 12) h += 12; if (!pm && time[3] && h === 12) h = 0; if (h < 24 && +time[2] < 60) at = h * 60 + +time[2]; }
-    out.push([bare, { name, exam, examAt: at, count: lecs ? Math.max(1, +lecs[1]) : 10, mins: mins ? Math.max(5, +mins[1]) : 45 }]);
+    out.push([bare, { name, exam, examAt: at, count: n ? Math.max(1, +n[1]) : week ? WEEK_COUNT : 10, mins: mins ? Math.max(5, +mins[1]) : 45 }]);
   }
   const heads = out.some(([bare]) => !bare);
   return out.filter(([bare]) => !(bare && heads)).map(([, d], i) => ({ ...blankDraft(tone + i), ...d }));
@@ -233,7 +238,7 @@ export function draftChanges(book, d, today, now = Date.now()) {
   const old = d.id ? book.subjects[d.id] : null;
   const subject = { ...(old || { made: now, buffer: null, final: null, kindOf: '', gone: 0 }), id, x: 0, name: M.clean(d.name, 80), tone: d.tone };
   const dated = isDated(d); if (d.next && dated && !d.exam) return [['subjects', subject]];
-  Object.assign(subject, { exam: dated ? d.exam : '', examAt: dated ? d.examAt : null, rate: d.rate || PACE }, d.next ? { since: old.exam, setAt: now } : {});
+  Object.assign(subject, { exam: dated ? d.exam : '', examAt: dated ? d.examAt : null, rate: d.rate || PACE, by: d.how === 'week' ? d.by : '' }, d.next ? { since: old.exam, setAt: now } : {});
   const tasks = new Map(); const put = (t) => tasks.set(t.id, t);
   const titles = parseTitles(d.titles, d.mins);
   const all = M.lecturesOf(book, id, true); // `have` are those for the exam being set
@@ -278,6 +283,60 @@ export function dropSubject(book, id) {
   return s ? [['subjects', { ...s, x: 1 }], ...M.tasksOf(book).filter((t) => t.subj === id && t.kind !== 'own').map((t) => ['tasks', { ...t, x: 1 }]), ...M.live(book.cards).filter((c) => c.subj === id).map((c) => ['cards', { ...c, subj: '' }])] : [];
 }
 
+// ---- «هالأسبوع»: a few subjects, how many lectures of each, and the days they are for ---------------
+export const WEEK_COUNT = 3; // lectures, until the student says
+// The day the week ends for whoever plans it today: its Saturday, or a week from now once less than four days of it are left.
+export const weekEnd = (today) => add(today, dow(today) < 4 ? 6 - dow(today) : 6);
+const plainName = (s) => M.clean(s, 80).toLowerCase().replace(/[\u064b-\u0652\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+export const sameName = (a, b) => !!plainName(a) && plainName(a) === plainName(b);
+const own = (book) => M.subjectsOf(book).filter((s) => !isExample(s.id));
+// Whoever has nothing yet, or gave a week before, is asked for a week first; whoever has only whole subjects for one of those.
+export const plansWeeks = (book) => { const l = own(book); return !l.length || l.some(M.byWeek); };
+const blankRow = (tone) => ({ ...blankDraft(tone), how: 'week', count: WEEK_COUNT });
+// The first colour that no subject and none of these drafts has. When all are taken they begin again.
+export function freshTone(book, drafts = []) {
+  const used = [...M.subjectsOf(book), ...drafts].map((x) => x.tone); for (let i = 0; i < M.TONES; i++) if (!used.includes(i)) return i;
+  return used.length % M.TONES;
+}
+export const inFreshTones = (book, drafts, got) => got.reduce((out, g) => [...out, { ...g, tone: freshTone(book, [...drafts, ...out]) }], []);
+// The rows of the week: the subjects that were given a week before, with nothing new yet, then what the student has typed.
+export function weekRows(book, typed = []) {
+  const old = own(book).filter(M.byWeek).map((s) => {
+    const { count = 0, titles = '', files, touched } = typed.find((d) => d.id === s.id) || {};
+    return { ...blankRow(s.tone), key: s.id, id: s.id, name: s.name, left: M.lecturesOf(book, s.id).filter((l) => !l.done).length, count, titles, files, touched };
+  });
+  const rows = [...old, ...typed.filter((d) => !d.id)];
+  while (!old.length && rows.length < 3) rows.push(anotherRow(book, rows));
+  return rows;
+}
+export const anotherRow = (book, rows) => blankRow(freshTone(book, rows));
+// A row left empty is no subject, nor is there anything to do for one that has nothing new and nothing left.
+export const isTyped = (r) => (r.id ? r.count > 0 : !!r.name.trim() || !!r.touched) || !!r.titles.trim() || !!r.files?.length;
+export const isWritten = (r) => isTyped(r) || r.left > 0;
+// What was pasted, or read from a photo, goes to the row of its subject, or to a new one.
+export function fillRows(book, rows, got) {
+  const out = rows.filter((r) => r.id || isTyped(r));
+  for (const g of got) {
+    const i = out.findIndex((r) => sameName(r.name, g.name)); const more = { count: g.count, titles: g.titles, touched: true };
+    if (i < 0) out.push({ ...g, how: 'week', touched: true, tone: freshTone(book, out) }); else out[i] = { ...out[i], ...more };
+  }
+  return out;
+}
+// What a row becomes: a new subject, or more lectures of one the student has. Before an exam they are laid as the others are, and
+// a whole subject that is under way keeps its pace.
+export function weekDraft(book, r, { by: until, mins }, today) {
+  const s = r.id ? subjectOf(book, r.id) : own(book).find((x) => sameName(x.name, r.name));
+  if (!s) return { ...r, how: 'week', by: until, mins };
+  const d = draftOf(book, s, today); const how = s.exam > today ? 'exam' : M.isFree(s) && !s.by && d.count > d.done ? 'free' : 'week';
+  return { ...d, key: r.key, tone: r.id ? r.tone : d.tone, how, by: until, count: (d.next ? 0 : d.count) + r.count, titles: r.titles, files: r.files, mins, wasMins: mins };
+}
+// The day for what is added now: the end of the week that is under way, while two days or more of it are to come.
+export const nextEnd = (book, today) => { const by = own(book).filter((s) => M.byWeek(s) && M.lecturesOf(book, s.id).some((l) => !l.done)).reduce((m, s) => (s.by > m ? s.by : m), ''); return by && diff(today, by) > 1 ? by : weekEnd(today); };
+// How long the lectures of the student's weeks are: as they were the last time.
+export const usualMins = (book) => { const [s] = own(book).filter(M.byWeek).sort((a, b) => b.made - a.made); return s ? draftOf(book, s).mins : 45; };
+// How the lectures of a subject without an exam go, in words.
+export const manner = (s, today) => (!(s.by >= today) ? 'على راحتك' : diff(today, s.by) < 8 ? 'هالأسبوع' : `إلى ${relDay(s.by, today)}`);
+
 // ---- cards ----------------------------------------------------------------------------------------
 // One card a line: «question | answer», a tab, «::», or a question mark followed by a dash.
 export function parseCards(text) {
@@ -302,9 +361,14 @@ export function replan(book, today, minute, { keep = true, also = [], prefs = nu
   if (prefs) base = { ...base, prefs: M.cleanPrefs({ ...base.prefs, ...prefs }) };
   const input = M.plannerInput(base, today, minute);
   // A lecture that did not exist a moment ago has no day to stay close to. Nor has one whose subject was just given an exam
-  // or relieved of it, or goes at another pace. And where time has opened up, those that were waiting for it are laid anew.
-  const more = opened(book, base, today) || also.some(([k, r]) => k === 'subjects' && r.x); const paces = new Map(input.free.map((s) => [s.id, s.rate]));
-  const anew = (id) => { const s = book.subjects[M.real(id)]; const rate = paces.get(id); return id === fresh || !s || s.x || (rate ? more || !!s.exam || rate !== (s.rate || PACE) : !s.exam); };
+  // or relieved of it, or goes at another pace; or, in a week, has more lectures than it had. And where time has opened up, those
+  // that were waiting for it are laid anew.
+  const more = opened(book, base, today) || also.some(([k, r]) => k === 'subjects' && r.x);
+  const goes = new Map(input.free.map((s) => [s.id, s])); const grown = new Set(input.units.filter((u) => !book.tasks[u.id] || book.tasks[u.id].x).map((u) => u.subj));
+  const anew = (id) => {
+    const s = book.subjects[M.real(id)]; const is = goes.get(id); if (id === fresh || !s || s.x) return true; if (!is) return !s.exam;
+    const was = M.paceOf(s, today); return more || !!s.exam || is.rate !== was.rate || is.by !== was.by || (!!is.by && grown.has(id));
+  };
   for (const u of input.units) if (!book.tasks[u.id] || book.tasks[u.id].x || anew(u.subj)) u.day = undefined;
   const plan = makePlan({ ...input, keep });
   const moves = M.planChanges(base, plan, today);
@@ -438,7 +502,7 @@ function news(book, today, o) {
   const names = (l) => l.map((s) => s.name).join(' و');
 
   if (!planned.length && !M.tasksOf(book).length) {
-    return { id: 'hello', mood: 'calm', title: 'وش بتنجز اليوم؟', text: 'أضف مهمة وخلّصها، أو أضف مادة وأوزّع محاضراتها على أيامك. ما يحتاج موعد اختبار.', act: ['task', 'أضف مهمة'], also: ['build', 'أضف مادة'] };
+    return { id: 'hello', mood: 'calm', title: 'وش بتنجز اليوم؟', text: 'أضف مهمة وخلّصها، أو حط مواد هالأسبوع وأوزّع محاضراتها على أيامك. ما يحتاج موعد اختبار.', act: ['task', 'أضف مهمة'], also: ['build', 'أضف مادة'] };
   }
   const lost = o.next.plan.unplaced.filter((u) => { const s = subjectOf(book, u.subj); return s && s.exam > today; });
   if (lost.length) {
@@ -471,7 +535,11 @@ function news(book, today, o) {
   if (o.late.length) return { id: 'left', mood: 'calm', title: `باقي لك ${tasksCount(o.late.length)} من ${o.late.every((t) => t.date === add(today, -1)) ? 'أمس' : 'قبل'}`, text: 'أنقلها لليوم وتكمل من هنا.', act: ['catch', 'انقلها لليوم'] };
   const said = lead(book, today); const good = said ? `وضعك كويس، ${said}` : '';
   const next = nextAhead(book, today); const more = next ? ['ahead', 'استبق بمحطة'] : null;
+  // Whoever gives a week at a time is asked for the next one when this one is done, or its days are over.
+  const weeks = subjects.filter(M.byWeek); const fresh = weeks.length ? ['build', 'محاضرات هالأسبوع'] : null; const over = weeks.length && weeks.every((s) => s.by < today);
+  const allDone = weeks.length && !o.input.units.length && !planned.some((s) => s.exam > today);
   if (todayTasks.length && !open.length) {
+    if (allDone) return { id: 'done', mood: 'done', title: over ? 'خلّصت كل المحاضرات' : 'خلّصت محاضرات هالأسبوع', text: `${good || 'وضعك كويس'}. ارتاح، ومتى ما نزلت لك محاضرات جديدة حطها وأوزّعها لك.`, act: fresh };
     const t = o.week[1];
     return { id: 'done', mood: 'done', title: 'خلّصت محطات اليوم', text: `${good || 'وضعك كويس'}. ${t && t.open ? `بكرة ${loads(t)}. ارتاح، أو استبق بمحطة منها الآن.` : 'ارتاح، بكرة فاضي.'}`, act: more };
   }
@@ -482,13 +550,14 @@ function news(book, today, o) {
     const left = planned.filter((s) => s.exam > today); const studied = M.tasksOf(book).some((t) => t.kind === 'lec');
     if (left.length) return { id: 'ready', mood: 'done', title: 'خلّصت كل المحاضرات', text: `باقي على اختبار ${left[0].name} ${daysCount(diff(today, left[0].exam))}. ثبّتها بالبطاقات والمراجعات.`, act: ['cards', 'راجع بالبطاقات'] };
     if (open.length) return { id: 'free', mood: 'calm', title: good || `عندك اليوم ${tasksCount(open.length)}`, text: `${good ? `باقي لك اليوم ${tasksCount(open.length)}. ` : ''}${open.length > 1 ? 'خلّصها وحدة وحدة' : 'خلّصها وارتاح'}، وأي شي تخلّصه قبل يومه تسبق به.`, act: null };
+    if (allDone) return { id: 'free', mood: 'done', title: over ? 'خلّصت كل المحاضرات' : 'خلّصت محاضرات هالأسبوع', text: 'وضعك كويس وما باقي عليك شي. إذا نزلت لك محاضرات جديدة حطها وأوزّعها لك.', act: fresh, also: ['task', 'أضف مهمة'] };
     return { id: 'free', mood: 'done', title: studied ? 'خلّصت كل المحاضرات' : 'ما عندك شي اليوم', text: studied ? 'وضعك كويس وما باقي عليك شي. أضف مهمة أو مادة متى ما بغيت.' : 'أضف مهمة إذا بغيت تنجز شي، أو ارتاح.', act: ['task', 'أضف مهمة'], also: ['build', 'أضف مادة'] };
   }
   const slack = !w || w.days === Infinity ? '' : w.days >= 1 ? ` لو تأخرت، آخر يوم آمن تكمل فيه ${relDay(w.date, today)}.` : ' لا تأجّل اليوم: تأجيله يسوي لك زنقة.';
   if (top && state(top.ratio) === 'full') return { id: 'full', mood: 'full', title: 'دربك مضغوط بس يمشي', text: `${good ? `${good}. ` : ''}${heaviest}${slack}` };
   // Without an exam ahead, what is worth knowing is when the lectures end.
   const end = planned.some((s) => s.exam > today) ? '' : M.lastDay(book); const ends = end ? ` على هالمشي تخلّص محاضراتك ${relDay(end, today)}.` : '';
-  return { id: 'calm', mood: 'calm', title: good || 'دربك سالك', text: `${(end && now) || heaviest}${slack}${ends}`.trim(), act: todayTasks.length ? null : more };
+  return { id: 'calm', mood: 'calm', title: good || 'دربك سالك', text: `${(end && now) || heaviest}${slack}${ends}`.trim(), act: over ? fresh : todayTasks.length ? null : more };
 }
 
 // ---- calendar export ----------------------------------------------------------------------------

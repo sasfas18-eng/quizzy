@@ -4,7 +4,7 @@ import { Btn, Empty, Icon, LoadBars, STATE_WORD, Tag, Woven, capWords, loadWords
 import { Gate, Hoopoe, Oasis, Rover } from './art.js';
 import { SLEEP, SMALL_LIFE, calmMotion, fan, fly, nod, skip, still, useLife } from './motion.js';
 import { dayMonth, daysCount, diff, duration, hourWords, lectures, longDate, relDay, tasksCount } from './dates.js';
-import { lead, partOf, reviewed, stateOf, subjectOf, titleOf } from './actions.js';
+import { lead, manner, partOf, reviewed, stateOf, subjectOf, titleOf } from './actions.js';
 import { lastDay, subjectProgress, subjectsOf, tasksOf, tasksOn } from './model.js';
 
 const BEND = [30, 58]; // where the track crosses from one day to the next
@@ -90,13 +90,13 @@ export function Path() {
   const goTo = (date) => { pick(date); if (diff(today, date) >= shown.length) setMore(true); setTimeout(() => document.getElementById(`d-${date}`)?.scrollIntoView({ behavior: calmMotion() ? 'auto' : 'smooth', block: 'center' }), 30); };
 
   if (!subjects.length && !todo) {
-    return html`<div class="page-head"><h1>الدرب</h1></div><${Empty} art=${html`<${Hoopoe} size=${132} />`} level="h2" title="ما فيه درب للحين" act=${html`<div class="acts"><${Btn} kind="go lg" icon="route" onClick=${() => app.open('builder')}>أضف مادة</${Btn}></div>`}>اكتب اسم المادة وعدد محاضراتها، وأوزّعها على أيامك بحيث ما يصير فيه يوم زنقة. موعد الاختبار اختياري.</${Empty}>`;
+    return html`<div class="page-head"><h1>الدرب</h1></div><${Empty} art=${html`<${Hoopoe} size=${132} />`} level="h2" title="ما فيه درب للحين" act=${html`<div class="acts"><${Btn} kind="go lg" icon="route" onClick=${() => app.open('builder')}>أضف مادة</${Btn}></div>`}>اكتب مواد هالأسبوع وكم محاضرة من كل وحدة، وأوزّعها على أيامك بحيث ما يصير فيه يوم زنقة. موعد الاختبار اختياري.</${Empty}>`;
   }
   const where = ahead.length ? `${daysCount(diff(today, ahead[ahead.length - 1].s.exam))} إلى آخر بوابة` : free.length ? `على هالمشي تخلّص محاضراتك ${relDay(lastDay(book), today)}` : todo ? `عندك ${tasksCount(todo)}` : 'خلّصت كل اللي عليك';
   const card = ({ s, p }) => {
     const r = room.get(s.id); const n = s.exam ? diff(today, s.exam) : 0; const good = lead(book, today, s.id);
     return html`<li key=${s.id} class=${`subject t${s.tone}`}><button type="button" onClick=${() => app.open('subject', { id: s.id })}>
-        <span class="subj-top">${s.exam ? html`<${Gate} size=${46} open=${n === 0} />` : html`<${Oasis} size=${46} />`}<span><strong>${s.name}</strong><small>${s.exam ? longDate(s.exam) : 'على راحتك'}</small></span>${s.exam && html`<b>${n === 0 ? 'اليوم' : daysCount(n)}</b>`}</span>
+        <span class="subj-top">${s.exam ? html`<${Gate} size=${46} open=${n === 0} />` : html`<${Oasis} size=${46} />`}<span><strong>${s.name}</strong><small>${s.exam ? longDate(s.exam) : manner(s, today)}</small></span>${s.exam && html`<b>${n === 0 ? 'اليوم' : daysCount(n)}</b>`}</span>
         <${Woven} value=${p.done} max=${p.total} label=${`إنجاز ${s.name}`} />
         <span class="subj-foot"><span>${p.done} من ${lectures(p.total)}</span>${r && r.free < 0 ? html`<span class="bad">ناقصك ${duration(-r.free)}</span>` : good ? html`<span class="good">${good}</span>` : r ? html`<span>فراغك قبله ${duration(r.free)}</span>` : !s.exam && html`<span>تخلّصها ${relDay(lastDay(book, s.id), today)}</span>`}</span></button></li>`;
   };
@@ -108,6 +108,6 @@ export function Path() {
       <${LoadBars} days=${days.slice(0, end)} today=${today} picked=${picked} pick=${goTo} /></section>
     <div class="road-box"><ol class="road" ref=${list}>${shown.map((d, i) => html`<${Day} key=${d.date} d=${d} i=${i} last=${i === shown.length - 1} />`)}</ol><${Scout} days=${days} wish=${picked} /></div>
     ${shown.length < end && html`<div class="acts center"><${Btn} kind="soft" icon="chevron-down" onClick=${() => setMore(true)}>كمّل الدرب (${daysCount(end - shown.length)})</${Btn}></div>`}
-    ${over.length > 0 && html`<section class="passed"><h2>${over.every(({ s }) => s.exam) ? 'بوابات عبرتها' : 'مواد خلّصتها'}</h2><ul>${over.map((x) => (x.s.exam ? Row(x, longDate(x.s.exam), () => app.open('builder', { edit: x.s.id })) : Row(x, 'على راحتك', () => app.open('subject', { id: x.s.id }))))}</ul></section>`}
+    ${over.length > 0 && html`<section class="passed"><h2>${over.every(({ s }) => s.exam) ? 'بوابات عبرتها' : 'مواد خلّصتها'}</h2><ul>${over.map((x) => (x.s.exam ? Row(x, longDate(x.s.exam), () => app.open('builder', { edit: x.s.id })) : Row(x, manner(x.s, today), () => app.open('subject', { id: x.s.id }))))}</ul></section>`}
     ${bare.length > 0 && html`<section class="passed"><h2>مواد بدون محاضرات</h2><ul>${bare.map((x) => Row(x, 'أضف محاضراتها', () => app.open('builder', { edit: x.s.id })))}</ul></section>`}`;
 }

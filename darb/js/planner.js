@@ -7,7 +7,8 @@
 //             n = the lecture's place in its subject, o = minutes already covered by earlier parts
 //   ratio     what is on a day / the minutes the student said they have that day. Above LIMIT = a crunch. To fill the
 //             days, today counts with what was done in it. To the student (`weight`) only what is still to be done counts
-//   free      a subject without an exam: {id, rate}. rate = its lectures in every two study days, one of PACES
+//   free      a subject without an exam: {id, rate, by}. rate = its lectures in every two study days, one of PACES; by = the
+//             last day of the week they are for, if they are for one
 import { num, fromNum, dow } from './dates.js';
 
 export const CALM = 0.9; // up to here a day is fine; from here to 1 it is full; above it, full
@@ -19,6 +20,7 @@ export const PACE = 2;
 const EPS = 1e-9;
 const MAX_DAYS = 400;
 const FAR = 6000; // days: further than any subject without an exam can reach
+const WEEKS = 62; // days: the longest «week» there is
 
 export const DEFAULTS = {
   cap: [180, 180, 180, 180, 120, 120, 180], // minutes per weekday, Sunday first
@@ -132,6 +134,46 @@ class Board {
     for (const d of this.days) if (d.load > d.own) r = Math.max(r, ratio(d));
     return r;
   }
+  // The same, of the days that this board itself has put something on.
+  top() { return this.days.reduce((r, d) => (d.load > d.base ? Math.max(r, ratio(d)) : r), 0); }
+  // How often a lecture stands on a day that has one of the same subject already.
+  twice() { return this.groups.reduce((n, g) => n + new Set(g.units.map((u) => u.lec)).size - new Set(g.slots).size, 0); }
+  // Whether these ways together leave the days as light as they are: none above the heaviest of those they touch.
+  light(ways) {
+    const by = new Map(); for (const { shift } of ways) for (let k = 0; k < shift.length; k += 2) by.set(shift[k], (by.get(shift[k]) || 0) + shift[k + 1]);
+    let was = 0; let is = 0; for (const [j, more] of by) { was = Math.max(was, ratio(this.days[j])); is = Math.max(is, ratio(this.days[j], more)); }
+    return is <= was + EPS;
+  }
+  // Each subject evenly over the days, as far as no day is heavier for it: a sitting takes another day, or two of different
+  // subjects change places. Of the groups only those that `may` be moved.
+  mix(may, limit = 200) {
+    let n = 0; const at = this.days.map((d) => (d.cap > 0 ? n++ : n)); // its place among the open days
+    const groups = this.groups.filter(may).map((g) => { const lo = at[Math.min(...g.units.map((u) => u.lo))]; const span = at[Math.max(...g.units.map((u) => u.hi))] - lo + 1; return { g, want: g.units.map((u, k) => lo + (k / g.units.length) * span) }; });
+    const off = (x, i, j) => (at[j] - x.want[i]) ** 2; const DOUBLE = 4; // two of one subject on a day are worth two days' distance
+    const key = (a, b) => a * this.days.length + b;
+    const look = (x) => { // its ways, the best for it first, and each by where it goes from and to
+      const { slots } = x.g; const on = new Map(); for (const j of slots) on.set(j, (on.get(j) || 0) + 1);
+      x.ways = [...on.keys()].flatMap((a) => this.ways(x.g, a).map((w) => {
+        let gain = ((on.get(a) === 1) - !on.has(w.b)) * DOUBLE + off(x, w.to, w.b) - off(x, w.to, slots[w.to]); for (let i = w.from; i !== w.to; i += w.dir) gain += off(x, i, slots[i + w.dir]) - off(x, i, slots[i]);
+        return { w, a, gain };
+      })).sort((p, q) => p.gain - q.gain);
+      x.by = new Map(x.ways.map((p) => [key(p.a, p.w.b), p]));
+    };
+    groups.forEach(look);
+    for (let step = 0; step < limit; step++) {
+      let best = null; let least = -EPS;
+      for (const x of groups) {
+        const others = groups.filter((y) => y !== x && y.ways.length); const most = Math.min(0, ...others.map((y) => y.ways[0].gain));
+        for (const p of x.ways) {
+          if (p.gain >= 0 || p.gain + most >= least) break;
+          if (p.gain < least && this.light([p.w])) { best = [[x, p.w]]; least = p.gain; }
+          for (const y of others) { const q = y.by.get(key(p.w.b, p.a)); if (q && p.gain + q.gain < least && this.light([p.w, q.w])) { best = [[x, p.w], [y, q.w]]; least = p.gain + q.gain; } }
+        }
+      }
+      if (!best) return;
+      for (const [x, w] of best) { this.take(w); look(x); }
+    }
+  }
   // Every way one of group g's sittings can leave day a: it goes to day b, and the lectures between shift by one
   // so that their order holds. Each way is kept with the minutes every day gains or loses, until the group moves.
   ways(g, a) {
@@ -201,8 +243,9 @@ function groupBy(units) {
 }
 
 // Lightest load: the least flexible sitting picks first and takes the lightest day it can use. Among
-// equally light days it takes the one nearest to an even spacing of its subject.
-function layLight(days, units, keep) {
+// equally light days it takes the one nearest to an even spacing of its subject, which `soon` begins at the first day.
+function layLight(days, units, keep, soon = false) {
+  const mid = soon ? 0 : 0.5;
   const groups = [];
   const seats = new Map();
   const order = [];
@@ -212,7 +255,7 @@ function layLight(days, units, keep) {
     seats.set(g, []);
     const lo = Math.min(...list.map((u) => u.lo));
     const hi = Math.max(...list.map((u) => u.hi));
-    list.forEach((u, k) => order.push({ g, u, k, ideal: lo + ((k + 0.5) / list.length) * (hi - lo + 1) - 0.5 }));
+    list.forEach((u, k) => order.push({ g, u, k, ideal: lo + ((k + mid) / list.length) * (hi - lo + 1) - mid }));
   }
   order.sort((a, b) => a.u.hi - b.u.hi || (b.u.hi - b.u.lo < a.u.hi - a.u.lo ? 1 : -1) || b.u.mins - a.u.mins);
   const waiting = [];
@@ -318,11 +361,39 @@ function lay(input, prefs, buffers, finals) {
   return { days: board.days, board, unplaced, held, finals: reviews };
 }
 
+// The lectures the student has for a week: spread until its last day as lightly as can be, all subjects together, on top of what
+// stands there. Each gets its day in `had`. The week takes no more than its days have time for: the last lectures of the longest
+// subjects are the ones that go on after it. One that the student moved past it stays there.
+function layWeek(days, lines, keep) {
+  let last = 0;
+  const units = lines.flatMap((l) => {
+    let hi = l.end; while (hi >= 0 && days[hi].cap <= 0) hi--;
+    last = Math.max(last, hi);
+    return l.units.filter((u) => u.lo <= hi && u.had <= hi).map((u, rank) => { let { lo } = u; while (days[lo].cap <= 0) lo++; return { ...u, lo, hi, rank, of: u, day: u.had >= lo ? u.had : undefined }; });
+  }).sort((a, b) => a.rank - b.rank);
+  const open = days.slice(0, last + 1); const spread = (n, kept) => layLight(open.map((d) => ({ ...d, base: d.load })), units.slice(0, n), kept, true);
+  // As many as the days have time for: nearly always all of them.
+  let room = open.reduce((m, d) => m + Math.max(0, d.cap - d.load), 0); let most = 0;
+  while (most < units.length && (room -= units[most].mins) >= -EPS) most++;
+  let board = null; let n = 0;
+  for (let k = most; n < most; k = (n + most + 1) >> 1) { const b = spread(k, false); b.relax(); if (b.top() <= 1 + EPS) { board = b; n = k; } else most = k - 1; }
+  board?.mix(() => true);
+  // What the student already knows stays as it is, unless the days would be clearly lighter anew, or the subjects clearly better mixed.
+  if (keep && units.slice(0, n).some((u) => u.day !== undefined)) {
+    const good = (b) => b.top() <= Math.min(1, Math.max(EASY, board.top() * 1.05)) + EPS && b.twice() <= board.twice() + 1; const fresh = (g) => g.units.every((u) => u.day === undefined);
+    const same = spread(n, true); same.mix(fresh); if (!good(same)) { same.relax(); same.mix(fresh); }
+    if (good(same)) board = same;
+  }
+  for (const u of units) u.of.had = -1;
+  for (const g of board?.groups || []) g.units.forEach((u, i) => { u.of.had = g.slots[i]; });
+  for (const u of units) if (u.of.had < 0) u.of.lo = u.hi + 1;
+}
+
 // The lectures of subjects that have no exam, laid after everything else has its place. Each subject goes at the pace
 // the student chose for it, into the room that is left on a comfortable day: so they wait while the exams need the time,
 // and no day is ever heavy because of them. A lecture stays on the day it has as long as that day is good, which also
 // keeps what the student gained by working ahead. A day that was missed is not made up for: its lecture moves on, and
-// the ones after it move with it.
+// the ones after it move with it. Those that are for a week (`by`) have their days before the others.
 function layFree(days, input, prefs) {
   const t0 = num(input.today); const fixed = input.fixed || {};
   const week = prefs.cap.filter((c, i) => c > 0 && !prefs.off.includes(i)).sort((a, b) => a - b); const widest = week[week.length - 1] || 0;
@@ -341,11 +412,12 @@ function layFree(days, input, prefs) {
     const gain = (s.rate || PACE) / 2; const most = Math.max(1, gain);
     const mine = (input.learned || []).filter((l) => l.subj === s.id); const before = mine.filter((l) => l.date < input.today).reduce((d, l) => (l.date > d ? l.date : d), '');
     const today = mine.filter((l) => l.date === input.today).length; const waited = before ? t0 - num(before) : Infinity;
-    return { subj: s.id, units, slots: [], gain, credit: Math.min(most, gain * waited) - gain, today, last: -1 };
-  });
+    return { subj: s.id, units, slots: [], gain, credit: Math.min(most, gain * waited) - gain, today, last: -1, end: s.by ? Math.min(WEEKS, num(s.by) - t0) : -1 };
+  }).sort((a, b) => (b.end >= 0) - (a.end >= 0));
   // On a comfortable day; a sitting that no day can hold in comfort takes an empty one.
   const room = (d, mins) => !widest || d.load + mins <= d.cap * CALM + EPS || (mins > widest * CALM && (d.load + mins <= d.cap + EPS || (mins > widest && d.cap === widest && !d.load)));
-  // First the lectures that stay where they are.
+  const soon = lines.filter((l) => l.end >= 0); if (soon.length) { dayAt(Math.max(...soon.map((l) => l.end))); layWeek(days, soon, input.keep); }
+  // First the lectures that have a day.
   for (const l of lines) {
     for (const u of l.units) {
       const d = u.had >= u.lo && u.had < FAR ? dayAt(u.had) : null;
@@ -434,7 +506,7 @@ function layReviews(days, learned, subjects, unitsBySubject, doneReviews, today)
 
 // The whole plan.
 //   subjects  [{id, exam, buffer = 1, final = 60}]      units  what is still to study
-//   free      [{id, rate}] subjects without an exam. They never change the plan of those that have one
+//   free      [{id, rate, by}] subjects without an exam. They never change the plan of those that have one
 //   fixed     {date: minutes} that will not move        did    {date: minutes} already done
 //   left      minutes left today, or null
 //   learned   [{lec, subj, date, mins}] already studied reviewed  Set of 'lec:stage' already reviewed
