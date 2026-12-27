@@ -7,7 +7,7 @@ import * as M from './model.js';
 import { MODES, isOn, leftOf, running } from './timer.js';
 import { helper, readyToSave, saveFile, saved } from './files.js';
 import { bring } from './shelf.js';
-import { linesOf } from './lecfiles.js';
+import { linesOf, mostlyArabic } from './lecfiles.js';
 import { clockFace } from './today.js';
 
 const pagesCount = (n) => count(n, 'صفحة وحدة', 'صفحتين', 'صفحات', 'صفحة');
@@ -57,7 +57,7 @@ function lay(box, inner, file, at, { onPage, onZoom }) {
   // Whole pages across; a slide on a wide screen also has to fit its height.
   const fit = (r) => { const side = box.clientWidth < 700 ? 8 : 48; const w = Math.min(box.clientWidth - side, r > 1.05 ? 1240 : 900); return box.clientWidth >= 700 && r > 1.05 ? Math.min(w, Math.max(320, (box.clientHeight - 24) * r)) : w; };
   const size = (s) => { const w = fit(s.r) * zoom; s.el.style.width = `${w}px`; s.el.style.height = `${w / s.r}px`; };
-  const clear = (s) => { s.job?.cancel(); s.job = null; s.turn = null; s.w = 0; const c = s.el.querySelector('canvas'); if (c) c.width = c.height = 0; s.el.textContent = ''; s.page?.cleanup(); }; // phones have little memory for pictures
+  const clear = (s) => { s.job?.cancel(); s.job = null; s.turn = null; s.w = 0; const c = s.el.querySelector('canvas'); if (c) c.width = c.height = 0; s.el.textContent = ''; s.el.setAttribute('role', 'img'); s.page?.cleanup(); }; // phones have little memory for pictures
   const draw = async (s) => {
     const w = s.el.clientWidth; if (over || !doc || !s.near || s.w === w) return;
     s.job?.cancel(); s.w = w; const turn = s.turn = {}; const stale = () => over || s.turn !== turn;
@@ -72,10 +72,14 @@ function lay(box, inner, file, at, { onPage, onZoom }) {
       const c = document.createElement('canvas'); c.width = Math.max(1, Math.floor(view.width * k)); c.height = Math.max(1, Math.floor(view.height * k));
       s.job = page.render({ canvasContext: c.getContext('2d', { alpha: false }), viewport: view, transform: [k, 0, 0, k, 0, 0] });
       await s.job.promise; if (stale()) return;
-      const words = document.createElement('div'); words.className = 'sheet-words'; words.style.setProperty('--scale-factor', view.scale);
-      s.el.replaceChildren(c, words); s.el.removeAttribute('role'); // the page's own words are there to be read, and copied
-      await new lib.TextLayer({ textContentSource: page.streamTextContent(), container: words, viewport: view }).render();
-      if (!stale() && !words.textContent.trim()) s.el.setAttribute('role', 'img');
+      s.el.replaceChildren(c); const text = await page.getTextContent(); if (stale()) return;
+      const lines = linesOf(text.items).split('\n').filter(Boolean); if (!lines.length) return; // scanned: a picture and no more
+      // The page's own words, twice: each where it stands, to be chosen and copied, and all in the order they are read,
+      // for a screen reader, because a PDF often keeps an Arabic word as loose letters from left to right.
+      const words = document.createElement('div'); words.className = 'sheet-words'; words.style.setProperty('--scale-factor', view.scale); words.setAttribute('aria-hidden', 'true');
+      const read = document.createElement('div'); read.className = 'sr'; read.append(...lines.map((l) => { const p = document.createElement('p'); p.textContent = l; p.lang = mostlyArabic(l) ? 'ar' : 'en'; return p; }));
+      s.el.append(words, read); s.el.setAttribute('role', 'group');
+      await new lib.TextLayer({ textContentSource: text, container: words, viewport: view }).render();
     } catch (e) { if (e?.name !== 'RenderingCancelledException' && !stale()) { s.w = 0; console.warn(e); } }
   };
   const near = doc && new IntersectionObserver((l) => { for (const e of l) { const s = all[e.target.dataset.i]; s.near = e.isIntersecting; if (s.near) draw(s); else if (s.w) clear(s); } }, { root: box, rootMargin: '90% 0px' });

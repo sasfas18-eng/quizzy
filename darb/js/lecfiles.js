@@ -74,8 +74,9 @@ export function nameFiles(files) {
 // to right, so an Arabic line is put together from its right end, and the English inside it from its left.
 const ARABIC = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/g; const LATIN = /[A-Za-z\u00c0-\u024f\u0370-\u03ff]/g;
 const much = (s, set) => (s.match(set) || []).length;
+export const mostlyArabic = (s) => much(s, ARABIC) > much(s, LATIN);
 function lineOf(parts) {
-  const all = parts.map((p) => p.s).join(''); const rtl = much(all, ARABIC) > much(all, LATIN);
+  const rtl = mostlyArabic(parts.map((p) => p.s).join(''));
   const line = [...parts].sort((a, b) => a.x - b.x || a.w - b.w); const other = (p) => (rtl ? !much(p.s, ARABIC) && /[A-Za-z0-9\u00c0-\u024f\u0370-\u03ff\u0660-\u0669]/.test(p.s) : much(p.s, ARABIC) > 0); const plain = (p) => !/[\p{L}\p{N}]/u.test(p.s);
   if (rtl) line.reverse();
   for (let i = 0; i < line.length; i++) { // pieces that run the other way, with the spaces between them
