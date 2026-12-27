@@ -28,9 +28,8 @@ function Day({ d, i, last }) {
   return html`<li class=${`road-day ${rest ? 'rest' : st} ${d.exams.length ? 'exam' : ''}`} id=${`d-${d.date}`}>
     <div class="rail"><${Track} i=${i} last=${last} /><span class="node" style=${{ insetInlineStart: `${88 - BEND[i % 2] - 30}px` }}>${d.exams.length ? html`<${Gate} size=${62} open=${d.date === today} />` : rest ? html`<${Oasis} size=${54} />` : html`<i class=${`post ${st}`}>${+d.date.slice(8)}</i>`}</span></div>
     <div class="road-body">
-      <div class="road-head"><div><h3>${d.exams.length ? `اختبار ${d.exams.map((s) => s.name).join(' و')}` : relDay(d.date, today)}</h3>
+      <div class="road-head"><div><div class="road-title"><h3>${d.exams.length ? `اختبار ${d.exams.map((s) => s.name).join(' و')}` : relDay(d.date, today)}</h3>${d.mins > 0 && st !== 'calm' && html`<span class=${`state ${st}`}>${STATE_WORD[st]}</span>`}</div>
         <p>${[d.exams.length ? longDate(d.date) : diff(today, d.date) < 7 ? dayMonth(d.date) : '', d.exams.length && d.exams[0].examAt !== null ? `الساعة ${hourWords(d.exams[0].examAt)}` : '', d.mins ? loadWords(d) : ''].filter(Boolean).join('، ')}</p></div>
-        ${d.mins > 0 && st !== 'calm' && html`<span class=${`state ${st}`}>${STATE_WORD[st]}</span>`}
         ${!d.exams.length && (skipped || !d.off) && html`<button type="button" class="rest-btn" aria-label=${`${skipped ? 'افتح' : 'خلّ'} ${relDay(d.date, today)} ${skipped ? 'للمذاكرة' : 'راحة'}`} title=${skipped ? 'افتح اليوم' : 'خلّه راحة'} onClick=${() => app.restDay(d.date, !skipped)}><${Icon} name=${skipped ? 'undo-2' : 'tent-tree'} size=${19} /><span>${skipped ? 'افتح اليوم' : 'خلّه راحة'}</span></button>`}
       </div>
       ${tasks.length > 0 && html`<ul class="chips-st">${tasks.map((t) => html`<${Chip} key=${t.id} t=${t} />`)}</ul>`}

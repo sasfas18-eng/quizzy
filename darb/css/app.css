@@ -200,7 +200,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;bor
 .post{display:grid;place-items:center;width:46px;height:52px;border-radius:23px 23px 8px 8px;font:700 1.12rem var(--head);font-style:normal;background:light-dark(#6a48b5,#7a59c8);color:#fff}
 .post.full{background:light-dark(#b45f0e,#d98a45);color:light-dark(#fff,#2a1505)}.post.crunch{background:light-dark(#c2362a,#bb4436)}
 .road-body{padding:4px 0 26px;display:grid;gap:10px;align-content:start;min-width:0}
-.road-head{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}.road-head p{color:var(--muted);font-size:.9375rem}
+.road-head{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}.road-title{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px}.road-head p{color:var(--muted);font-size:.9375rem}
 .rest-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 12px;border-radius:12px;color:var(--violet-ink);font-weight:600;margin-inline-start:auto}@media(hover:hover){.rest-btn:hover{background:var(--violet-soft)}}
 .rest-say{color:var(--muted)}
 .chips-st{display:flex;flex-wrap:wrap;gap:8px}
