@@ -211,8 +211,9 @@ function Copy() {
   const text = A.planText(book, today, long ? span(book, today) : 7);
   useEffect(() => { readyToSave(); }, []);
   const copy = async () => {
-    try { await navigator.clipboard.writeText(text); } catch { box.current.select(); if (!document.execCommand('copy')) { setMsg('ما قدرت أنسخه. حدّد النص وانسخه بنفسك.'); return; } }
-    app.close(); app.toast('نسخت الجدول. الصقه في أي محادثة.', null, 4000);
+    try { await navigator.clipboard.writeText(text); } catch { if (!box.current) return; box.current.select(); if (!document.execCommand('copy')) { setMsg('ما قدرت أنسخه. حدّد النص وانسخه بنفسك.'); return; } } // the window may be closed by now
+    if (box.current) app.close();
+    app.toast('نسخت الجدول. الصقه في أي محادثة.', null, 4000);
   };
   return html`<${Dialog} title="انسخ الجدول" sub="ترسله لزميل، أو تحطه في ملاحظاتك" onClose=${app.close}
     foot=${html`<${Btn} kind="go lg" icon="copy" disabled=${!text} onClick=${copy}>انسخه</${Btn}><${Btn} kind="soft" icon="calendar-plus" onClick=${async () => setMsg(saved(await saveFile('darb-saad.ics', A.calendarFile(book, today, book.prefs.times), 'text/calendar'), `نزّلت ملف التقويم. افتحه وتنضاف محاضراتك لتقويمك، مع تذكير ${book.prefs.ring ? 'قبل أول محطة كل يوم، و' : ''}قبل كل اختبار.`))}>ملف للتقويم</${Btn}>`}>
