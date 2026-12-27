@@ -3,6 +3,7 @@ on:
   push:
     # the branch left out holds only the separate study page (darb/): none of Quizzy's jobs run for it
     branches: [main, "claude/**", "!claude/study-platform-competitive-research-kcgir9"]
+    paths-ignore: ["darb/**"]
   pull_request:
   workflow_dispatch:
 jobs:
