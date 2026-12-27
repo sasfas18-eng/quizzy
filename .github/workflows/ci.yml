@@ -1,7 +1,8 @@
 name: ci
 on:
   push:
-    branches: [main, "claude/**"]
+    # the branch left out holds only the separate study page (darb/): none of Quizzy's jobs run for it
+    branches: [main, "claude/**", "!claude/study-platform-competitive-research-kcgir9"]
   pull_request:
   workflow_dispatch:
 jobs:

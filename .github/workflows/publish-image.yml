@@ -2,7 +2,8 @@ name: publish-image
 # Publishes ghcr.io/<owner>/<repo>:latest so any host (Render, Fly, Koyeb, a VPS...) can deploy "from image".
 on:
   push:
-    branches: [main, "claude/**"]
+    # the branch left out holds only the separate study page (darb/): none of Quizzy's jobs run for it
+    branches: [main, "claude/**", "!claude/study-platform-competitive-research-kcgir9"]
   workflow_dispatch:
 permissions:
   contents: read
