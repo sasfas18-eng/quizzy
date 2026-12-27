@@ -42,14 +42,20 @@ const length = m => (m < 60 ? m + " د" : Math.floor(m / 60) + " س" + (m % 60 ?
 const hour = (ms, ctx) => { const [h, m] = formatOf("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: ctx.timeZone }).format(new Date(ms)).split(":").map(Number), mm = String(m).padStart(2, "0"); return ctx.units?.hours === 24 ? h + ":" + mm : (h % 12 || 12) + ":" + mm + (h < 12 ? " ص" : " م"); };
 const face = ms => { const s = Math.ceil(ms / 1000), h = Math.floor(s / 3600), two = n => String(n).padStart(2, "0"); return (h ? h + ":" : "") + two(Math.floor(s / 60) % 60) + ":" + two(s % 60); };
 
-// THE SESSION. end: when the running one ends, or when the last one ended. left: what a pause keeps. total: the whole of it.
+// THE SESSION. end: when the running one ends, or when the last one ended. left: what a pause keeps. total: the whole of it. from: when it began.
 const phaseOf = (s, now) => (s.end > now ? (s.rest ? "rest" : "run") : s.left ? "pause" : s.end && !s.rest && now - s.end < STAY ? "done" : "idle");
 const lengthOf = ctx => { const { focusLength } = settingsOf(ctx), s = ctx.state; return s.madeFrom === focusLength ? s.made : focusLength; };
 // The student's day turns at the hour of the page (4 at night), not at midnight.
 const todayOf = ctx => dayOf(ctx.now - ctx.state.newDay * MIN, ctx.timeZone);
-// The finished sessions of the last 2 days for the page's log, the newest first: minutes, the minute it ended, its lecture. Up to 6 fit in a link.
-const sessionsOf = (s, now) => [...(s.end && s.end <= now && !s.rest ? [Math.round(s.total / MIN) + (s.early ? "p" : "") + "-" + Math.round(s.end / MIN).toString(36) + "-" + (s.what || "0")] : []), ...s.past].filter(x => now - endOf(x) < 2 * DAY).slice(0, 6);
+// The finished sessions of the last 2 days for the page's log, the newest first: minutes, the minute it ended, its lecture. A session that was
+// paused tells how long it was from its start to its end too: the page knows a session by the minute it began.
+const m36 = ms => Math.round(ms / MIN).toString(36), oneOf = s => { const n = Math.round(s.total / MIN), span = s.from ? Math.round(s.end / MIN) - Math.round(s.from / MIN) : n; return n + (s.early ? "p" : "") + (span === n ? "" : "x" + span) + "-" + m36(s.end) + "-" + (s.what || "0"); };
+const sessionsOf = (s, now) => [...(s.end && s.end <= now && !s.rest ? [oneOf(s)] : []), ...s.past].filter(x => now - endOf(x) < 2 * DAY).slice(0, 6);
 const endOf = x => parseInt(x.split("-")[1], 36) * MIN;
+// The page takes the clock over from a link: how long it is, when it began and when it ends (or, while it waits, the seconds left), and its lecture.
+const startOf = (s, now) => s.from || (s.left ? now + s.left : s.end) - s.total;
+const runOf = (s, now) => "#run-" + Math.round(s.total / MIN) + (s.rest ? "b" : s.left ? "p" : "") + "-" + m36(startOf(s, now)) + "-" + Math.ceil((s.left || s.end) / 1000).toString(36) + "-" + (s.what || "0");
+const logOf = (s, now) => { const all = sessionsOf(s, now); while (all.join("-").length > 120) all.pop(); return "#log-" + all.join("-"); };
 // A lecture that had its session today is no longer the next one. Its tick is made on the page.
 const studied = (ctx, x) => sessionsOf(ctx.state, ctx.now).some(one => one.split("-")[2] === x.id && dayOf(endOf(one) - ctx.state.newDay * MIN, ctx.timeZone) === todayOf(ctx));
 // Today first, then what was left behind, then the next 6 days and the exams. An exam that is over goes.
@@ -74,11 +80,12 @@ widget = {
     focusLength: { title: "مدة التركيز (دقيقة)", type: "number", min: 5, max: 180, step: 5, default: 180 },
     breakLength: { title: "مدة الاستراحة (دقيقة)", type: "number", min: 1, max: 60, step: 1, default: 5 },
   },
-  initialState: { end: 0, left: 0, total: 0, rest: false, early: false, what: "", name: "", title: "", past: [], made: 0, madeFrom: 0, items: [], days: [], newDay: 240, at: 0 }, refreshMinutes: 60,
+  initialState: { end: 0, left: 0, total: 0, rest: false, early: false, what: "", name: "", title: "", past: [], made: 0, madeFrom: 0, items: [], days: [], newDay: 240, at: 0, from: 0 }, refreshMinutes: 60,
   leftOut: { small: ["longer"] },
   // The iPad puts the newest data.json under "data" and then runs load(). A run can write less than it should, so each level is tested.
   async load(ctx) {
     const d = storage.get("data", null), s = ctx.state, at = Date.parse(d?.at), day = x => dayOf(text(x.day, 10) || NaN, ctx.timeZone);
+    if (s.end || s.left) s.from = startOf(s, ctx.now);
     s.at = isNaN(at) ? 0 : at;
     s.newDay = d?.newDay >= 0 && d.newDay < 720 ? d.newDay : 240;
     s.items = list(d?.items).filter(x => day(x) > 0).map(x => ({ id: text(x.id, 12), exam: x.kind === "exam", day: day(x), time: text(x.time, 9), name: text(x.subject, 40) || text(x.title, 60), title: x.kind === "exam" ? dayMonth(day(x)) : text(x.subject, 40) ? text(x.title, 60) : "", tone: TONES[x.tone] ? x.tone : 0, mins: x.mins > 0 ? Math.round(x.mins) : 0 })).filter(x => x.name).slice(0, 20);
@@ -99,11 +106,11 @@ widget = {
       if ((phase === "run" || phase === "pause") && x && x.id !== s.what) take(s, x);
       else if (phase === "run") { s.left = s.end - now; s.end = 0; }
       else if (phase === "pause") { s.end = now + s.left; s.left = 0; }
-      else { close(ctx); take(s, x ?? nextOf(ctx)); s.total = lengthOf(ctx) * MIN; s.end = now + s.total; s.rest = false; }
+      else { close(ctx); take(s, x ?? nextOf(ctx)); s.total = lengthOf(ctx) * MIN; s.from = now; s.end = now + s.total; s.rest = false; }
     },
     // Ends it here. Under 5 minutes it was no session, as on the page.
     finish(ctx) { const s = ctx.state, mins = Math.round((s.total - (s.left || s.end - ctx.now)) / MIN), counts = !s.rest && mins >= 5; s.left = 0; s.end = counts ? ctx.now : 0; s.early = counts; if (counts) s.total = mins * MIN; else take(s); },
-    rest(ctx) { const s = ctx.state; close(ctx); take(s); s.total = settingsOf(ctx).breakLength * MIN; s.end = ctx.now + s.total; s.left = 0; s.rest = true; },
+    rest(ctx) { const s = ctx.state; close(ctx); take(s); s.total = settingsOf(ctx).breakLength * MIN; s.from = ctx.now; s.end = ctx.now + s.total; s.left = 0; s.rest = true; },
     // The length of the next session. While one runs or waits: 5 minutes more for that one.
     longer(ctx, a) { const s = ctx.state, v = lengthOf(ctx); if (s.end > ctx.now || s.left) { s.total += 5 * MIN; s[s.left ? "left" : "end"] += 5 * MIN; return; } s.made = Math.min(180, Math.max(5, a?.to ?? (a?.by > 0 ? Math.floor(v / 5) * 5 + 5 : Math.ceil(v / 5) * 5 - 5))); s.madeFrom = settingsOf(ctx).focusLength; },
   },
@@ -118,7 +125,8 @@ widget = {
     const old = s.at > 0 && now - s.at >= OLD, until = ar("لين " + hour(s.end, ctx)), whom = (held ? s.name : next?.name) || "تركيز حر", took = ar("ذاكرت " + length(Math.round(s.total / MIN)));
     const state = { run: until, pause: "متوقف", rest: "استراحة", done: took, idle: old ? ar("جدول من " + daysIn(Math.floor((now - s.at) / DAY))) : next ? "التالي" : "جلسة" }[phase], name = phase === "rest" ? until : whom;
     const sentence = { run: ar(whom + "، " + until), pause: whom + "، متوقف", rest: ar("استراحة " + until), done: took, idle: old ? state : next ? "التالي: " + whom : whom }[phase];
-    const log = PAGE + "#log-" + sessionsOf(s, now).join("-");
+    // The clock and its crest lead to the same session on the page, where it goes on. While nothing runs, a small room leaves the crest out of it.
+    const log = PAGE + logOf(s, now), there = phase === "done" ? log : PAGE + (phase === "idle" ? "" : runOf(s, now)), dial = (part, spare) => (spare && phase === "idle" ? part : Link(there, part));
     // BUTTONS. The main one is in the same place in each state.
     const [icon, word, does] = phase === "run" ? ["pause", "وقّف", "go"] : phase === "pause" ? ["play", "كمّل", "go"] : phase === "done" && now - s.end < PAUSE_OFFER ? ["coffee", "استراحة", "rest"] : ["play", "ابدأ", "go"];
     const disc = args => Button({ action: does, args }, Icon(icon, { label: word, font: 17, style: "fill", color: ground, width: 40, height: 40, background: ink, clip: "circle" }));
@@ -128,7 +136,7 @@ widget = {
     const buttons = o => HStack({ spacing: 8, ...WIDTH }, phase === "done" ? [again(ring), big(o)] : [phase === "idle" ? step(-5) : ends, big(o), step(5)]);
     // Small and medium have 1 more button beside the crest: the length of the next session, or the end of this one.
     const to = [25, 50, 90, 180].find(m => m > lengthOf(ctx)) ?? 25, corner = phase === "done" ? again(CORNER) : phase === "idle" ? round("timer", "غيّر المدة", "longer", { to }, CORNER) : round("stop", stops, "finish", {}, { style: "fill", ...CORNER });
-    const top = h => HStack({ align: "top", height: h, ...WIDTH }, crest(h, open), Spacer({ minLength: 0 }), corner);
+    const top = h => HStack({ align: "top", height: h, ...WIDTH }, dial(crest(h, open), true), Spacer({ minLength: 0 }), corner);
     // A ROW, from the right: the bar of the subject, its name over the lecture, and the day over the minutes. Medium has the day beside the lecture.
     const mark = { color: MARK, weight: "semibold" }, soft = { opacity: 0.74 }, day = x => (x.day === today ? "اليوم" : x.day === today + 1 ? "بكرة" : x.exam ? ar(daysIn(x.day - today)) : SHORT[partsOf(x.day).weekday]);
     const status = x => (held && x.id === s.what ? [phase === "run" ? "الحين" : "متوقف", mark] : !x.exam && studied(ctx, x) ? ["ذاكرتها"] : x.day < today ? ["فاتت", mark] : [x.time && x.day === today && !x.exam ? ar(x.time) : day(x)]);
@@ -146,12 +154,12 @@ widget = {
       const page = (first, below) => VStack({ spacing: 0, height: 84, ...WIDTH }, first, Spacer({ minLength: 0 }), below), hint = x => (old ? "جدول قديم" : brief(x.title, 10)), free = page(clock(28), foot(disc({}), old ? "جدول قديم" : "", "تركيز حر"));
       const pages = [next || !rows.length ? null : free, ...rows.map(x => (x.exam ? page(clock(28, day(x)), Link(linkOf(x), foot(null, dateWords(x.day), title(x)))) : page(clock(28), foot(disc({ id: x.id }), hint(x), x.name))))].filter(Boolean);
       if (phase === "idle" && pages.length > 1) return List({ ...base, id: "schedule" }, Header({ height: 38 }, crest(36, 0)), pages);
-      return VStack({ ...base, spacing: 2 }, top(36), phase === "idle" ? pages[0] ?? free : page(clock(28), phase === "done" ? HStack({ spacing: 8, ...WIDTH }, disc({}), Link(log, foot(null, ar(length(Math.round(s.total / MIN))), "سجّلها", { color: MARK }))) : foot(disc({}), phase === "pause" ? state : phase === "run" ? brief(s.title, 10) : "", phase === "rest" ? state : whom)));
+      return VStack({ ...base, spacing: 2 }, top(36), phase === "idle" ? pages[0] ?? free : page(dial(clock(28)), phase === "done" ? HStack({ spacing: 8, ...WIDTH }, disc({}), Link(log, foot(null, ar(length(Math.round(s.total / MIN))), "سجّلها", { color: MARK }))) : foot(disc({}), phase === "pause" ? state : phase === "run" ? brief(s.title, 10) : "", phase === "rest" ? state : whom)));
     }
     if (f === "medium") {
       const two = (above, below, url) => Link(url, VStack({ align: "trailing", spacing: 6, ...FULL, frameAlign: "trailing" }, t(above, 15, "semibold", RIGHT), t(below, 15, "regular", { color: MARK, ...RIGHT })));
       const notice = old ? HStack({ height: 47, ...WIDTH }, second(state, 13, RIGHT)) : null;
-      return HStack({ ...base, spacing: 14 }, rows.length ? List(LIST, notice, rows.map(lean)) : phase === "done" ? two(took, "سجّلها في الصفحة", log) : two(old ? state : "ما عندك محاضرات", old ? "افتح درب سعّد" : "أضفها في درب سعّد", PAGE), VStack({ spacing: 0, width: 114, maxHeight: "infinity" }, top(40), clock(28), Spacer({ minLength: 0 }), big({ icon })));
+      return HStack({ ...base, spacing: 14 }, rows.length ? List(LIST, notice, rows.map(lean)) : phase === "done" ? two(took, "سجّلها في الصفحة", log) : two(old ? state : "ما عندك محاضرات", old ? "افتح درب سعّد" : "أضفها في درب سعّد", old ? PAGE : PAGE + "#add"), VStack({ spacing: 0, width: 114, maxHeight: "infinity" }, top(40), dial(clock(28)), Spacer({ minLength: 0 }), big({ icon })));
     }
 
     // The next 7 days: a block for each lecture, in the color of its subject. With no lectures: the dates.
@@ -160,9 +168,9 @@ widget = {
         d.day === today ? Text("اليوم", { weight: "semibold" }) : Text(LETTER[partsOf(d.day).weekday], soft)))); };
     const dates = HStack({ spacing: 4, height: 48, font: 15, ...WIDTH }, Array.from({ length: 7 }, (_, i) => today + 6 - i).map(d => VStack({ spacing: 8, ...WIDTH, ...(d === today ? { weight: "semibold", color: MARK } : soft) }, Text(LETTER[partsOf(d).weekday]), Text(String(partsOf(d).n)))));
     const record = o => Link(log, HStack({ height: 32, ...o }, t("سجّلها في الصفحة", 15, "semibold", { color: MARK, ...o })));
-    const hero = HStack({ spacing: 16, height: 94, ...WIDTH }, VStack({ spacing: 4, ...FULL }, second(state, 15, RIGHT), phase === "done" ? record(RIGHT) : t(name, name.length > 16 ? 15 : 20, "semibold", { minScale: 0.7, ...RIGHT }), Spacer({ minLength: 0 }), buttons()), VStack({ spacing: 0, width: 118 }, crest(58, open), clock(28)));
-    const tall = (h, last, o) => VStack({ spacing: 0, ...FULL, ...o }, crest(h, open), clock(48), phase === "done" ? record() : HStack({ height: 32, ...WIDTH }, second(sentence, 15, { minScale: 0.7 })), Spacer({ minLength: 0 }), buttons({ icon }), last ? Spacer({ minLength: 8 }) : null, last);
-    const invite = o => Link(PAGE, HStack({ height: 32, ...o }, t("أضفها في درب سعّد", 15, "semibold", { color: MARK, ...o }))), empty = VStack({ spacing: 0, ...WIDTH }, second("ما عندك محاضرات بعد", 15), invite());
+    const hero = HStack({ spacing: 16, height: 94, ...WIDTH }, VStack({ spacing: 4, ...FULL }, second(state, 15, RIGHT), phase === "done" ? record(RIGHT) : t(name, name.length > 16 ? 15 : 20, "semibold", { minScale: 0.7, ...RIGHT }), Spacer({ minLength: 0 }), buttons()), dial(VStack({ spacing: 0, width: 118 }, crest(58, open), clock(28))));
+    const tall = (h, last, o) => VStack({ spacing: 0, ...FULL, ...o }, dial(VStack({ spacing: 0, ...WIDTH }, crest(h, open), clock(48))), phase === "done" ? record() : HStack({ height: 32, ...WIDTH }, second(sentence, 15, { minScale: 0.7 })), Spacer({ minLength: 0 }), buttons({ icon }), last ? Spacer({ minLength: 8 }) : null, last);
+    const invite = o => Link(PAGE + "#add", HStack({ height: 32, ...o }, t("أضفها في درب سعّد", 15, "semibold", { color: MARK, ...o }))), empty = VStack({ spacing: 0, ...WIDTH }, second("ما عندك محاضرات بعد", 15), invite());
     // Few lectures leave room: the crest and the week take it.
     if (f === "large") return VStack({ ...base, spacing: 8 }, n > 2 ? [hero, table(n > 3 ? 48 : 62, 13)] : n ? [tall(180 - 48 * n, null, { height: 310 - 48 * n }), table(48, 13)] : tall(130, empty));
     if (f === "extraLarge") return VStack({ ...base, spacing: 12 }, n > 4 ? [hero, week(72), table(50, 13)] : n ? [tall(Math.min(144, 288 - 50 * n), null, { height: 418 - 50 * n }), week(72), table(50, 13)] : tall(150, VStack({ spacing: 16, ...WIDTH }, dates, empty)));

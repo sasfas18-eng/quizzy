@@ -20,7 +20,7 @@ import { apart, filesCount } from './lecfiles.js';
 import { clearExample, exampleChanges, hasExample } from './example.js';
 import { readyToSave, saveFile, saved } from './files.js';
 import { plainColours } from './colours.js';
-import { answerTo, askedBy, feedOf } from './widget.js';
+import { answerTo, askedBy, feedOf, ofWidget, timerOf } from './widget.js';
 
 const store = createStore();
 const ROUTES = [['today', 'اليوم', 'house', Today], ['path', 'الدرب', 'route', Path], ['cards', 'البطاقات', 'layers', Cards], ['forest', 'غابتي', 'trees', Forest], ['stats', 'إحصائياتي', 'chart-no-axes-column', Stats]];
@@ -113,29 +113,43 @@ function Root() {
     store.apply(keep ? [['sessions', ses]] : [], { timer: auto ? newTimer(store.book, b, now) : null });
     if (!early && store.book.prefs.chime && now - t.until < 6e4) chime();
     if (t.mode !== 'focus') { if (!early) toast('انتهت الاستراحة. جاهز للمحطة الجاية؟'); return; }
-    if (early) { toast(keep ? `انحفظت ${duration(ses.mins)} من المذاكرة` : 'توقف المؤقت. أقل من 5 دقائق ما تنحفظ.', null, 4500); return; }
+    if (early) { toast(`${keep ? `انحفظت ${duration(ses.mins)} من المذاكرة` : 'توقف المؤقت. أقل من 5 دقائق ما تنحفظ.'}${ofWidget(t) ? `${keep ? '.' : ''} وأنهِ مؤقت الودجت منه، لأنه يمشي لحاله.` : ''}`, null, ofWidget(t) ? 7000 : 4500); return; }
     if (dialogRef.current) toast('خلصت جلستك وزرعت شجرة', ['سجّل ملاحظة', () => open('finished', { id: ses.id, rest: b })], 12000);
     else open('finished', { id: ses.id, rest: b });
   };
+  // A new clock takes the place of the one that is on. What was studied by then is kept.
+  const settle = (at) => {
+    const old = store.book.timer; if (!isOn(old) || old.mode !== 'focus') return;
+    const ses = sessionOf(old, at, { title: store.book.tasks[old.task] ? titleOf(store.book, store.book.tasks[old.task]) : '', label: subjectOf(store.book, old.subj)?.name || '', newDay: store.book.prefs.newDay });
+    if (ses && ses.mins >= KEEP_FROM) { store.apply([['sessions', ses]]); toast(`انحفظت ${duration(ses.mins)} من الجلسة السابقة`, null, 4000); }
+  };
   const start = (mode, task = null) => {
-    wake();
-    if (isOn(store.book.timer) && store.book.timer.mode === 'focus') {
-      const old = store.book.timer; const ses = sessionOf(old, Date.now(), { title: store.book.tasks[old.task] ? titleOf(store.book, store.book.tasks[old.task]) : '', label: subjectOf(store.book, old.subj)?.name || '', newDay: store.book.prefs.newDay });
-      if (ses && ses.mins >= KEEP_FROM) { store.apply([['sessions', ses]]); toast(`انحفظت ${duration(ses.mins)} من الجلسة السابقة`, null, 4000); }
-    }
+    wake(); settle(Date.now());
     store.apply([], { timer: newTimer(store.book, mode, Date.now(), { task }) });
     if (task) choose(task.id);
   };
-  const toggle = () => { const t = store.book.timer; if (!isOn(t)) return; wake(); store.apply([], { timer: running(t) ? pause(t, Date.now()) : resume(t, Date.now()) }); };
+  // The widget's clock goes on here: the same session, the same end. The one before it was over when this one began.
+  const follow = (run) => {
+    if (store.book.timer?.id !== run.id) settle(Math.min(Date.now(), run.began));
+    const t = timerOf(store.book, run); store.apply([], { timer: t }); if (t.task) choose(t.task);
+    addEventListener('pointerdown', wake, { once: true }); // a browser lets a page make a sound only after a touch
+    setFocus(true);
+  };
+  const alone = useRef('');
+  const toggle = () => {
+    const t = store.book.timer; if (!isOn(t)) return; wake(); store.apply([], { timer: running(t) ? pause(t, Date.now()) : resume(t, Date.now()) });
+    if (ofWidget(t) && alone.current !== t.id) { alone.current = t.id; toast('مؤقت الودجت يمشي لحاله. إذا بغيت توقف الاثنين، وقّفه منه بعد.', null, 6000); }
+  };
   const timer = book.timer;
+  const held = !!(asked?.run || asked?.log) && ofWidget(timer); // the widget is about to say how that session went
   useEffect(() => {
-    if (!running(timer)) return undefined;
+    if (!running(timer) || held) return undefined;
     const check = () => { if (isOver(store.book.timer, Date.now())) finish(); };
     check();
     const id = setInterval(check, 1000);
     document.addEventListener('visibilitychange', check);
     return () => { clearInterval(id); document.removeEventListener('visibilitychange', check); };
-  }, [timer?.id, timer?.until, timer?.x]);
+  }, [timer?.id, timer?.until, timer?.x, held]);
 
   const hear = (kind, volume = sound?.volume ?? 0.5) => {
     if (!kind) { stopSound(); setSound(null); return; }
@@ -189,12 +203,21 @@ function Root() {
     return () => { clearTimeout(id); document.removeEventListener('visibilitychange', off); };
   }, [book, today]);
   useEffect(() => {
-    const [what, props] = (asked && answerTo(book, asked, store.status !== 'connecting')) || []; if (!what) return;
+    const [what, props] = (asked && answerTo(store.book, asked, store.status !== 'connecting')) || []; if (!what) return;
     setAsked(null);
     try { history.replaceState(history.state, '', `${location.href.split('#')[0]}#today`); } catch { /* then a reload asks again */ }
-    if (what === 'gone') { toast(store.status === 'offline' ? 'ما وصلت لحسابك الآن. جرّب مرة ثانية إذا رجع الاتصال.' : 'ما لقيت هذه المحطة. يمكن تغيّر جدولك بعد آخر تحديث للودجت.'); return; }
-    if (what === 'task') choose(props.id);
-    open(what, props); if (what === 'finished') toast('هذه الجلسة مسجّلة عندك.', null, 4000);
+    if (what === 'same') setFocus(true);
+    else if (what === 'run') follow(props.run);
+    else if (what === 'over') toast('هذه الجلسة أنهيتها هنا قبل.', ['كمّلها', () => follow(props.run)], 12000);
+    else if (what === 'fed') { store.sent(props.at); if (store.link) toast('وصل جدولك للودجت. يظهر فيه خلال دقائق، وأحيانًا يطول إلى ساعة.'); }
+    else if (what === 'added') { toast(store.link ? 'موادك موجودة هنا. اضغط «حدّث الودجت» وتطلع فيه.' : 'موادك موجودة هنا، وتطلع في الودجت مع تحديثه الجاي.'); document.getElementById('widget-h')?.scrollIntoView({ block: 'center' }); }
+    else if (what === 'gone') toast(store.status === 'offline' ? 'ما وصلت لحسابك الآن. جرّب مرة ثانية إذا رجع الاتصال.' : 'ما لقيت هذه المحطة. يمكن تغيّر جدولك بعد آخر تحديث للودجت.');
+    else {
+      if (what === 'task') choose(props.id);
+      if (asked.log && isOn(store.book.timer) && asked.log.some((s) => s.id === store.book.timer.id)) store.apply([], { timer: null }); // ended there, so the clock that followed it ends too
+      if (what === 'finished' && dialogRef.current?.name === 'finished' && dialogRef.current.props.id === props.id) return; // the page has just seen it end
+      open(what, props); if (what === 'finished') toast('هذه الجلسة مسجّلة عندك.', null, 4000);
+    }
   }, [asked, book, store.status]);
 
   // Finished lectures of a past day that nobody ticked: spread again on their own, if the student asked for that.

@@ -1,15 +1,16 @@
 // Today: the hoopoe's news, the day's stations, and the focus timer.
 import { html, useEffect, useRef, useState } from './vendor/htm-preact.js';
 import { Btn, Empty, Icon, IconBtn, STATE_WORD, Segment, Tag, Woven, useApp, useDark, useHold, useNow } from './ui.js';
-import { Crest, Gate, Khuzama, Oasis, Perched, TREES, Tree } from './art.js';
+import { Crest, Gate, Khuzama, Mark, Oasis, Perched, TREES, Tree } from './art.js';
 import { SLEEP, WALK, calmMotion, reward, skip, useLife } from './motion.js';
 import { add, count, dayMonth, dayName, daysCount, diff, duration, hijri, hourWords, longDate, relDay } from './dates.js';
 import { prayerWalls, prayers } from './prayers.js';
 import { partOf, state, subjectOf, timeline, titleOf } from './actions.js';
-import { filesFor, live, subjectsOf, tasksOn } from './model.js';
+import { filesFor, live, subjectsOf, tasksOf, tasksOn } from './model.js';
 import { MODES, isOn, leftOf, minutesOn, running, spentOn } from './timer.js';
 import { SOUNDS } from './audio.js';
 import { OpenPapers } from './papers.js';
+import { isBehind, ofWidget } from './widget.js';
 
 export const WAIT = 'لحظة، أجيب دربك';
 export const clockFace = (ms) => { const s = Math.ceil(ms / 1000); const h = Math.floor(s / 3600); const m = Math.floor(s / 60) % 60; return `${h ? `${h}:` : ''}${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
@@ -108,7 +109,7 @@ function TimerFace({ big = false }) {
   });
   return html`<div class=${`face ${big ? 'big' : ''} ${m}`}>
     ${!t && html`<${Segment} label="نوع الجلسة" value=${mode} set=${setMode} options=${[['focus', 'تركيز'], ['short', 'استراحة'], ['long', 'استراحة طويلة']]} />`}
-    ${t && html`<p class="face-mode">${MODES[m]}${running(t) ? '' : '، متوقف مؤقتًا'}</p>`}
+    ${t && html`<p class="face-mode">${MODES[m]}${ofWidget(t) ? ' من الودجت' : ''}${running(t) ? '' : '، متوقف مؤقتًا'}</p>`}
     <div class=${`knob ${t ? '' : 'idle'} ${left >= 36e5 ? 'hours' : ''}`}>
       ${!t && html`<${IconBtn} icon="plus" label=${`زد مدة ${MODES[m]}`} disabled=${mins >= most} onClick=${() => turn(Math.floor(mins / step) * step + step)} />`}
       <div class="time" role="timer" aria-label=${`باقي ${duration(Math.ceil(left / 6e4))}`}>${clockFace(left)}</div>
@@ -142,6 +143,18 @@ export function TimerCard() {
     <${SoundPicker} />
     <div class="seedlings"><span>الشجرة الجاية</span><div class="tree-pick" role="group" aria-label="اختر الشجرة">${TREES.map((x, i) => { const locked = total < x.at; return html`<button key=${i} type="button" aria-pressed=${book.prefs.tree === i} disabled=${locked} aria-label=${locked ? `${x.name}: تنفتح بعد ${x.at} جلسة` : x.name} title=${locked ? `${x.name}: بعد ${x.at} جلسة` : x.name} onClick=${() => app.run([], { prefs: { tree: i } })}><${Tree} kind=${i} size=${40} />${locked && html`<${Icon} name="lock" size=${14} />`}</button>`; })}</div></div>
     <div class="goal"><div><b>${duration(mins)}</b><span>من هدف ${duration(goal)}</span></div><${Woven} value=${mins} max=${goal} label="هدف اليوم" /></div>
+  </section>`;
+}
+
+// Where the student has the iPad's widget: that it is linked, what it has of the schedule, and the way to send it over now.
+function WidgetCard() {
+  const app = useApp(); const { link } = app.store; if (!link) return null;
+  const filled = subjectsOf(app.book).length > 0 || tasksOf(app.book).some((t) => !t.done); const behind = filled && isBehind(link, link.given, Date.now());
+  return html`<section class="widget-card" aria-labelledby="widget-h">
+    <${Mark} size=${46} />
+    <div><h2 id="widget-h">ودجت الآيباد <span class="linked"><${Icon} name="check" size=${15} />مربوط</span></h2>
+      <p>${!filled ? 'ينتظر موادك. أضفها وتطلع فيه.' : behind ? 'تغيّر جدولك، والودجت باقي على القديم.' : 'جدولك يوصله لحاله كل فجر.'} واضغط المؤقت فيه تكمّل الجلسة هنا.</p></div>
+    ${filled ? html`<a class=${`btn ${behind ? 'go' : 'soft'}`} href=${link.refresh} target="_blank" rel="noopener"><${Icon} name="refresh-cw" /><span>حدّث الودجت</span></a>` : html`<${Btn} kind="soft" icon="plus" onClick=${() => app.open('builder')}>أضف موادي</${Btn}>`}
   </section>`;
 }
 
@@ -187,7 +200,7 @@ export function Today() {
       ${day !== today && html`<${Btn} kind="soft back" icon="arrow-right" onClick=${() => setDay(today)}>رجوع لليوم</${Btn}>`}
       <${DayStations} date=${day} />
     </div>
-    <aside class="col-side"><${TimerCard} /></aside>
+    <aside class="col-side"><${WidgetCard} /><${TimerCard} /></aside>
     ${next.length > 0 && html`<section class="gates" aria-labelledby="gates-h"><h2 id="gates-h">البوابات الجاية</h2><ul>${next.map((s) => html`<li key=${s.id}><button type="button" onClick=${() => app.open('subject', { id: s.id })}><${Gate} size=${44} open=${s.exam === today} /><span><strong>${s.name}</strong><small>${longDate(s.exam)}</small></span><b>${s.exam === today ? 'اليوم' : daysCount(diff(today, s.exam))}</b></button></li>`)}</ul></section>`}
   </div>`;
 }

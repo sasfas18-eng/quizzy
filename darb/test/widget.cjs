@@ -1,34 +1,10 @@
 // The iPad's widget and the page: the schedule left in the account, and what the widget's links do here.
 // The real page code, with a stand-in for the account around it. Usage: node test/widget.cjs <url> <shots dir> [width] [height] [dark]
-const { chromium } = require('playwright');
-const [,, url, out, W = 820, H = 1180, dark = '0'] = process.argv;
-const docs = new Map(); let ver = 0; const state = { slow: 0, writes: 0, left: 0 };
-const deep = (a, b) => { for (const [k, v] of Object.entries(b)) a[k] = v && typeof v === 'object' && !Array.isArray(v) && a[k] && typeof a[k] === 'object' && !Array.isArray(a[k]) ? deep(a[k], v) : v; return a; };
-const call = async (op, path, id, body) => {
-  if (state.slow && op === 'all') await new Promise((r) => setTimeout(r, state.slow));
-  if (op === 'version') return ver; if (op === 'all') return [...docs].map(([k, v]) => [k, v]);
-  const data = JSON.parse(body); state.writes++; if (id === 'widget') state.left++; if (op === 'update') { if (!docs.has(id)) return { error: 'invalid_argument' }; deep(docs.get(id), data); } else docs.set(id, data); ver++; return { ok: 1 };
-};
-const shim = () => {
-  const col = (path) => ({ path, doc: (id) => ({ async set(b) { await window.__db('set', path, id, JSON.stringify(b)); }, async update(b) { const r = await window.__db('update', path, id, JSON.stringify(b)); if (r.error) throw Object.assign(new Error(r.error), { code: r.error }); } }),
-    onSnapshot(next) { let last = -1; const tick = async () => { const v = await window.__db('version'); if (v !== last) { last = v; const all = await window.__db('all', path); next({ metadata: { fromCache: false }, docs: all.map(([id, d]) => ({ id, exists: true, data: () => d })) }); } }; tick(); const t = setInterval(tick, 60); return () => clearInterval(t); } });
-  const kinds = { db: { collection: col }, user: { id: async () => 'u_test' } }; window.claude = { use: async (n) => kinds[n] || null };
-};
-let fails = 0; const ok = (c, what, more = '') => { console.log(`${c ? 'ok ' : 'NOT OK'} ${what}${c ? '' : ` ${more}`}`); if (!c) fails++; };
-const until = async (f, ms = 6000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await f()) return true; await new Promise((r) => setTimeout(r, 40)); } return false; };
-const NOW = new Date(new Date().toISOString().slice(0, 10) + 'T16:10:00Z'); const min36 = (back) => Math.round((+NOW - back * 6e4) / 6e4).toString(36);
+const account = require('./account.cjs');
+const [,, url, out, W, H, dark] = process.argv;
 (async () => {
-  const b = await chromium.launch(); const errs = [];
-  const device = async (hash = '', now = NOW) => { // each time a browser that knows nothing yet, as the Claude app's may be
-    const c = await b.newContext({ viewport: { width: +W, height: +H }, colorScheme: dark === '1' ? 'dark' : 'light', reducedMotion: 'reduce', locale: 'ar-SA', hasTouch: +W < 900 });
-    await c.exposeFunction('__db', call); await c.addInitScript(shim);
-    const p = await c.newPage(); await p.clock.install({ time: now }); p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
-    await p.goto(url + hash); await p.waitForSelector('.hero h1'); return p;
-  };
+  const { docs, state, NOW, ok, min36, items, until, device, title, hash, fits, end } = await account({ url, out, W, H, dark });
   const sync = (p) => until(async () => (await p.evaluate(() => document.querySelector('.sync').className)).includes('synced'));
-  const title = (p) => p.locator('dialog[open] h2').innerText(); const hash = (p) => p.evaluate(() => location.hash);
-  const fits = async (p, n) => { ok(await p.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth && [...document.querySelectorAll('dialog[open], dialog[open] .dlg-body')].every((e) => e.scrollWidth <= e.clientWidth + 1)), `${n}: nothing is wider than the screen`); await p.screenshot({ path: `${out}/${n}.png` }); };
-  const items = (kind) => Object.values(Object.assign({}, ...[...docs].filter(([k]) => k.startsWith(`${kind}-`)).map(([, d]) => d.items)));
 
   const p = await device(); ok(await sync(p), 'the page joins the account'); await p.waitForTimeout(3000); ok(!docs.has('widget') && state.writes === 0, 'someone who only looks leaves nothing in it');
   await p.getByRole('button', { name: 'شوف مثال' }).click(); ok(await until(() => docs.has('widget')), 'the schedule follows a moment after the plan');
@@ -72,5 +48,5 @@ const NOW = new Date(new Date().toISOString().slice(0, 10) + 'T16:10:00Z'); cons
 
   // Everything deleted: the schedule is emptied too.
   await q.getByRole('button', { name: 'الإعدادات' }).click(); await q.getByRole('button', { name: 'احذف كل بياناتي' }).click(); await q.getByRole('button', { name: 'احذف كل شي' }).click(); ok(await until(() => feed().items.length === 0 && feed().days.every((d) => !d.load)), 'when all is deleted the schedule is emptied too');
-  console.log(errs.length ? `PAGE ERRORS\n${errs.join('\n')}` : 'no page errors', fails || errs.length ? 'PROBLEMS' : 'ALL OK'); await b.close(); process.exit(fails || errs.length ? 1 : 0);
+  await end();
 })().catch((e) => { console.log('STOPPED', e.message.slice(0, 900)); process.exit(1); });

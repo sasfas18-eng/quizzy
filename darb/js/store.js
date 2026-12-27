@@ -1,6 +1,7 @@
 // Keeps the book: at once on this device, and in the student's own Claude account when the page is
 // opened there, so a phone and a laptop show the same thing. Works offline and catches up later.
 import { KINDS, cleanBook, cleanPrefs, cleanRecord, cleanTimer, emptyBook, merge } from './model.js';
+import { cleanLink } from './widget.js';
 
 const KEY = 'darb:1';
 const LAST = 'darb:last';
@@ -40,6 +41,7 @@ export function createStore({ now = Date.now, schedule = setTimeout, use = null 
   let feed = ''; // the short schedule for the iPad's widget that has still to go up, and the one the account has
   let fed = '';
   let feeding = false;
+  let link = null; // the student's own widget, where there is one: see js/widget.js
   let retry = 0;
   let timer = null;
   let saveTimer = null;
@@ -94,7 +96,7 @@ export function createStore({ now = Date.now, schedule = setTimeout, use = null 
       touched.push(['prefs', true]);
     }
     if ('timer' in patch) {
-      next.timer = patch.timer ? { ...patch.timer, x: 0, u: stamp(book.timer) } : { x: 1, id: book.timer?.id || '', u: stamp(book.timer) };
+      next.timer = patch.timer ? { ...patch.timer, x: 0, u: stamp(book.timer) } : { x: 1, id: book.timer?.id || '', w: book.timer?.w || '', u: stamp(book.timer) };
       touched.push(['timer', true]);
     }
     if (!touched.length) return;
@@ -183,13 +185,14 @@ export function createStore({ now = Date.now, schedule = setTimeout, use = null 
   }
 
   function hear(snap) {
-    const incoming = emptyBook(); incoming.prefs = null; incoming.timer = null;
+    const incoming = emptyBook(); incoming.prefs = null; incoming.timer = null; let mine = null; let given = 0;
     for (const d of snap.docs) {
       const data = d.data() || {};
       if (!snap.metadata.fromCache) exists.add(d.id);
       if (d.id === 'prefs') incoming.prefs = data.prefs ? cleanPrefs(data.prefs) : null;
       else if (d.id === 'timer') incoming.timer = cleanTimer(data.timer);
-      else if (d.id === 'widget') { const { at, ...rest } = data; fed = textOf(rest); }
+      else if (d.id === 'widget') { const { at, ...rest } = data; fed = textOf(rest); given = Date.parse(at) || 0; }
+      else if (d.id === 'link') mine = cleanLink(data);
       else {
         const kind = d.id.split('-')[0];
         if (!KINDS.includes(kind)) continue;
@@ -199,8 +202,10 @@ export function createStore({ now = Date.now, schedule = setTimeout, use = null 
         }
       }
     }
-    const merged = merge(book, incoming);
-    if (merged !== book) { book = merged; keepLocal(); tell(); }
+    const merged = merge(book, incoming); const linked = mine ? { ...mine, fed: Math.max(mine.fed, link?.fed || 0), given } : snap.metadata.fromCache ? link : null;
+    const news = merged !== book || textOf(linked) !== textOf(link); link = linked;
+    if (merged !== book) { book = merged; keepLocal(); }
+    if (news) tell();
     if (snap.metadata.fromCache) return;
     const first = !heard; heard = true;
     if (!first && (busy || dirty.size)) return; // this device's own changes are still on their way
@@ -258,6 +263,8 @@ export function createStore({ now = Date.now, schedule = setTimeout, use = null 
     subscribe(f) { subs.add(f); return () => subs.delete(f); },
     apply, takeBack, connect, flushLocal, flush,
     leave(schedule) { feed = textOf(schedule); hand(); }, // for the widget
+    get link() { return link; },
+    sent(at) { if (!col || !link || at <= link.fed) return; link = { ...link, fed: at }; tell(); col.doc('link').update({ fed: at }).catch(() => {}); }, // the student has just sent the schedule over
     replace(raw) { // a restored backup: its records are stamped now, so that they win everywhere
       const next = cleanBook(raw);
       const changes = KINDS.flatMap((k) => Object.values(next[k]).map((r) => [k, r]));

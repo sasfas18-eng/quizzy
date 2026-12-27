@@ -7,7 +7,8 @@ import * as A from '../js/actions.js';
 import * as M from '../js/model.js';
 import { add } from '../js/dates.js';
 import { exampleChanges } from '../js/example.js';
-import { answerTo, askedBy, feedOf, sessionFrom, short } from '../js/widget.js';
+import { leftOf, pause, sessionOf } from '../js/timer.js';
+import { answerTo, askedBy, cleanLink, feedOf, isBehind, sessionFrom, short, timerOf } from '../js/widget.js';
 
 const T = '2027-01-03'; const NOON = +new Date(`${T}T12:00:00`);
 const put = (book, changes) => M.withChanges(book, changes.map(([k, r]) => [k, M.cleanRecord(k, r.id, { u: 1, ...r })]));
@@ -52,13 +53,15 @@ test('an empty book gives an empty schedule, and deleted things leave it', () =>
 });
 
 // ---- its links ------------------------------------------------------------------------------------
-const min36 = (ms) => Math.round(ms / 6e4).toString(36);
+const min36 = (ms) => Math.round(ms / 6e4).toString(36); const sec36 = (ms) => Math.ceil(ms / 1000).toString(36);
 test('links: what counts as one, and what does not', () => {
   assert.deepEqual(askedBy('open-1a2b3c'), { open: '1a2b3c' });
   const e = min36(NOON);
-  assert.deepEqual(askedBy(`log-50-${e}-abc`, NOON), { log: [{ id: `widget:${e}`, mins: 50, end: NOON, part: 0, key: 'abc' }] });
+  assert.deepEqual(askedBy('add'), { add: true });
+  assert.deepEqual(askedBy(`log-50-${e}-abc`, NOON), { log: [{ id: `widget:s${min36(NOON - 50 * 6e4)}`, old: `widget:${e}`, mins: 50, end: NOON, part: 0, key: 'abc' }] });
+  assert.equal(askedBy(`log-50px75-${e}-abc`, NOON).log[0].id, `widget:s${min36(NOON - 75 * 6e4)}`, 'a session that was paused is known by its start too');
   const two = askedBy(`log-20p-${e}-0-50-${min36(NOON - 2 * 36e5)}-abc`, NOON).log; assert.deepEqual(two.map((x) => [x.mins, x.part, x.key]), [[20, 1, '0'], [50, 0, 'abc']]);
-  for (const bad of ['', 'today', 'open-', 'open-ABC', 'open-../x', 'open-123456789', `log-50-${e}`, `log-4-${e}-0`, `log-301-${e}-0`, `log-50-${min36(NOON + 36e5)}-0`, `log-50-${min36(NOON - 15 * 864e5)}-0`, `log-50-${e}-abc-20`, `log-50-${e}-<b>`, 'log-', `log-${Array(7).fill(`50-${e}-0`).join('-')}`]) assert.equal(askedBy(bad, NOON), null, bad);
+  for (const bad of ['', 'today', 'open-', 'open-ABC', 'open-../x', 'open-123456789', `log-50-${e}`, `log-4-${e}-0`, `log-301-${e}-0`, `log-50-${min36(NOON + 36e5)}-0`, `log-50-${min36(NOON - 15 * 864e5)}-0`, `log-50-${e}-abc-20`, `log-50-${e}-<b>`, 'log-', `log-50x-${e}-0`, 'adds', 'fed-', `fed-${sec36(NOON + 36e5)}`, `fed-${sec36(NOON - 2 * 864e5)}`, `run-50-${e}-0`, `run-50q-${e}-${sec36(NOON + 6e4)}-0`, `run-0-${e}-${sec36(NOON + 6e4)}-0`, `run-301-${e}-${sec36(NOON + 6e4)}-0`, `run-50-${e}-${sec36(NOON + 56 * 6e4)}-0`, `run-50p-${e}-${sec36(51 * 6e4)}-0`, `run-50p-${e}-0-0`, `run-5b-${e}-${sec36(NOON - 1000)}-0`, `log-${Array(7).fill(`50-${e}-0`).join('-')}`]) assert.equal(askedBy(bad, NOON), null, bad);
   assert.equal(askedBy(`log-50-${e}-0-50-${min36(NOON - 20 * 864e5)}-0`, NOON).log.length, 1, 'an old one is left out, the new one stays');
 });
 
@@ -79,6 +82,51 @@ test('sessions from the widget: each is asked about once', () => {
   b = put(b, [['sessions', first]]); assert.deepEqual(answerTo(b, { log }, true)[1].sessions.map((s) => s.mins), [25]);
   b = put(b, [['sessions', { ...sessionFrom(b, sessions[1], ''), x: 1 }]]); assert.deepEqual(answerTo(b, { log }, true), ['finished', { id: first.id, review: true }], 'all known: the newest one opens');
   b = put(b, [['sessions', { ...b.sessions[first.id], x: 1, u: 2 }]]); assert.deepEqual(answerTo(b, { log }, true)[1].sessions.map((s) => s.mins), [50], 'the newest can be kept after all');
+});
+
+test('its clock goes on here: the same session, the same end', () => {
+  const b = example(); const t = M.tasksOf(b).find((x) => !x.done && x.kind === 'lec'); const from = min36(NOON - 20 * 6e4); const until = NOON + 30 * 6e4;
+  const asked = askedBy(`run-50-${from}-${sec36(until)}-${short(t.id)}`, NOON); assert.equal(answerTo(b, asked, false), null, 'the account is asked first');
+  const [name, { run }] = answerTo(b, asked, true); assert.equal(name, 'run'); const clock = timerOf(b, run);
+  assert.deepEqual([clock.id, clock.mode, clock.length, clock.until, clock.task, clock.subj, leftOf(clock, NOON)], [`widget:s${from}`, 'focus', 50, until, t.id, t.subj, 30 * 6e4]);
+  assert.deepEqual({ ...M.cleanTimer({ ...clock, u: 7 }) }, { ...clock, u: 7, x: 0 }, 'the store takes it as it is');
+  b.timer = { ...clock, u: 7 }; assert.deepEqual(answerTo(b, asked, true), ['same'], 'the same tap again only shows it');
+  b.timer = { ...pause(b.timer, NOON), u: 8 }; assert.deepEqual(answerTo(b, asked, true), ['same'], 'and a pause made here stays');
+  assert.equal(answerTo(b, askedBy(`run-55-${from}-${sec36(until + 5 * 6e4)}-${short(t.id)}`, NOON), true)[0], 'run', 'five minutes more on the widget come along');
+  b.timer = { x: 1, u: 9, id: clock.id, w: clock.w }; assert.equal(answerTo(b, asked, true)[0], 'over', 'ended here: it does not start again by itself');
+  b.timer = null; const done = sessionOf({ ...clock, u: 7 }, until, {}); assert.deepEqual([done.id, done.mins, done.part, done.at], [clock.id, 50, 0, until]);
+  const kept = put(b, [['sessions', done]]); assert.equal(answerTo(kept, asked, true)[0], 'over'); assert.deepEqual(answerTo(kept, askedBy(`log-50-${min36(until)}-0`, until), true), ['finished', { id: clock.id, review: true }], 'kept here once, so the widget is not asked about it');
+});
+
+test('its clock while it waits, its break, and one that ended on the way', () => {
+  const b = example(); const from = min36(NOON - 20 * 6e4);
+  const waits = timerOf(b, askedBy(`run-50p-${from}-${sec36(33 * 6e4)}-0`, NOON).run); assert.deepEqual([waits.until, waits.left, waits.task], [0, 33 * 6e4, '']);
+  const rest = askedBy(`run-15b-${from}-${sec36(NOON + 6e4)}-0`, NOON); assert.equal(timerOf(b, rest.run).mode, 'long'); assert.equal(timerOf(b, { ...rest.run, mins: 5 }).mode, 'short');
+  b.timer = M.cleanTimer({ id: 'own', mode: 'focus', length: 50, left: 50 * 6e4, until: NOON + 6e4, u: 1 }); assert.deepEqual(answerTo(b, rest, true), ['same'], 'a break there does not end the work here');
+  b.timer = { ...b.timer, id: `widget:s${min36(NOON - 80 * 6e4)}` }; assert.equal(answerTo(b, rest, true)[0], 'run', 'but it follows the widget\'s own session');
+  const past = askedBy(`run-50-${min36(NOON - 51 * 6e4)}-${sec36(NOON - 6e4)}-0`, NOON); assert.deepEqual([past.log[0].id, past.log[0].mins, past.log[0].end], [`widget:s${min36(NOON - 51 * 6e4)}`, 50, NOON - 6e4]);
+});
+
+test('the widget\'s own word on a session that was kept here with another length', () => {
+  const b = example(); const from = NOON - 50 * 6e4; const id = `widget:s${min36(from)}`; const kept = put(b, [['sessions', { id, at: NOON, date: T, mins: 50, part: 0, note: 'فكرة', tree: 2, task: '', subj: '' }]]);
+  const asked = askedBy(`log-30p-${min36(from + 30 * 6e4)}-0`, NOON); const [name, { sessions: [s] }] = answerTo(kept, asked, true); assert.deepEqual([name, s.id, s.mins, s.was], ['logged', id, 30, 50]);
+  const now = sessionFrom(kept, s, ''); assert.deepEqual([now.mins, now.part, now.note, now.tree], [30, 1, 'فكرة', 2], 'its note and its tree stay');
+  assert.equal(answerTo(kept, askedBy(`log-49p-${min36(from + 49 * 6e4)}-0`, NOON), true)[0], 'finished', 'a minute more or less is no question');
+  const old = put(b, [['sessions', { id: `widget:${min36(NOON)}`, at: NOON, date: T, mins: 50, part: 0 }]]); assert.deepEqual(answerTo(old, askedBy(`log-50-${min36(NOON)}-0`, NOON), true), ['finished', { id: `widget:${min36(NOON)}`, review: true }], 'one that was kept before sessions had their start is known as well');
+});
+
+test('the invitation and the way back from the refresh', () => {
+  assert.deepEqual(answerTo(M.emptyBook(), { add: true }, true), ['builder', {}]); assert.deepEqual(answerTo(example(), { add: true }, true), ['added']); assert.equal(answerTo(M.emptyBook(), { add: true }, false), null);
+  assert.deepEqual(answerTo(M.emptyBook(), askedBy(`fed-${sec36(NOON)}`, NOON), true), ['fed', { at: NOON }]);
+});
+
+test('the student\'s own widget: what the account may say about it, and when it is behind', () => {
+  const refresh = 'https://claude.ai/artifact/AbC123xyz'; assert.deepEqual(cleanLink({ v: 1, refresh, daily: 83 }), { refresh, daily: 83, fed: 0 });
+  for (const bad of [null, {}, { refresh: 'javascript:alert(1)' }, { refresh: 'https://claude.ai.evil.example/artifact/AbC123xyz' }, { refresh: `${refresh}"onclick=` }, { refresh: 'http://claude.ai/artifact/AbC123xyz' }]) assert.equal(cleanLink(bad), null, JSON.stringify(bad));
+  assert.deepEqual(cleanLink({ refresh, daily: 'x', fed: -3 }), { refresh, daily: 0, fed: 0 });
+  const at = (s) => +new Date(`${s}:00Z`); const link = { refresh, daily: 83, fed: 0 }; // 1:23 UTC
+  assert.equal(isBehind(link, at('2027-01-03T09:00'), at('2027-01-03T10:00')), true); assert.equal(isBehind(link, at('2027-01-03T01:00'), at('2027-01-03T10:00')), false, 'the task has carried it since');
+  assert.equal(isBehind(link, at('2027-01-03T01:00'), at('2027-01-03T01:25')), true, 'the task has only just begun'); assert.equal(isBehind({ ...link, fed: at('2027-01-03T09:05') }, at('2027-01-03T09:00'), at('2027-01-03T10:00')), false, 'the student sent it'); assert.equal(isBehind(link, 0, at('2027-01-03T10:00')), false);
 });
 
 test('a session that began before the day turned belongs to that day', () => {
@@ -128,9 +176,41 @@ test('a session of the widget arrives on the page with its lecture, its length a
   assert.ok(sessionFrom(b, sessions[0], sessions[0].task).title);
 });
 
+test('a tap on the widget\'s clock brings the page the very same session', async () => {
+  const b = example(); const feed = feedOf(b, T); const w = widgetOf({ at: new Date(NOON).toISOString(), ...feed }); const start = NOON + 23456; await w.load(start); const first = M.tasksOf(b).find((t) => short(t.id) === feed.items[0].id);
+  assert.ok(!w.links(start, 'medium').some((x) => /^(run|log)-/.test(x)), 'while nothing runs, the clock opens the page itself');
+  w.act('longer', start, { to: 50 }); w.act('go', start); let now = start + 20 * 6e4; const id = `widget:s${min36(start)}`;
+  const runs = (at, size) => [...new Set(w.links(at, size).filter((x) => x.startsWith('run-')))].map((x) => askedBy(x, at).run); const near = (a, c) => Math.abs(a - c) < 1000;
+  const follow = (at, size) => { const [run, ...more] = runs(at, size); assert.ok(run && !more.length, `${size}: one session`); assert.equal(run.id, id, size); return timerOf(b, run); };
+  for (const size of SIZES) { const t = follow(now, size); assert.ok(near(leftOf(t, now), 30 * 6e4), size); assert.equal(t.task, first.id); assert.equal(t.length, 50); }
+  w.act('go', now); now += 25 * 6e4; for (const size of SIZES) { const t = follow(now, size); assert.equal(t.until, 0); assert.ok(near(t.left, 30 * 6e4), `${size}: it waits here too`); }
+  w.act('go', now); w.act('longer', now); for (const size of SIZES) { const t = follow(now + 6e4, size); assert.equal(t.length, 55); assert.ok(near(leftOf(t, now + 6e4), 34 * 6e4), size); }
+  // The page keeps the session at its end. The widget's own word on it names the same one, although it was paused for 25 minutes.
+  const mine = follow(now + 6e4, 'large'); const kept = put(b, [['sessions', sessionOf({ ...mine, x: 0 }, mine.until, {})]]); now += 36 * 6e4;
+  for (const size of SIZES) assert.deepEqual(answerTo(kept, askedBy(w.links(now, size).find((x) => x.startsWith('log-')), now), true), ['finished', { id, review: true }], size);
+  assert.deepEqual(answerTo(b, askedBy(w.links(now, 'large').find((x) => x.startsWith('log-')), now), true)[1].sessions.map((s) => [s.id, s.mins, s.part]), [[id, 55, 0]]);
+  // Its break, and a session that is ended early after a pause.
+  w.act('rest', now); const rest = runs(now + 6e4, 'large')[0]; assert.deepEqual([rest.rest, rest.mins, rest.id], [true, 5, `widget:s${min36(now)}`]);
+  now += 10 * 6e4; w.act('go', now); w.act('go', now + 12 * 6e4); w.act('go', now + 30 * 6e4); w.act('finish', now + 40 * 6e4); const log = askedBy(w.links(now + 41 * 6e4, 'medium').find((x) => x.startsWith('log-')), now + 41 * 6e4).log;
+  assert.deepEqual(log.map((x) => [x.id, x.mins, x.part]), [[`widget:s${min36(now)}`, 22, 1], [id, 55, 0]]);
+});
+
+test('a session that ran while the widget got its new code is known by its start as well', async () => {
+  const w = widgetOf(null); const from = NOON - 10 * 6e4; Object.assign(w.state, { end: NOON + 40 * 6e4, total: 50 * 6e4 }); assert.equal(askedBy(w.links(NOON, 'large').find((x) => x.startsWith('run-')), NOON).run.id, `widget:s${min36(from)}`);
+  await w.load(NOON); assert.equal(w.state.from, from); w.act('go', NOON + 6e4); assert.equal(askedBy(w.links(NOON + 36e5, 'large').find((x) => x.startsWith('run-')), NOON + 36e5).run.id, `widget:s${min36(from)}`);
+});
+
+test('an empty schedule invites to add lectures, and the link leads there', async () => {
+  const w = widgetOf({ at: new Date(NOON).toISOString(), ...feedOf(M.emptyBook(), T) }); await w.load(NOON); for (const size of ['medium', 'large', 'extraLarge', 'extraWide']) assert.deepEqual(w.links(NOON, size), ['add'], size);
+});
+
 test('six sessions at most travel in one link, the newest first', async () => {
   const w = widgetOf(null); await w.load(NOON); let now = NOON; w.act('longer', now, { to: 180 });
   for (let i = 0; i < 9; i++) { w.act('go', now); now += 181 * 6e4; }
   const log = askedBy(w.links(now, 'large').find((x) => x.startsWith('log-')), now).log; assert.equal(log.length, 6); assert.ok(log.every((x, i) => !i || x.end < log[i - 1].end));
   assert.ok(w.links(now, 'large').find((x) => x.startsWith('log-')).length <= 128);
+  // Each of them paused and tied to a lecture with a long key: fewer fit, and the link still counts.
+  const long = 'zzzzzzz'; w.state.items = [{ id: long, exam: false, day: 0, time: '', name: 'مادة', title: '', tone: 0, mins: 50 }]; now += 3 * 864e5;
+  for (let i = 0; i < 6; i++) { w.act('go', now, { id: long }); w.act('go', now + 100 * 6e4); w.act('go', now + 200 * 6e4); w.act('finish', now + 330 * 6e4 - 60e3); now += 331 * 6e4; }
+  const link = w.links(now, 'large').find((x) => x.startsWith('log-')); assert.ok(link.length <= 128, `${link.length}`); const some = askedBy(link, now).log; assert.ok(some.length >= 4, `${some.length}`); assert.ok(some.every((x) => x.key === long));
 });

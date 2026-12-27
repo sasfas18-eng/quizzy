@@ -367,23 +367,25 @@ function Finished({ id, rest = 'short', review = false }) {
 
 // Sessions of the timer on the iPad. The widget cannot write here: its link brings them, and the student says what each was for.
 function Logged({ sessions }) {
-  const app = useApp(); const { book, today } = app; const one = sessions.length === 1;
-  const [on, setOn] = useState(() => sessions.map((s) => s.task || 'free')); const [ticks, setTicks] = useState([]); const [note, setNote] = useState('');
+  const app = useApp(); const { book, today } = app; const one = sessions.length === 1; const old = (s) => book.sessions[s.id];
+  const was = one ? sessions[0].was : 0; // the page's own clock kept this one with another length
+  const [on, setOn] = useState(() => sessions.map((s) => s.task || 'free')); const [ticks, setTicks] = useState([]); const [note, setNote] = useState(() => (one && old(sessions[0])?.note) || '');
   const list = [...new Map([...sessions.map((s) => book.tasks[s.task]), ...app.look.late, ...M.tasksOn(book, today).filter((t) => !t.done)].filter((t) => t && !t.x).map((t) => [t.id, book.tasks[t.id]])).values()];
   const name = (t) => { const s = A.subjectOf(book, t.subj); return `${s ? `${s.name}: ` : ''}${A.titleOf(book, t)}`; };
   const when = (s) => { const d = studyNow(book.prefs.newDay, new Date(s.end)); return `${duration(s.mins)}، خلصت ${relDay(d.today, today)} ${hourWords(d.minute)}`; };
   const keep = sessions.map((s, i) => ({ s, task: on[i] })).filter((x) => x.task !== 'no'); const mins = keep.reduce((m, { s }) => m + s.mins, 0);
   const lecs = list.filter((t) => !t.done && keep.some((x) => x.task === t.id));
   const save = () => {
-    const had = M.live(book.sessions).filter((x) => !x.part).length; const now = had + keep.filter(({ s }) => !s.part).length; const tree = TREES.find((x) => x.at > had && x.at <= now);
-    app.run([...sessions.map((s, i) => ['sessions', { ...sessionFrom(book, s, on[i]), note, x: on[i] === 'no' ? 1 : 0 }]), ...lecs.filter((t) => ticks.includes(t.id)).flatMap((t) => A.toggleTask(book, t.id, today))],
+    const whole = (x) => (x && !x.x && !x.part ? 1 : 0); const had = M.live(book.sessions).filter(whole).length; const now = keep.reduce((n, { s }) => n + whole(s) - whole(old(s)), had); const tree = TREES.find((x) => x.at > had && x.at <= now);
+    app.run([...sessions.map((s, i) => [s, on[i]]).filter(([s, task]) => task !== 'no' || !s.was).map(([s, task]) => ['sessions', { ...sessionFrom(book, s, task), note: one ? note : old(s)?.note || '', x: task === 'no' ? 1 : 0 }]), ...lecs.filter((t) => ticks.includes(t.id)).flatMap((t) => A.toggleTask(book, t.id, today))],
       { label: 'تسجيل الجلسة', text: `انحفظت ${duration(mins)} من المذاكرة${tree ? `، وانفتحت لك شجرة: ${tree.name}` : ''}` });
     app.close();
   };
-  const refuse = () => { app.store.apply(sessions.map((s) => ['sessions', { ...sessionFrom(book, s, ''), x: 1 }])); app.close(); };
+  const refuse = () => { app.store.apply(sessions.filter((s) => !s.was).map((s) => ['sessions', { ...sessionFrom(book, s, ''), x: 1 }])); app.close(); };
   return html`<${Dialog} title=${one ? 'جلسة من الودجت' : 'جلسات من الودجت'} sub=${one ? when(sessions[0]) : `${sessionsCount(sessions.length)}، ${duration(sessions.reduce((m, s) => m + s.mins, 0))}`} onClose=${app.close}
-    foot=${html`<${Btn} kind="go lg" icon="check" disabled=${!keep.length} onClick=${save}>${one ? 'سجّلها' : `سجّل ${sessionsCount(keep.length)}`}</${Btn}><${Btn} kind="soft lg" onClick=${refuse}>${one ? 'لا تسجّلها' : 'لا تسجّل شي'}</${Btn}>`}>
-    ${one && !sessions[0].part && html`<${Planted} kind=${book.prefs.tree} />`}
+    foot=${html`<${Btn} kind="go lg" icon="check" disabled=${!keep.length} onClick=${save}>${was ? `عدّلها إلى ${duration(mins)}` : one ? 'سجّلها' : `سجّل ${sessionsCount(keep.length)}`}</${Btn}><${Btn} kind="soft lg" onClick=${refuse}>${was ? 'خلّها مثل ما هي' : one ? 'لا تسجّلها' : 'لا تسجّل شي'}</${Btn}>`}>
+    ${was > 0 && html`<p>هي محفوظة عندك ${duration(was)}، ومؤقت الودجت حسبها ${duration(sessions[0].mins)}.</p>`}
+    ${one && !sessions[0].part && !was && html`<${Planted} kind=${book.prefs.tree} />`}
     ${sessions.map((s, i) => html`<${Field} key=${s.id} id=${`w-${i}`} label=${one ? 'على وش ذاكرت؟' : when(s)}><select id=${`w-${i}`} value=${on[i]} onChange=${(e) => setOn(on.map((x, j) => (j === i ? e.target.value : x)))}>${list.map((t) => html`<option key=${t.id} value=${t.id}>${name(t)}</option>`)}<option value="free">تركيز حر</option>${!one && html`<option value="no">لا تسجّلها</option>`}</select></${Field}>`)}
     ${lecs.map((t) => html`<${Switch} key=${t.id} id=${`w-tick-${t.id}`} label=${`خلصت ${A.titleOf(book, t)}`} hint="أشّرها وتتقدم على الدرب" on=${ticks.includes(t.id)} set=${(v) => setTicks(v ? [...ticks, t.id] : ticks.filter((x) => x !== t.id))} />`)}
     ${one && html`<${Field} id="w-note" label="وش أهم شي ثبت معك؟ (اختياري)"><textarea id="w-note" rows="3" maxlength="4000" value=${note} onInput=${(e) => setNote(e.target.value)}></textarea></${Field}>`}

@@ -366,10 +366,10 @@ export function cleanBook(raw) {
 }
 export function cleanTimer(t) {
   if (!t || typeof t !== 'object') return null;
-  if (t.x) return { x: 1, u: int(t.u, 0, 9e15, 0), id: str(t.id, 90) };
+  if (t.x) return { x: 1, u: int(t.u, 0, 9e15, 0), id: str(t.id, 90), w: str(t.w, 40) };
   if (!['focus', 'short', 'long'].includes(t.mode)) return null;
   const length = int(t.length, 1, 600, 25);
-  return { id: str(t.id, 90) || uid(), mode: t.mode, length, left: int(t.left, 0, length * 6e4, length * 6e4), until: int(t.until, 0, 9e15, 0), task: str(t.task, 90), title: str(t.title, 180), subj: str(t.subj, 90), tree: int(t.tree, 0, 20, 0), u: int(t.u, 0, 9e15, 0), x: 0 };
+  return { id: str(t.id, 90) || uid(), mode: t.mode, length, left: int(t.left, 0, length * 6e4, length * 6e4), until: int(t.until, 0, 9e15, 0), task: str(t.task, 90), title: str(t.title, 180), subj: str(t.subj, 90), tree: int(t.tree, 0, 20, 0), w: str(t.w, 40), u: int(t.u, 0, 9e15, 0), x: 0 }; // w: for a session of the iPad's widget
 }
 
 // ---- bringing data from the first site ----------------------------------------------------------
