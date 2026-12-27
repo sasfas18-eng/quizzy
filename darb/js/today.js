@@ -90,6 +90,7 @@ function TimerFace({ big = false }) {
   const m = t ? t.mode : mode;
   const left = t ? leftOf(t, now) : book.prefs[m] * 6e4;
   const open = [...app.look.late, ...tasksOn(book, today)].filter((x) => !x.done);
+  const far = book.tasks[app.chosen]; if (far && !far.x && !far.done && !open.some((x) => x.id === far.id)) open.push(far); // a lecture of a later day, picked from its window or the widget
   const chosen = t ? book.tasks[t.task] : app.chosen === 'free' ? null : open.find((x) => x.id === app.chosen) || open[0] || null;
   const total = t ? t.length * 6e4 : left;
   const [step, most] = DIAL[m]; const mins = book.prefs[m]; const [said, setSaid] = useState('');

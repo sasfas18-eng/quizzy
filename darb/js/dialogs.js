@@ -3,7 +3,7 @@ import { html, useEffect, useLayoutEffect, useMemo, useRef, useState } from './v
 import { Btn, CapEditor, DayStrip, Dialog, Field, Icon, IconBtn, LoadBars, STATE_WORD, Segment, Stepper, Switch, Tag, Woven, capWords, useApp, useLater } from './ui.js';
 import { Hoopoe, Rover, TREES, Tree } from './art.js';
 import { fly, greet, skip, sprout, still } from './motion.js';
-import { DAYS, clock, count, daysCount, diff, duration, hourWords, lectures, longDate, parseClock, relDay, valid, cardsCount, sessionsCount, tasksCount } from './dates.js';
+import { DAYS, clock, count, daysCount, diff, duration, hourWords, lectures, longDate, parseClock, relDay, studyNow, valid, cardsCount, sessionsCount, tasksCount } from './dates.js';
 import * as A from './actions.js';
 import * as M from './model.js';
 import { remedies } from './planner.js';
@@ -15,6 +15,7 @@ import { WeekCard, picture, weekOf } from './share.js';
 import { KeepWords, Match, Papers, PickFiles, ShelfRoom } from './papers.js';
 import { MOST, filesCount, nameFiles, sift, typeOf } from './lecfiles.js';
 import { shelf, toss } from './shelf.js';
+import { sessionFrom } from './widget.js';
 
 // What to tell the student when Claude could not answer.
 const aiTrouble = (e) => (['not_granted', 'sampling_disabled', 'not_declared', 'capability_disabled', 'capability_removed', 'images_unavailable'].includes(e?.code) ? 'Claude غير متاح في هذه الصفحة. اكتبها بنفسك.'
@@ -363,6 +364,31 @@ function Finished({ id, rest = 'short', review = false }) {
   </${Dialog}>`;
 }
 
+// Sessions of the timer on the iPad. The widget cannot write here: its link brings them, and the student says what each was for.
+function Logged({ sessions }) {
+  const app = useApp(); const { book, today } = app; const one = sessions.length === 1;
+  const [on, setOn] = useState(() => sessions.map((s) => s.task || 'free')); const [ticks, setTicks] = useState([]); const [note, setNote] = useState('');
+  const list = [...new Map([...sessions.map((s) => book.tasks[s.task]), ...app.look.late, ...M.tasksOn(book, today).filter((t) => !t.done)].filter((t) => t && !t.x).map((t) => [t.id, book.tasks[t.id]])).values()];
+  const name = (t) => { const s = A.subjectOf(book, t.subj); return `${s ? `${s.name}: ` : ''}${A.titleOf(book, t)}`; };
+  const when = (s) => { const d = studyNow(book.prefs.newDay, new Date(s.end)); return `${duration(s.mins)}، خلصت ${relDay(d.today, today)} ${hourWords(d.minute)}`; };
+  const keep = sessions.map((s, i) => ({ s, task: on[i] })).filter((x) => x.task !== 'no'); const mins = keep.reduce((m, { s }) => m + s.mins, 0);
+  const lecs = list.filter((t) => !t.done && keep.some((x) => x.task === t.id));
+  const save = () => {
+    const had = M.live(book.sessions).filter((x) => !x.part).length; const now = had + keep.filter(({ s }) => !s.part).length; const tree = TREES.find((x) => x.at > had && x.at <= now);
+    app.run([...sessions.map((s, i) => ['sessions', { ...sessionFrom(book, s, on[i]), note, x: on[i] === 'no' ? 1 : 0 }]), ...lecs.filter((t) => ticks.includes(t.id)).flatMap((t) => A.toggleTask(book, t.id, today))],
+      { label: 'تسجيل الجلسة', text: `انحفظت ${duration(mins)} من المذاكرة${tree ? `، وانفتحت لك شجرة: ${tree.name}` : ''}` });
+    app.close();
+  };
+  const refuse = () => { app.store.apply(sessions.map((s) => ['sessions', { ...sessionFrom(book, s, ''), x: 1 }])); app.close(); };
+  return html`<${Dialog} title=${one ? 'جلسة من الودجت' : 'جلسات من الودجت'} sub=${one ? when(sessions[0]) : `${sessionsCount(sessions.length)}، ${duration(sessions.reduce((m, s) => m + s.mins, 0))}`} onClose=${app.close}
+    foot=${html`<${Btn} kind="go lg" icon="check" disabled=${!keep.length} onClick=${save}>${one ? 'سجّلها' : `سجّل ${sessionsCount(keep.length)}`}</${Btn}><${Btn} kind="soft lg" onClick=${refuse}>${one ? 'لا تسجّلها' : 'لا تسجّل شي'}</${Btn}>`}>
+    ${one && !sessions[0].part && html`<${Planted} kind=${book.prefs.tree} />`}
+    ${sessions.map((s, i) => html`<${Field} key=${s.id} id=${`w-${i}`} label=${one ? 'على وش ذاكرت؟' : when(s)}><select id=${`w-${i}`} value=${on[i]} onChange=${(e) => setOn(on.map((x, j) => (j === i ? e.target.value : x)))}>${list.map((t) => html`<option key=${t.id} value=${t.id}>${name(t)}</option>`)}<option value="free">تركيز حر</option>${!one && html`<option value="no">لا تسجّلها</option>`}</select></${Field}>`)}
+    ${lecs.map((t) => html`<${Switch} key=${t.id} id=${`w-tick-${t.id}`} label=${`خلصت ${A.titleOf(book, t)}`} hint="أشّرها وتتقدم على الدرب" on=${ticks.includes(t.id)} set=${(v) => setTicks(v ? [...ticks, t.id] : ticks.filter((x) => x !== t.id))} />`)}
+    ${one && html`<${Field} id="w-note" label="وش أهم شي ثبت معك؟ (اختياري)"><textarea id="w-note" rows="3" maxlength="4000" value=${note} onInput=${(e) => setNote(e.target.value)}></textarea></${Field}>`}
+  </${Dialog}>`;
+}
+
 // ---- cards --------------------------------------------------------------------------------------
 function Card({ id = null, subj = '', task = '', text = '', images = null }) {
   const app = useApp(); const { book, kept } = app; const c = id ? book.cards[id] : null; const subjects = M.subjectsOf(book);
@@ -455,4 +481,4 @@ function Settings({ at = null }) {
       ${sure ? html`<div class="verdict crunch"><b>متأكد؟</b><div><p>تنحذف موادك ومهامك وغابتك وبطاقاتك من كل أجهزتك.${papers.length ? ` ومعها ${filesCount(papers.length)} لمحاضراتك، وهذه ما ترجع بالتراجع.` : ''}</p><div class="acts"><${Btn} kind="danger" onClick=${wipe}>احذف كل شي</${Btn}><${Btn} kind="soft" onClick=${() => setSure(false)}>لا، خلّها</${Btn}></div></div></div>` : html`<${Btn} kind="quiet danger" icon="trash-2" onClick=${() => setSure(true)}>احذف كل بياناتي</${Btn}>`}</section>
   </${Dialog}>`;
 }
-export const DIALOGS = { builder: Builder, days: Days, rescue: Rescue, preview: Preview, copy: Copy, week: Week, subject: Subject, task: Task, finished: Finished, card: Card, notes: Notes, settings: Settings, match: Match };
+export const DIALOGS = { builder: Builder, days: Days, rescue: Rescue, preview: Preview, copy: Copy, week: Week, subject: Subject, task: Task, finished: Finished, logged: Logged, card: Card, notes: Notes, settings: Settings, match: Match };

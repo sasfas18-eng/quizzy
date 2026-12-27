@@ -1,0 +1,25 @@
+{
+ "name": "مؤقت درب سعّد",
+ "prompt": "ابيك تضيف ودج فالايباد ينحط فيه التايمر ، وجدول المواد",
+ "look": {
+  "level": 3,
+  "style": "Crest timer",
+  "idea": "Time left in my session, and what I study next",
+  "hero": "A fan of seven feathers over the time",
+  "verdict": "لين 10:42 / خلصت",
+  "archetype": "arc",
+  "palette": "lavender ground, violet ink, apricot feathers with dark tips",
+  "type": "rounded, time 34 to 48, rows 13 over 13"
+ },
+ "hosts": [],
+ "location": false,
+ "settings": [],
+ "input": true,
+ "connector": null,
+ "feed": true,
+ "updates": [
+  { "kind": "clock", "origin": "inferred", "every": "second" },
+  { "kind": "clock", "origin": "inferred", "every": 1440 },
+  { "kind": "routine", "origin": "inferred", "cron": "CRON_TZ=Asia/Riyadh 23 4 * * *", "when": "كل يوم حوالي 4:23 الفجر", "reads": [], "most": { "items": 20, "days": 10 } }
+ ]
+}

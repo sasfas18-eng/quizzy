@@ -20,6 +20,7 @@ import { apart, filesCount } from './lecfiles.js';
 import { clearExample, exampleChanges, hasExample } from './example.js';
 import { readyToSave, saveFile, saved } from './files.js';
 import { plainColours } from './colours.js';
+import { answerTo, askedBy, feedOf } from './widget.js';
 
 const store = createStore();
 const ROUTES = [['today', 'اليوم', 'house', Today], ['path', 'الدرب', 'route', Path], ['cards', 'البطاقات', 'layers', Cards], ['forest', 'غابتي', 'trees', Forest], ['stats', 'إحصائياتي', 'chart-no-axes-column', Stats]];
@@ -56,8 +57,9 @@ function Root() {
     document.addEventListener('visibilitychange', seen);
     return () => { clearInterval(id); document.removeEventListener('visibilitychange', seen); };
   }, [book.prefs.newDay, book.timer?.until]);
+  const [asked, setAsked] = useState(() => askedBy(location.hash.slice(1))); // by a link of the iPad's widget
   useEffect(() => {
-    const on = () => { setRoute(readRoute()); scrollTo(0, 0); };
+    const on = () => { setRoute(readRoute()); scrollTo(0, 0); const a = askedBy(location.hash.slice(1)); if (a) setAsked(a); };
     addEventListener('hashchange', on);
     return () => removeEventListener('hashchange', on);
   }, []);
@@ -178,6 +180,22 @@ function Root() {
     build: () => open('builder'), example: app.example, next: () => open('builder', { edit: id }), rescue: () => open('rescue'), adjust: () => open('days'), catch: app.catchUp, ahead: app.ahead,
     preview: () => open('preview'), cards: () => app.go('cards'), notes: () => open('notes', { subj: id }),
   }[what]?.());
+
+  // The iPad's widget. Its schedule follows the book a moment later, and at once when the student leaves the page.
+  useEffect(() => {
+    const give = () => store.leave(feedOf(store.book, today)); const id = setTimeout(give, 2500);
+    const off = () => { if (document.hidden) give(); };
+    document.addEventListener('visibilitychange', off);
+    return () => { clearTimeout(id); document.removeEventListener('visibilitychange', off); };
+  }, [book, today]);
+  useEffect(() => {
+    const [what, props] = (asked && answerTo(book, asked, store.status !== 'connecting')) || []; if (!what) return;
+    setAsked(null);
+    try { history.replaceState(history.state, '', `${location.href.split('#')[0]}#today`); } catch { /* then a reload asks again */ }
+    if (what === 'gone') { toast(store.status === 'offline' ? 'ما وصلت لحسابك الآن. جرّب مرة ثانية إذا رجع الاتصال.' : 'ما لقيت هذه المحطة. يمكن تغيّر جدولك بعد آخر تحديث للودجت.'); return; }
+    if (what === 'task') choose(props.id);
+    open(what, props); if (what === 'finished') toast('هذه الجلسة مسجّلة عندك.', null, 4000);
+  }, [asked, book, store.status]);
 
   // Finished lectures of a past day that nobody ticked: spread again on their own, if the student asked for that.
   const caught = useRef('');

@@ -1,0 +1,6 @@
+# The widget's code is widget.js and widget.json. The checks of the widget write the rest, and the published copy,
+# with the page's address and the student's own schedule, never comes here.
+*
+!.gitignore
+!widget.js
+!widget.json

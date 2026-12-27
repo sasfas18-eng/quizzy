@@ -156,3 +156,40 @@ test('an old change that arrives late does not bury a newer one', async () => {
   assert.equal(laptop.book.tasks.a.title, 'new'); assert.equal(kept(), 'new', 'the account has the newer one again'); assert.equal(phone.book.tasks.a.title, 'new', 'and so does the phone');
   const writes = s.state.writes; await wait(40); assert.equal(s.state.writes, writes, 'and nobody goes on writing');
 });
+
+// ---- the short schedule that the page leaves for the iPad's widget ----
+const plan = (day, ...ids) => ({ newDay: 240, items: ids.map((id) => ({ id, kind: 'study', day, title: id })), days: [{ day, load: '' }] });
+const left = (s) => s.docs.get('widget');
+
+test('the schedule goes up beside the book, once, and never as an empty one that nobody needs', async () => {
+  const s = server(); const a = createStore({ use: s.use, schedule: fast });
+  a.leave(plan('2027-01-03', 'x')); await a.connect(); await wait(20);
+  assert.deepEqual(left(s).items.map((x) => x.id), ['x'], 'what was left before the account answered goes up after it'); assert.match(left(s).at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+  const n = s.state.writes; a.leave(plan('2027-01-03', 'x')); await wait(20); assert.equal(s.state.writes, n, 'the same schedule is not sent again');
+  const b = createStore({ use: s.use, schedule: fast }); await b.connect(); b.leave({ days: [{ load: '', day: '2027-01-03' }], items: [{ title: 'x', day: '2027-01-03', kind: 'study', id: 'x' }], newDay: 240 }); await wait(20);
+  assert.equal(s.state.writes, n, 'nor by another device, in whatever order its parts come');
+  a.leave(plan('2027-01-03')); await wait(20); assert.deepEqual(left(s).items, [], 'an emptied schedule does go up');
+  const t = server(); const c = createStore({ use: t.use, schedule: fast }); await c.connect(); c.leave(plan('2027-01-03')); await wait(20); assert.equal(t.state.writes, 0, 'a visitor with nothing writes nothing');
+});
+
+test('two devices that see different days do not answer each other for ever', async () => {
+  const s = server(); const a = createStore({ use: s.use, schedule: fast }); const b = createStore({ use: s.use, schedule: fast }); await a.connect(); await b.connect(); await wait();
+  a.leave(plan('2027-01-03', 'x')); b.leave(plan('2027-01-04', 'x')); await wait(60);
+  const n = s.state.writes; assert.ok(n <= 3, `${n} writes`); await wait(60); assert.equal(s.state.writes, n);
+});
+
+test('a schedule that does not get through is no unsaved work, and goes up with the next change', async () => {
+  const s = server(); const a = createStore({ use: s.use, schedule: fast }); await a.connect(); await wait(20);
+  s.state.down = true; a.leave(plan('2027-01-03', 'x')); await wait(20);
+  assert.equal(a.status, 'synced'); assert.equal(a.pending, 0); assert.equal(left(s), undefined);
+  s.state.down = false; a.apply([task('y')]); await wait(20);
+  assert.deepEqual(left(s).items.map((x) => x.id), ['x']); assert.equal(a.status, 'synced'); assert.ok(!('widget' in a.book) && a.book.tasks.y);
+});
+
+test('the newest schedule wins when one is still on its way', async () => {
+  const s = server(); const real = s.use; let open; const gate = new Promise((r) => { open = r; });
+  const slow = async (n) => { const x = await real(n); if (n !== 'db') return x; const col = x.collection(''); return { collection: () => ({ doc: (id) => ({ set: async (v) => { if (id === 'widget') await gate; return col.doc(id).set(v); }, update: (v) => col.doc(id).update(v) }), onSnapshot: (f) => col.onSnapshot(f) }) }; };
+  const a = createStore({ use: slow, schedule: fast }); await a.connect(); await wait(10);
+  a.leave(plan('2027-01-03', 'x')); await wait(5); a.leave(plan('2027-01-03', 'x', 'y')); await wait(5); open(); await wait(20);
+  assert.deepEqual(left(s).items.map((x) => x.id), ['x', 'y']);
+});

@@ -6,6 +6,9 @@ const KEY = 'darb:1';
 const LAST = 'darb:last';
 const SHARDS = 16; // documents per kind, so that none comes near the 256 KB a document may hold
 
+// The same words for the same thing: the account may give the parts of a record back in another order.
+const textOf = (v) => JSON.stringify(v, (_, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x));
+
 const read = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const write = (k, v) => { try { localStorage.setItem(k, v); return true; } catch { return false; } };
 
@@ -34,6 +37,9 @@ export function createStore({ now = Date.now, schedule = setTimeout, use = null 
   const subs = new Set();
   let undo = [];
   let busy = false;
+  let feed = ''; // the short schedule for the iPad's widget that has still to go up, and the one the account has
+  let fed = '';
+  let feeding = false;
   let retry = 0;
   let timer = null;
   let saveTimer = null;
@@ -127,7 +133,7 @@ export function createStore({ now = Date.now, schedule = setTimeout, use = null 
   }
   async function flush() {
     if (!col || busy || !heard) return;
-    if (!dirty.size) { setStatus('synced'); return; }
+    if (!dirty.size) { setStatus('synced'); hand(); return; }
     busy = true;
     setStatus('saving');
     const refused = new Map(); // documents the account will not take as they are, such as one that has grown too big
@@ -148,6 +154,7 @@ export function createStore({ now = Date.now, schedule = setTimeout, use = null 
         }
       }
       retry = 0;
+      hand();
       for (const [doc, ids] of refused) if (!dirty.has(doc)) dirty.set(doc, ids); // tried again with the next change
       if (refused.size && !wrote) { col = null; setStatus('device'); } else setStatus(refused.size ? 'full' : 'synced'); // nothing taken at all: this person may only look
     } catch (e) {
@@ -162,6 +169,19 @@ export function createStore({ now = Date.now, schedule = setTimeout, use = null 
     } finally { busy = false; }
   }
 
+  // The widget's schedule is worked out from the book, so it is never merged and never counts as unsaved work: if it does
+  // not get through, the next change brings it again. It goes up when the book or the day of this device has changed, and
+  // never in answer to another device's: two that see different days would answer each other for ever.
+  async function hand() {
+    if (!feed || !col || !heard || feeding || (dirty.size && !busy)) return;
+    const text = feed; const schedule = JSON.parse(text);
+    if (text === fed || (!fed && !schedule.items.length)) { feed = ''; return; }
+    feeding = true;
+    try { await col.doc('widget').set({ at: new Date(now()).toISOString().replace(/\.\d+/, ''), ...schedule }); fed = text; } catch { /* no word of it to the student */ }
+    feeding = false;
+    if (fed === text) { if (feed === text) feed = ''; else hand(); }
+  }
+
   function hear(snap) {
     const incoming = emptyBook(); incoming.prefs = null; incoming.timer = null;
     for (const d of snap.docs) {
@@ -169,6 +189,7 @@ export function createStore({ now = Date.now, schedule = setTimeout, use = null 
       if (!snap.metadata.fromCache) exists.add(d.id);
       if (d.id === 'prefs') incoming.prefs = data.prefs ? cleanPrefs(data.prefs) : null;
       else if (d.id === 'timer') incoming.timer = cleanTimer(data.timer);
+      else if (d.id === 'widget') { const { at, ...rest } = data; fed = textOf(rest); }
       else {
         const kind = d.id.split('-')[0];
         if (!KINDS.includes(kind)) continue;
@@ -192,7 +213,7 @@ export function createStore({ now = Date.now, schedule = setTimeout, use = null 
     };
     for (const kind of KINDS) for (const r of Object.values(book[kind])) behind(shardOf(kind, r.id), r.id, r, incoming[kind][r.id]);
     behind('prefs', true, book.prefs, incoming.prefs); behind('timer', true, book.timer, incoming.timer);
-    if (dirty.size) push(first ? 0 : 500); else if (first) setStatus('synced');
+    if (dirty.size) push(first ? 0 : 500); else { if (first) setStatus('synced'); hand(); }
   }
 
   async function connect() {
@@ -236,6 +257,7 @@ export function createStore({ now = Date.now, schedule = setTimeout, use = null 
     get undoLabel() { return undo.length ? undo[undo.length - 1].label : ''; },
     subscribe(f) { subs.add(f); return () => subs.delete(f); },
     apply, takeBack, connect, flushLocal, flush,
+    leave(schedule) { feed = textOf(schedule); hand(); }, // for the widget
     replace(raw) { // a restored backup: its records are stamped now, so that they win everywhere
       const next = cleanBook(raw);
       const changes = KINDS.flatMap((k) => Object.values(next[k]).map((r) => [k, r]));
