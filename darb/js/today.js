@@ -1,7 +1,8 @@
 // Today: the hoopoe's news, the day's stations, and the focus timer.
 import { html, useEffect, useRef, useState } from './vendor/htm-preact.js';
 import { Btn, Empty, Icon, IconBtn, STATE_WORD, Segment, Tag, Woven, useApp, useDark, useHold, useNow } from './ui.js';
-import { Crest, Gate, Khuzama, Oasis, TREES, Tree, calmMotion } from './art.js';
+import { Crest, Gate, Khuzama, Oasis, Perched, TREES, Tree } from './art.js';
+import { SLEEP, WALK, calmMotion, reward, skip, useLife } from './motion.js';
 import { add, count, dayMonth, dayName, daysCount, diff, duration, hijri, hourWords, longDate, relDay } from './dates.js';
 import { prayerWalls, prayers } from './prayers.js';
 import { partOf, state, subjectOf, timeline, titleOf } from './actions.js';
@@ -25,7 +26,7 @@ export function Station({ t, at = null, late = false }) {
   const spent = spentOn(book, t.id);
   const mark = { rev: 'repeat', fin: 'target' }[t.kind];
   return html`<li class=${`station t${s ? s.tone : 0} ${t.done ? 'done' : ''} ${on ? 'on' : ''}`}>
-    <button type="button" class="stone" aria-pressed=${!!t.done} aria-label=${`${t.done ? 'ألغِ إنجاز' : 'خلصت'}${t.kind === 'lec' && t.title ? ` المحاضرة ${t.n + 1}` : ''}: ${title}`} onClick=${() => app.tick(t.id)}>${t.done ? html`<${Icon} name="check" size=${20} />` : mark ? html`<${Icon} name=${mark} size=${17} />` : t.kind === 'lec' ? html`<b>${t.n + 1}</b>` : ''}</button>
+    <button type="button" class="stone" aria-pressed=${!!t.done} aria-label=${`${t.done ? 'ألغِ إنجاز' : 'خلصت'}${t.kind === 'lec' && t.title ? ` المحاضرة ${t.n + 1}` : ''}: ${title}`} onClick=${(e) => { if (!t.done) reward(e.currentTarget, t.date === today && !tasksOn(book, today).some((x) => !x.done && x.id !== t.id)); app.tick(t.id); }}>${t.done ? html`<${Icon} name="check" size=${20} />` : mark ? html`<${Icon} name=${mark} size=${17} />` : t.kind === 'lec' ? html`<b>${t.n + 1}</b>` : ''}</button>
     <button type="button" class="station-main" onClick=${() => app.open('task', { id: t.id })}>
       <strong>${title}</strong>
       <span class="meta">${at !== null && !t.done && html`<b class="at">${hourWords(at)}</b>`}${s && html`<${Tag} s=${s} />`}<span>${duration(t.mins)}</span>${t.rep && html`<span>${t.rep[0] === 'w' ? 'كل أسبوع' : 'كل يوم'}</span>`}${part && html`<span>${part}</span>`}${late && html`<span class="was">كانت ${relDay(t.date, today)}</span>`}${spent > 0 && html`<span>ذاكرت ${duration(spent)}</span>`}${t.note && html`<${Icon} name="notebook-pen" size=${15} />`}${filesFor(book, t).length > 0 && html`<${Icon} name="paperclip" size=${15} />`}</span>
@@ -70,6 +71,16 @@ export function useScene() {
   return ART[scene === 'night' || dark ? 'night' : 'lake'];
 }
 
+// He goes through the session with the student, one small hop after another, as far as the bar under him is woven.
+// In a break he naps.
+const HOPS = 40;
+function Walker({ part, on, nap }) {
+  const box = useRef(); const was = useRef({ on, at: 0 }); const at = nap ? 0 : Math.floor(part * HOPS + 1e-6) / HOPS;
+  useLife(box, nap ? SLEEP : WALK, nap ? { gap: [3900, 5200], first: 400 } : { gap: [5000, 12000], first: 2400 });
+  useEffect(() => { const old = was.current; was.current = { on, at }; if (on && !nap && (!old.on || at > old.at)) skip(box.current, old.on ? 7 : 13); }, [on, at]);
+  return html`<svg class="hoopoe walker" ref=${box} viewBox="0 0 120 120" aria-hidden="true" style=${{ insetInlineStart: `calc((100% - var(--w)) * ${at})` }}><g transform="matrix(-1 0 0 1 120 0)"><${Perched} asleep=${nap} /></g></svg>`;
+}
+
 // How far one tap moves each length, and where it stops.
 const DIAL = { focus: [5, 180], short: [1, 60], long: [5, 60] };
 function TimerFace({ big = false }) {
@@ -102,7 +113,7 @@ function TimerFace({ big = false }) {
       <div class="time" role="timer" aria-label=${`باقي ${duration(Math.ceil(left / 6e4))}`}>${clockFace(left)}</div>
       ${!t && html`<${IconBtn} icon="minus" label=${`نقّص مدة ${MODES[m]}`} disabled=${mins <= step} onClick=${() => turn(Math.ceil(mins / step) * step - step)} /><span class="sr" role="status">${said}</span>`}
     </div>
-    <${Woven} tone="focus" value=${Math.round((total - left) / 1000)} max=${Math.round(total / 1000)} label="ما مضى من الجلسة" />
+    <div class="march"><${Walker} part=${(total - left) / total} on=${running(t)} nap=${!!t && m !== 'focus'} /><${Woven} tone="focus" value=${Math.round((total - left) / 1000)} max=${Math.round(total / 1000)} label="ما مضى من الجلسة" /></div>
     ${m === 'focus' && (t ? html`<p class="face-task">${chosen ? titleOf(book, chosen) : 'تركيز حر'}</p>`
       : html`<label class="pick" for=${`pick${big}`}><span>على</span><select id=${`pick${big}`} value=${chosen?.id || 'free'} onChange=${(e) => app.choose(e.target.value)}>${open.map((x) => html`<option key=${x.id} value=${x.id}>${subjectOf(book, x.subj) ? `${subjectOf(book, x.subj).name}: ` : ''}${titleOf(book, x)}</option>`)}<option value="free">تركيز حر</option></select></label>`)}
     ${m === 'focus' && chosen && html`<${OpenPapers} t=${chosen} />`}
@@ -158,7 +169,7 @@ export function Today() {
   const pick = (d) => { setDay(d); if (innerWidth < 900) list.current?.scrollIntoView({ behavior: calmMotion() ? 'auto' : 'smooth', block: 'start' }); };
   const next = subjectsOf(book).filter((s) => s.exam && s.exam >= today).slice(0, 4);
   if (app.waiting) return html`<section class="hero calm"><div class="field-bg"><${Khuzama} /></div><div class="hero-in"><div class="words" role="status"><p class="greet">${hello(minute)}</p><h1>${WAIT}</h1><p class="lead">أفتح لك موادك المحفوظة في حسابك.</p></div>
-    <div class="crest-box"><${Crest} days=${week} today=${today} picked=${null} pick=${() => {}} mood="calm" /></div></div></section>`;
+    <div class="crest-box"><${Crest} days=${week} today=${today} picked=${null} pick=${() => {}} folded /></div></div></section>`;
   return html`<section class=${`hero ${news.mood}`}>
     <div class="field-bg"><${Khuzama} /></div>
     <div class="hero-in">
@@ -167,7 +178,7 @@ export function Today() {
         <div class="acts">${news.act && html`<${Btn} kind="go lg" onClick=${() => app.act(news.act)}>${news.act[1]}</${Btn}>`}${news.also && html`<${Btn} kind="glass lg" onClick=${() => app.act(news.also)}>${news.also[1]}</${Btn}>`}</div>
         ${news.id === 'hello' && html`<button type="button" class="more" onClick=${() => app.open('settings', { at: 'data' })}><${Icon} name="upload" size=${18} />انقل بياناتي من موقعي الأول</button>`}
       </div>
-      <div class="crest-box"><${Crest} days=${week} today=${today} picked=${day === today ? null : day} pick=${pick} mood=${news.mood} /></div>
+      <div class="crest-box"><${Crest} days=${week} today=${today} picked=${day === today ? null : day} pick=${pick} mood=${news.mood} news=${news.id} /></div>
     </div>
   </section>
   <div class=${`cols ${isOn(book.timer) ? 'timing' : ''}`}>

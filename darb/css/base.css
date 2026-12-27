@@ -77,8 +77,21 @@
 .bird .bill-shine{stroke:#5b4a86;stroke-width:3;fill:none;stroke-linecap:round}
 .bird .eye{fill:#1f1636}.bird .glint{fill:#fff}
 .bird .brow,.bird .lid{stroke:#1f1636;stroke-width:6;fill:none;stroke-linecap:round}
-.bird .lid{stroke:#1f1636}
 .bird .cheek{fill:#ea6f4e;opacity:.75}
+.hoot path{fill:none;stroke:light-dark(#4a3088,#d3c0f8);stroke-width:4;stroke-linecap:round;opacity:0}
+/* where each part turns: js/motion.js moves them */
+.nod,.skull{transform-origin:262px 338px;transition:transform .42s cubic-bezier(.3,1.25,.5,1)}.plume{transform-origin:262px 268px}.trunk{transform-origin:250px 484px}
+.gaze{transform-origin:308px 280px}.jaw{transform-origin:338px 296px}.hoot path{transform-origin:480px 316px}
+.smile{opacity:0}.crest.folded .plume{transform:rotate(var(--fold)) scale(.78)}
+.hoopoe{overflow:visible}.ink{fill:#1f1636;stroke:light-dark(#1f1636,#9583c8);stroke-width:1.3;stroke-linejoin:round}.legs{stroke:light-dark(#4b3a5c,#a894d6);stroke-width:2.4;fill:none;stroke-linecap:round}
+.gaze>*{transition:transform .3s cubic-bezier(.3,1.3,.6,1)}.plume{transition:transform .22s cubic-bezier(.3,1.4,.6,1)}.feather:active .plume{transform:scale(.96)}.bird,.hoopoe{-webkit-tap-highlight-color:transparent}
+@media(hover:hover){.crest:not(.folded) .feather:hover .plume{transform:scale(1.045)}.brand:hover .lock{animation:wave .52s calc(var(--i)*45ms) ease-out}}
+@keyframes wave{35%{transform:rotate(-10deg) scale(1.08)}70%{transform:rotate(3deg)}}
+html[data-still] :is(.plume,.nod,.skull,.gaze>*,.walker,.lock){transition:none!important;animation:none!important}
+.rover{position:absolute;left:0;top:0;z-index:2;pointer-events:none}.rover svg{position:absolute;inset:0;width:100%;height:100%;transform:scaleX(-1)}.rover .flies,.rover.up .sits{visibility:hidden}.rover.up .flies{visibility:visible}.rover.away{visibility:hidden}.planted-one .rover{left:calc(50% + 40px);top:auto;bottom:16px}.planted-one .tree{transform-origin:50% 91%}
+.gift{position:fixed;left:0;top:0;z-index:50;pointer-events:none;width:26px;height:52px;transform-origin:13px 26px}
+.whole{transform-origin:58px 108px}.upper{transform-origin:58px 99px}.face-on{transform-origin:62px 58px}.tuft{transform-origin:66px 40px}.tuft.flat{transform:rotate(var(--fold))}.gaze.small{transform-origin:74px 39px}
+.flap{transform-origin:63px 60px}
 
 /* the spring field */
 .khuzama{display:block;width:100%;height:100%}
@@ -89,3 +102,4 @@
 .sprig path{stroke:light-dark(#5c4796,#7b62c4);stroke-width:2;fill:none;stroke-linecap:round}
 .sprig .bloom{fill:light-dark(#6a48b5,#a487ec);stroke:none}
 .sprig.near .bloom{fill:light-dark(#53339c,#c3a8f5)}
+.gust{transform-origin:0 420px}.petal{opacity:0;transform-box:fill-box;transform-origin:center;fill:light-dark(#53339c,#c3a8f5)}

@@ -10,7 +10,7 @@ export const PREFS = {
   name: 'سعد', focus: 25, short: 5, long: 15, goal: 120, tree: 0, chime: true, autoBreak: false,
   cap: [...DEFAULTS.cap], off: [], examDay: 0.5, pace: 'light', split: 90, spaced: true,
   buffer: 1, final: 60, dayStart: 17 * 60, dayEnd: 23 * 60 + 30, pause: 10, times: false, ring: true,
-  mode: 'auto', scene: 'lake', autoCatch: false, newDay: 240, city: '', paper: false, u: 0,
+  mode: 'auto', scene: 'lake', autoCatch: false, newDay: 240, city: '', paper: false, motion: true, u: 0,
 };
 export const emptyBook = () => ({
   v: 1, prefs: { ...PREFS, cap: [...PREFS.cap], off: [] }, timer: null,
@@ -341,7 +341,7 @@ export function cleanPrefs(p) {
   if (!p || typeof p !== 'object') return { ...o, cap: [...o.cap], off: [] };
   o.name = str(p.name, 30) || o.name;
   for (const [k, lo, hi] of [['focus', 1, 180], ['short', 1, 60], ['long', 1, 60], ['goal', 5, 900], ['tree', 0, 20], ['split', 25, 240], ['buffer', 0, 5], ['final', 0, 300], ['dayStart', 0, 1439], ['dayEnd', 1, 1800], ['newDay', 0, 360], ['pause', 0, 60], ['u', 0, 9e15]]) o[k] = int(p[k], lo, hi, o[k]);
-  for (const k of ['chime', 'autoBreak', 'spaced', 'times', 'ring', 'autoCatch', 'paper']) if (typeof p[k] === 'boolean') o[k] = p[k];
+  for (const k of ['chime', 'autoBreak', 'spaced', 'times', 'ring', 'autoCatch', 'paper', 'motion']) if (typeof p[k] === 'boolean') o[k] = p[k];
   o.cap = Array.isArray(p.cap) && p.cap.length === 7 ? p.cap.map((c, i) => int(c, 0, 1200, PREFS.cap[i])) : [...PREFS.cap];
   o.off = Array.isArray(p.off) ? [...new Set(p.off.map((d) => int(d, 0, 6, 0)))].slice(0, 6) : [];
   if (Number.isFinite(+p.examDay)) o.examDay = Math.min(1, Math.max(0, +p.examDay));

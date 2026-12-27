@@ -1,7 +1,8 @@
 // The road: every day until the last exam, with its stations, rest pools and exam gates.
-import { html, useRef, useState } from './vendor/htm-preact.js';
+import { html, useEffect, useLayoutEffect, useRef, useState } from './vendor/htm-preact.js';
 import { Btn, Empty, Icon, LoadBars, STATE_WORD, Tag, Woven, capWords, loadWords, useApp } from './ui.js';
-import { Gate, Hoopoe, Oasis, calmMotion } from './art.js';
+import { Gate, Hoopoe, Oasis, Rover } from './art.js';
+import { SLEEP, SMALL_LIFE, calmMotion, fan, fly, nod, skip, still, useLife } from './motion.js';
 import { dayMonth, daysCount, diff, duration, hourWords, lectures, longDate, relDay } from './dates.js';
 import { partOf, reviewed, state, subjectOf, titleOf } from './actions.js';
 import { subjectProgress, subjectsOf, tasksOn } from './model.js';
@@ -37,6 +38,42 @@ function Day({ d, i, last }) {
     </div></li>`;
 }
 
+// The hoopoe goes ahead: he sits on the day that needs a look among those on the screen, and flies on as the
+// student scrolls. On a day of rest he naps.
+const WORTH = { exam: 4, crunch: 3, full: 2, rest: 1, calm: 0 };
+const kindOf = (row) => Object.keys(WORTH).find((k) => row.classList.contains(k)) || 'calm';
+const SIZE = 46;
+function Scout({ days, wish }) {
+  const box = useRef(); const me = useRef({ on: '', busy: false, go: null, settle: null, wish: '' }); const [nap, setNap] = useState(false);
+  useLife(box, nap ? SLEEP : SMALL_LIFE, nap ? { gap: [3900, 5200], first: 500 } : { first: 2800 });
+  useEffect(() => {
+    const el = box.current; const wrap = el.parentElement; const it = me.current; let timer = 0; let gone = false;
+    // Where his feet stand on a milestone, on the wall over a gate, or beside the palm; measured inside the road.
+    const spot = (row) => { const w = wrap.getBoundingClientRect(); const p = row.querySelector('.node').firstElementChild.getBoundingClientRect(); const k = kindOf(row); return { x: p.left - w.left + p.width / 2 - SIZE / 2 + (k === 'rest' ? 9 : 0), y: p.top - w.top - SIZE * 0.88 + (k === 'exam' ? 27 : k === 'rest' ? 44 : 1) }; };
+    const put = (s) => { it.at = s; el.style.transform = `translate(${s.x}px,${s.y}px)`; };
+    const rows = () => [...wrap.querySelectorAll('.road-day')];
+    const seen = (row) => { const b = row.querySelector('.node').getBoundingClientRect(); return b.top > 112 && b.top < innerHeight - (innerWidth < 900 ? 128 : 64); };
+    const best = () => { const near = rows().filter(seen); const asked = near.find((r) => r.id === it.wish); if (asked) return asked; const top = near.reduce((a, r) => (!a || WORTH[kindOf(r)] > WORTH[kindOf(a)] ? r : a), null); const here = near.find((r) => r.id === it.on); return here && WORTH[kindOf(here)] >= WORTH[kindOf(top)] ? here : top; };
+    it.settle = () => { const row = rows().find((r) => r.id === it.on) || rows()[0]; if (!row || it.busy) return; it.on = row.id; put(spot(row)); setNap(kindOf(row) === 'rest'); };
+    it.go = () => {
+      if (it.busy || gone || still()) return;
+      const row = best(); if (!row || row.id === it.on) return;
+      // From far away he comes in over the edge of the screen.
+      const top = wrap.getBoundingClientRect().top; const from = { x: it.at.x, y: Math.min(innerHeight - top + 30, Math.max(it.at.y, 20 - top)) }; const to = spot(row); const kind = kindOf(row);
+      it.on = row.id; it.busy = true; setNap(false); put(to);
+      fly(el, from, to, () => { it.busy = false; if (gone) return; it.settle(); if (kind !== 'rest') { skip(el, 5); fan(el); if (kind === 'exam' || kind === 'crunch') setTimeout(() => nod(el), 700); } setTimeout(it.go, 300); });
+    };
+    const later = () => { clearTimeout(timer); timer = setTimeout(it.go, 160); };
+    it.settle(); later(); addEventListener('scroll', later, { passive: true });
+    const room = globalThis.ResizeObserver ? new ResizeObserver(() => it.settle()) : null; room?.observe(wrap);
+    return () => { gone = true; clearTimeout(timer); removeEventListener('scroll', later); room?.disconnect(); };
+  }, []);
+  // A day picked on the bars is where he goes, as long as it is on the screen.
+  useLayoutEffect(() => { me.current.wish = wish ? `d-${wish}` : ''; }, [wish]);
+  useLayoutEffect(() => { me.current.settle?.(); const id = setTimeout(() => me.current.go?.(), 400); return () => clearTimeout(id); }, [days]);
+  return html`<${Rover} box=${box} size=${SIZE} asleep=${nap} />`;
+}
+
 export function Path() {
   const app = useApp(); const { book, today, look } = app;
   const [more, setMore] = useState(false); const [picked, pick] = useState(null);
@@ -63,7 +100,7 @@ export function Path() {
     })}</ul>
     <section class="crowd" aria-labelledby="crowd-h"><div class="sec-head"><div><h2 id="crowd-h">زحمة أيامك</h2><p>الرقم عدد المحاضرات، والخط المنقّط طاقتك: ${capWords(book.prefs)}</p></div></div>
       <${LoadBars} days=${days.slice(0, end)} today=${today} picked=${picked} pick=${goTo} /></section>
-    <ol class="road" ref=${list}>${shown.map((d, i) => html`<${Day} key=${d.date} d=${d} i=${i} last=${i === shown.length - 1} />`)}</ol>
+    <div class="road-box"><ol class="road" ref=${list}>${shown.map((d, i) => html`<${Day} key=${d.date} d=${d} i=${i} last=${i === shown.length - 1} />`)}</ol><${Scout} days=${days} wish=${picked} /></div>
     ${shown.length < end && html`<div class="acts center"><${Btn} kind="soft" icon="chevron-down" onClick=${() => setMore(true)}>كمّل الدرب (${daysCount(end - shown.length)})</${Btn}></div>`}
     ${over.length > 0 && html`<section class="passed"><h2>بوابات عبرتها</h2><ul>${over.map((s) => { const p = subjectProgress(book, s.id); return html`<li key=${s.id}><button type="button" onClick=${() => app.open('builder', { edit: s.id })}><${Tag} s=${s} /><span>${longDate(s.exam)}</span><span>${p.done} من ${lectures(p.total)}</span></button></li>`; })}</ul></section>`}`;
 }

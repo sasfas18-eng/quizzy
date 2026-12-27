@@ -69,7 +69,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;bor
 .switch input:focus-visible+i{outline:3px solid var(--violet);outline-offset:2px}
 .woven{height:14px;border-radius:5px;background:var(--violet-soft);overflow:hidden}
 .woven i{display:block;height:100%;min-width:0;background:light-dark(#1c7a4c,#3f9f70) url(../img/sadu.svg) right center/28px 14px;transition:width .5s}
-.woven.focus i{background-color:light-dark(#6a48b5,#8a6bd6)}
+.woven.focus i{background-color:light-dark(#6a48b5,#8a6bd6);transition:none}
 .tag{display:inline-block;padding:1px 10px;border-radius:7px;background:var(--ts);color:var(--t);font-weight:650;font-size:.875rem;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .state{display:inline-block;padding:1px 10px;border-radius:7px;font-weight:700;font-size:.875rem;white-space:nowrap}
 .state.calm{background:var(--violet-soft);color:var(--violet-ink)}.state.full{background:var(--full-soft);color:var(--full)}.state.crunch{background:var(--crunch-soft);color:var(--crunch)}
@@ -145,6 +145,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;bor
 .face .segment{background:light-dark(#e6daf7,#150f29)}
 .time{font:750 4.6rem/1.05 Man,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.02em;direction:ltr}
 .knob{display:flex;align-items:center;justify-content:space-between;gap:4px;width:100%}.knob .time{flex:1 1 auto;text-align:center}.knob.idle .time{font-size:clamp(3.2rem,15vw,4.6rem)}.knob.hours .time{font-size:clamp(2.35rem,11.4vw,3.9rem)}.face.big .knob.idle .time{font-size:clamp(3.2rem,15vw,5.6rem)}.face.big .knob.hours .time{font-size:clamp(2.7rem,12vw,4.4rem)}.knob .icon-btn{flex:none;background:light-dark(#e6daf7,#150f29)}.knob .icon-btn:disabled{opacity:.4}
+.march{--w:42px;position:relative;width:100%;padding-top:32px;margin-top:-10px}.walker{position:absolute;bottom:9px;width:var(--w);height:var(--w);pointer-events:none;transition:inset-inline-start .46s cubic-bezier(.3,0,.4,1)}.face.big .march{--w:56px;padding-top:44px}
 .face-mode{color:var(--muted);font-weight:600}.face-task{font-weight:650}
 .pick{display:flex;align-items:center;gap:10px}.pick span{flex:none;color:var(--muted)}
 .face-acts{display:flex;flex-wrap:wrap;gap:8px;width:100%}.face-acts .btn{flex:1 1 auto}
@@ -191,7 +192,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;bor
 .bar-day{font-size:.875rem;color:var(--muted);white-space:nowrap}.bar-num{font-weight:700;font-size:.9375rem;line-height:20px;min-height:20px}.bar-num.exam{color:var(--apricot-ink)}
 .bar.picked{background:var(--violet-soft)}
 @media(hover:hover){button.bar:hover{background:var(--violet-soft)}}
-.road{margin-top:44px;display:grid}
+.road-box{position:relative;margin-top:52px}.road{display:grid}
 .road-day{display:grid;grid-template-columns:88px minmax(0,1fr);gap:18px}
 .rail{position:relative;min-height:92px}
 .track{position:absolute;inset:0;width:88px;height:100%;overflow:visible}
@@ -287,7 +288,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;bor
 .strip b{font-size:.9375rem;white-space:nowrap}.strip small{font-size:.8125rem;color:var(--muted);white-space:nowrap}.strip i{width:18px;height:34px;border-radius:9px 9px 4px 4px;background:light-dark(#e2d8f2,#3a2f5c);display:flex;align-items:end;overflow:hidden;margin:3px 0}.strip u{width:100%;background:var(--c)}
 .strip button[aria-pressed=true]{background:var(--violet);color:var(--on-violet)}.strip button[aria-pressed=true] small{color:inherit}
 .moves li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;min-height:44px}.moves small{color:var(--muted)}
-.planted-one{display:grid;place-items:center;border-radius:22px;background:light-dark(#e6f3dc,#1f3c37);padding:10px}
+.planted-one{position:relative;overflow:hidden;overflow:clip;display:grid;place-items:center;border-radius:22px;background:light-dark(#e6f3dc,#1f3c37);padding:10px}
 .ai-list{display:grid;gap:8px}.ai-list label{display:flex;gap:12px;padding:12px 14px;border-radius:16px;background:var(--field);cursor:pointer}.ai-list input{width:22px;height:22px;flex:none;margin-top:3px;accent-color:var(--violet)}.ai-list span{display:grid}
 .notes{display:grid;gap:18px}.notes p{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted)}
 .set{display:grid;gap:14px;padding:18px 0;border-top:1px solid var(--line)}.set:first-child{border:0;padding-top:0}.set h3{font-size:1.2rem}
@@ -334,6 +335,8 @@ body .mini~.toasts{bottom:96px}
 @media(hover:hover){.toast .icon-btn:hover{background:#ffffff22}}
 
 @media(max-width:1080px){.sync span{display:none}.cols{grid-template-columns:minmax(0,1fr) 340px;gap:28px}.tabs a{padding:0 10px}}
+/* a tablet held upright: the words and the hoopoe share the width, so no word is cut */
+@media(min-width:760px) and (max-width:1000px){.hero-in{grid-template-columns:minmax(0,1fr) minmax(0,1.16fr);min-height:400px}.hero h1{font-size:2.2rem}.crest .feather .day,.crest .feather .n,.crest .cap-word{font-size:17px}}
 @media(max-width:899px){
   .tabs{display:none}
   .dock{position:fixed;z-index:34;inset-inline:0;bottom:0;display:grid;grid-template-columns:repeat(5,1fr);background:var(--bg);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
@@ -370,7 +373,7 @@ body .mini~.toasts{bottom:96px}
 .hero h1,.lead,.gates strong,.gates small,.road-head h3,.road-head p,.dlg-top h2,.dlg-top p,.toast,.chip,.hbars span,.panel h2{overflow-wrap:anywhere}.chip,.meta>*{max-width:100%}
 @media(max-width:350px){.face .segment button{padding-inline:4px;font-size:.875rem}}
 /* a phone held sideways, in full focus: the whole timer fits */
-@media(orientation:landscape) and (max-height:480px){.focus-panel{padding:14px 18px!important;max-height:calc(100dvh - 16px)!important}.focus-panel .face{gap:7px}.focus-panel .face.big .knob .time{font-size:3.4rem;line-height:1.05}}
+@media(orientation:landscape) and (max-height:480px){.focus-panel{padding:14px 18px!important;max-height:calc(100dvh - 16px)!important}.focus-panel .face{gap:7px}.focus-panel .face.big .knob .time{font-size:3.4rem;line-height:1.05}.face.big .march{--w:38px;padding-top:26px;margin-top:-12px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important;animation-duration:.01ms!important;animation-iteration-count:1!important}}
 @media(max-width:480px){.sec-head{flex-wrap:nowrap}.sec-acts .add{padding:0;width:44px}.sec-acts .add span{display:none}}
 /* With Claude's own buttons in the header a small phone runs out of room: the name shrinks, then gives way to a warning. */

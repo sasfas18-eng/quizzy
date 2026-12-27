@@ -65,6 +65,7 @@ function Root() {
     const m = book.prefs.mode;
     if (m === 'auto') document.documentElement.removeAttribute('data-mode'); else document.documentElement.setAttribute('data-mode', m);
   }, [book.prefs.mode]);
+  document.documentElement.toggleAttribute('data-still', !book.prefs.motion); // here, so that it stands before the hoopoe is drawn
 
   const drop = useCallback((id) => setToasts((l) => l.filter((t) => t.id !== id)), []);
   const toast = useCallback((text, act = null, ms = 7000) => {

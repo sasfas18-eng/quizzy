@@ -1,7 +1,8 @@
 // Every window that opens over the page.
-import { html, useEffect, useMemo, useRef, useState } from './vendor/htm-preact.js';
+import { html, useEffect, useLayoutEffect, useMemo, useRef, useState } from './vendor/htm-preact.js';
 import { Btn, CapEditor, DayStrip, Dialog, Field, Icon, IconBtn, LoadBars, STATE_WORD, Segment, Stepper, Switch, Tag, Woven, capWords, useApp, useLater } from './ui.js';
-import { Hoopoe, TREES, Tree } from './art.js';
+import { Hoopoe, Rover, TREES, Tree } from './art.js';
+import { fly, greet, skip, sprout, still } from './motion.js';
 import { DAYS, clock, count, daysCount, diff, duration, hourWords, lectures, longDate, parseClock, relDay, valid, cardsCount, sessionsCount, tasksCount } from './dates.js';
 import * as A from './actions.js';
 import * as M from './model.js';
@@ -329,6 +330,18 @@ function Task({ id = null, date = null }) {
 }
 
 // ---- after a session ----------------------------------------------------------------------------
+// The new tree comes up, and the hoopoe flies in to see it.
+function Planted({ kind }) {
+  const box = useRef(); const bird = useRef();
+  useLayoutEffect(() => {
+    const el = bird.current; sprout(box.current.querySelector('.tree'));
+    if (still()) return undefined;
+    el.classList.add('away'); const id = setTimeout(() => { el.classList.remove('away'); fly(el, { x: box.current.clientWidth / 2, y: -110 }, { x: 0, y: 0 }, () => { greet(el); skip(el); }); }, 520);
+    return () => clearTimeout(id);
+  }, []);
+  return html`<div class="planted-one" ref=${box}><${Tree} kind=${kind} size=${150} /><${Rover} box=${bird} size=${64} /></div>`;
+}
+
 function Finished({ id, rest = 'short', review = false }) {
   const app = useApp(); const { book, today } = app; const s = book.sessions[id];
   const [note, setNote] = useState(s?.note || '');
@@ -342,7 +355,7 @@ function Finished({ id, rest = 'short', review = false }) {
   return html`<${Dialog} title=${review ? s.title || 'تركيز حر' : 'زرعت شجرة'} sub=${review ? `${longDate(s.date)}، ${duration(s.mins)}` : `${duration(s.mins)} من التركيز${s.title ? ` على ${s.title}` : ''}`} onClose=${() => leave()}
     foot=${review ? html`<${Btn} kind="go lg" icon="check" onClick=${() => leave()}>احفظ</${Btn}><${Btn} kind="danger" icon="trash-2" onClick=${() => { app.run([['sessions', { ...s, x: 1 }]], { label: 'حذف الجلسة', text: 'حذفت الجلسة وشجرتها' }); app.close(); }}>احذف الجلسة</${Btn}>`
       : html`<${Btn} kind="go lg" icon="coffee" onClick=${() => leave(() => { if (!isOn(app.store.book.timer)) app.start(rest); })}>${isOn(book.timer) ? 'كمّل الاستراحة' : `استراحة ${duration(book.prefs[rest])}`}</${Btn}>${next && html`<${Btn} kind="soft lg" icon="play" onClick=${() => leave(() => app.start('focus', next))}>المحطة الجاية</${Btn}>`}`}>
-    ${!review && html`<div class="planted-one"><${Tree} kind=${s.tree} size=${150} /></div>`}
+    ${!review && html`<${Planted} kind=${s.tree} />`}
     ${opened > 0 && html`<div class="opened"><${Tree} kind=${opened} size=${64} /><div><strong>انفتحت لك شجرة: ${TREES[opened].name}</strong><p>وصلت ${sessionsCount(total)}.</p></div><${Btn} kind="soft" icon="sprout" disabled=${book.prefs.tree === opened} onClick=${() => app.store.apply([], { prefs: { tree: opened } })}>${book.prefs.tree === opened ? 'تنزرع المرة الجاية' : 'ازرعها المرة الجاية'}</${Btn}></div>`}
     ${!review && task && !task.done && html`<${Switch} id="f-tick" label=${`خلصت ${A.titleOf(book, task)}`} hint="أشّرها وتتقدم على الدرب" on=${tick} set=${setTick} />`}
     ${more && html`<${Switch} id="f-again" label=${`مراجعة 10 دقائق ${relDay(more.date, today)}`} hint="محطة قصيرة تثبّت اللي ذاكرته" on=${again} set=${setAgain} />`}
@@ -430,7 +443,8 @@ function Settings({ at = null }) {
       <${Switch} id="s-chime" label="رنّة عند النهاية" on=${p.chime} set=${(chime) => set({ chime })} /><${Switch} id="s-auto" label="ابدأ الاستراحة تلقائيًا" on=${p.autoBreak} set=${(autoBreak) => set({ autoBreak })} /></section>
     <section class="set"><h3>التوزيع</h3><${Switch} id="s-catch" label="وزّع اللي فاتني تلقائيًا" hint="مع أول فتحة في اليوم الجديد، وتقدر تتراجع" on=${p.autoCatch} set=${(autoCatch) => set({ autoCatch })} />
       <div class="field"><span class="lbl">متى يبدأ يومك الجديد؟</span><${Segment} label="بداية اليوم الجديد" value=${p.newDay} set=${(newDay) => set({ newDay })} options=${[[0, '12 ليلًا'], [240, '4 الفجر']]} /><small>لو تذاكر بعد 12، تبقى محطاتك محسوبة على نفس الليلة.</small></div></section>
-    <section class="set"><h3>المظهر</h3><${Segment} label="المظهر" value=${p.mode} set=${(mode) => set({ mode })} options=${[['auto', 'حسب الجهاز'], ['day', 'نهاري'], ['night', 'ليلي']]} /><${Segment} label="منظر المؤقت" value=${p.scene === 'night' ? 'night' : 'lake'} set=${(scene) => set({ scene })} options=${[['lake', 'البحيرة'], ['night', 'البحيرة ليلًا']]} /></section>
+    <section class="set"><h3>المظهر</h3><${Segment} label="المظهر" value=${p.mode} set=${(mode) => set({ mode })} options=${[['auto', 'حسب الجهاز'], ['day', 'نهاري'], ['night', 'ليلي']]} /><${Segment} label="منظر المؤقت" value=${p.scene === 'night' ? 'night' : 'lake'} set=${(scene) => set({ scene })} options=${[['lake', 'البحيرة'], ['night', 'البحيرة ليلًا']]} />
+      <${Switch} id="s-motion" label="حركة الهدهد" hint="يرمش ويلتفت ويطير على الدرب. ويهدأ لوحده إذا تركت الصفحة." on=${p.motion} set=${(motion) => set({ motion })} /></section>
     <section class="set" ref=${data}><h3>بياناتك</h3><p>${STATUS[store.status]}</p>
       <div class="acts"><${Btn} kind="soft" icon="download" onClick=${async () => say(await saveFile(`darb-saad-${today}.json`, JSON.stringify(book, null, 1)), 'نزّلت نسخة من كل بياناتك.')}>نزّل نسخة</${Btn}><${Btn} kind="soft" icon="upload" onClick=${() => file.current.click()}>ارفع نسخة</${Btn}><${Btn} kind="soft" icon="calendar-plus" onClick=${async () => say(await saveFile('darb-saad.ics', A.calendarFile(book, today, p.times), 'text/calendar'), 'نزّلت ملف التقويم. افتحه وتنضاف محاضراتك لتقويمك.')}>ملف للتقويم</${Btn}></div>
       <p class="muted">تنقل من موقعك الأول؟ نزّل ملفك من «تنزيل بياناتي» هناك، وارفعه هنا.</p>
