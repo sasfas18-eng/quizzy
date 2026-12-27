@@ -37,7 +37,7 @@ let fails = 0; const ok = (c, what) => { console.log(`${c ? 'ok ' : 'NOT OK'} ${
   ok(await p.locator('.focus-panel').count() === 0, 'Escape leaves focus mode');
   await p.clock.runFor(25 * 60 * 1000 + 2000); await p.waitForSelector('dialog[open]'); await p.waitForTimeout(150); await shot('5-finished');
   ok(/زرعت شجرة/.test(await p.locator('dialog h2').innerText()), 'the session ends with a tree');
-  await p.locator('dialog .switch input').check(); await p.fill('#f-note', 'العضلات الباسطة في الخلف'); await p.locator('dialog .btn.go').click(); await p.clock.runFor(500);
+  await p.locator('#f-tick').check(); await p.fill('#f-note', 'العضلات الباسطة في الخلف'); await p.locator('dialog .btn.go').click(); await p.clock.runFor(500);
   ok(await p.locator('.station.done').count() === 1, 'the lecture is ticked'); ok(/استراحة/.test(await p.locator('.face-mode').innerText()), 'the break has started');
   await p.getByRole('button', { name: 'أنهِ الاستراحة' }).click();
   await p.goto(`${url}#cards`); await p.waitForSelector('.empty'); await p.getByRole('button', { name: 'أضف بطاقات' }).first().click(); await p.waitForTimeout(100);

@@ -143,6 +143,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;bor
 .face .woven,.face .segment,.pick{width:100%}
 .face .segment{background:light-dark(#e6daf7,#150f29)}
 .time{font:750 4.6rem/1.05 Man,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.02em;direction:ltr}
+.knob{display:flex;align-items:center;justify-content:space-between;gap:4px;width:100%}.knob .time{flex:1 1 auto;text-align:center}.knob.idle .time{font-size:clamp(3.2rem,15vw,4.6rem)}.knob.hours .time{font-size:clamp(2.35rem,11.4vw,3.9rem)}.face.big .knob.idle .time{font-size:clamp(3.2rem,15vw,5.6rem)}.face.big .knob.hours .time{font-size:clamp(2.7rem,12vw,4.4rem)}.knob .icon-btn{flex:none;background:light-dark(#e6daf7,#150f29)}.knob .icon-btn:disabled{opacity:.4}
 .face-mode{color:var(--muted);font-weight:600}.face-task{font-weight:650}
 .pick{display:flex;align-items:center;gap:10px}.pick span{flex:none;color:var(--muted)}
 .face-acts{display:flex;flex-wrap:wrap;gap:8px;width:100%}.face-acts .btn{flex:1 1 auto}
@@ -239,6 +240,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;bor
 /* stats */
 .stat-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}.panel{padding:22px;border-radius:24px;background:var(--field);display:grid;gap:14px;align-content:start;min-width:0}.panel.wide{grid-column:span 2}
 .big-n{font-size:1.9rem;color:var(--ink)}
+.week-head{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 12px}.week-head p{grid-column:1/-1;color:var(--muted)}
 .week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:10px;height:220px;position:relative}
 .week:after{content:"";position:absolute;inset-inline:0;bottom:calc(30px + (100% - 52px)*var(--goal));border-top:2.5px dotted light-dark(#7d62bd,#a58be0);pointer-events:none}
 .week span{display:grid;grid-template-rows:22px 1fr 30px;justify-items:center;align-items:end}
@@ -330,7 +332,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;bor
 .hero h1,.lead,.gates strong,.gates small,.road-head h3,.road-head p,.dlg-top h2,.dlg-top p,.toast,.chip,.hbars span,.panel h2{overflow-wrap:anywhere}.chip,.meta>*{max-width:100%}
 @media(max-width:350px){.face .segment button{padding-inline:4px;font-size:.875rem}}
 /* a phone held sideways, in full focus: the whole timer fits */
-@media(orientation:landscape) and (max-height:480px){.focus-panel{padding:14px 18px!important;max-height:calc(100dvh - 16px)!important}.focus-panel .face{gap:7px}.focus-panel .face.big .time{font-size:3.4rem;line-height:1.05}}
+@media(orientation:landscape) and (max-height:480px){.focus-panel{padding:14px 18px!important;max-height:calc(100dvh - 16px)!important}.focus-panel .face{gap:7px}.focus-panel .face.big .knob .time{font-size:3.4rem;line-height:1.05}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important;animation-duration:.01ms!important;animation-iteration-count:1!important}}
 @media(max-width:480px){.sec-head{flex-wrap:nowrap}.sec-acts .add{padding:0;width:44px}.sec-acts .add span{display:none}}
 /* With Claude's own buttons in the header a small phone runs out of room: the name shrinks, then gives way to a warning. */

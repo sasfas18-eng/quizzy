@@ -317,10 +317,11 @@ function Finished({ id, rest = 'short', review = false }) {
   const app = useApp(); const { book, today } = app; const s = book.sessions[id];
   const [note, setNote] = useState(s?.note || '');
   const task = s ? book.tasks[s.task] : null; const [tick, setTick] = useState(false);
+  const [more] = useState(() => (s && !review ? A.reviewAfter(book, s, today) : null)); const [again, setAgain] = useState(false); // ten minutes more on it, on the next study day
   if (!s || s.x) return null;
   const open = M.tasksOn(book, today).filter((t) => !t.done && !(tick && t.id === s.task)); const next = open.find((t) => t.id !== s.task) || null;
   const total = M.live(book.sessions).filter((x) => !x.part).length; const opened = !review && !s.part && TREES.findIndex((x) => x.at > 0 && x.at === total);
-  const save = () => { const c = []; if (note !== s.note) c.push(['sessions', { ...s, note }]); if (c.length) app.store.apply(c); if (tick && task && !task.done) app.store.apply(A.toggleTask(app.store.book, task.id, today)); };
+  const save = () => { const c = []; if (note !== s.note) c.push(['sessions', { ...s, note }]); if (c.length) app.store.apply(c); if (tick && task && !task.done) app.store.apply(A.toggleTask(app.store.book, task.id, today)); if (again && more) app.run([['tasks', { ...more, note }]], { label: 'إضافة مراجعة', text: `أضفت المراجعة ${relDay(more.date, today)}` }); };
   const leave = (then) => { save(); app.close(); then?.(); };
   return html`<${Dialog} title=${review ? s.title || 'تركيز حر' : 'زرعت شجرة'} sub=${review ? `${longDate(s.date)}، ${duration(s.mins)}` : `${duration(s.mins)} من التركيز${s.title ? ` على ${s.title}` : ''}`} onClose=${() => leave()}
     foot=${review ? html`<${Btn} kind="go lg" icon="check" onClick=${() => leave()}>احفظ</${Btn}><${Btn} kind="danger" icon="trash-2" onClick=${() => { app.run([['sessions', { ...s, x: 1 }]], { label: 'حذف الجلسة', text: 'حذفت الجلسة وشجرتها' }); app.close(); }}>احذف الجلسة</${Btn}>`
@@ -328,6 +329,7 @@ function Finished({ id, rest = 'short', review = false }) {
     ${!review && html`<div class="planted-one"><${Tree} kind=${s.tree} size=${150} /></div>`}
     ${opened > 0 && html`<div class="opened"><${Tree} kind=${opened} size=${64} /><div><strong>انفتحت لك شجرة: ${TREES[opened].name}</strong><p>وصلت ${sessionsCount(total)}.</p></div><${Btn} kind="soft" icon="sprout" disabled=${book.prefs.tree === opened} onClick=${() => app.store.apply([], { prefs: { tree: opened } })}>${book.prefs.tree === opened ? 'تنزرع المرة الجاية' : 'ازرعها المرة الجاية'}</${Btn}></div>`}
     ${!review && task && !task.done && html`<${Switch} id="f-tick" label=${`خلصت ${A.titleOf(book, task)}`} hint="أشّرها وتتقدم على الدرب" on=${tick} set=${setTick} />`}
+    ${more && html`<${Switch} id="f-again" label=${`مراجعة 10 دقائق ${relDay(more.date, today)}`} hint="محطة قصيرة تثبّت اللي ذاكرته" on=${again} set=${setAgain} />`}
     <${Field} id="f-note" label=${review ? 'ملاحظتي' : 'وش أهم شي ثبت معك؟ (اختياري)'}><textarea id="f-note" rows="3" maxlength="4000" value=${note} onInput=${(e) => setNote(e.target.value)}></textarea></${Field}>
   </${Dialog}>`;
 }

@@ -69,6 +69,8 @@ export function useScene() {
   return ART[scene === 'night' || dark ? 'night' : 'lake'];
 }
 
+// How far one tap moves each length, and where it stops.
+const DIAL = { focus: [5, 180], short: [1, 60], long: [5, 60] };
 function TimerFace({ big = false }) {
   const app = useApp(); const { book, today } = app; const t = isOn(book.timer) ? book.timer : null;
   const [mode, setMode] = useState('focus');
@@ -78,15 +80,32 @@ function TimerFace({ big = false }) {
   const open = [...app.look.late, ...tasksOn(book, today)].filter((x) => !x.done);
   const chosen = t ? book.tasks[t.task] : app.chosen === 'free' ? null : open.find((x) => x.id === app.chosen) || open[0] || null;
   const total = t ? t.length * 6e4 : left;
+  const [step, most] = DIAL[m]; const mins = book.prefs[m]; const [said, setSaid] = useState('');
+  const turn = (to) => { const v = Math.min(most, Math.max(step, to)); app.store.apply([], { prefs: { [m]: v } }); setSaid(duration(v)); };
+  const begin = () => app.start(m, m === 'focus' ? chosen : null);
+  // The space bar starts and stops it, when nothing else on the page is waiting for a key.
+  useEffect(() => {
+    const key = (e) => {
+      const at = e.target;
+      if (e.key !== ' ' || e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented || big !== app.focus || document.querySelector('dialog[open]')) return;
+      if (at !== document.body && at.id !== 'main' && !at.classList?.contains('focus-view')) return;
+      e.preventDefault(); if (t) app.toggle(); else begin();
+    };
+    addEventListener('keydown', key); return () => removeEventListener('keydown', key);
+  });
   return html`<div class=${`face ${big ? 'big' : ''} ${m}`}>
     ${!t && html`<${Segment} label="نوع الجلسة" value=${mode} set=${setMode} options=${[['focus', 'تركيز'], ['short', 'استراحة'], ['long', 'استراحة طويلة']]} />`}
     ${t && html`<p class="face-mode">${MODES[m]}${running(t) ? '' : '، متوقف مؤقتًا'}</p>`}
-    <div class="time" role="timer" aria-label=${`باقي ${duration(Math.ceil(left / 6e4))}`}>${clockFace(left)}</div>
+    <div class=${`knob ${t ? '' : 'idle'} ${left >= 36e5 ? 'hours' : ''}`}>
+      ${!t && html`<${IconBtn} icon="plus" label=${`زد مدة ${MODES[m]}`} disabled=${mins >= most} onClick=${() => turn(Math.floor(mins / step) * step + step)} />`}
+      <div class="time" role="timer" aria-label=${`باقي ${duration(Math.ceil(left / 6e4))}`}>${clockFace(left)}</div>
+      ${!t && html`<${IconBtn} icon="minus" label=${`نقّص مدة ${MODES[m]}`} disabled=${mins <= step} onClick=${() => turn(Math.ceil(mins / step) * step - step)} /><span class="sr" role="status">${said}</span>`}
+    </div>
     <${Woven} tone="focus" value=${Math.round((total - left) / 1000)} max=${Math.round(total / 1000)} label="ما مضى من الجلسة" />
     ${m === 'focus' && (t ? html`<p class="face-task">${chosen ? titleOf(book, chosen) : 'تركيز حر'}</p>`
       : html`<label class="pick" for=${`pick${big}`}><span>على</span><select id=${`pick${big}`} value=${chosen?.id || 'free'} onChange=${(e) => app.choose(e.target.value)}>${open.map((x) => html`<option key=${x.id} value=${x.id}>${subjectOf(book, x.subj) ? `${subjectOf(book, x.subj).name}: ` : ''}${titleOf(book, x)}</option>`)}<option value="free">تركيز حر</option></select></label>`)}
     <div class="face-acts">
-      ${!t && html`<${Btn} kind="go lg" icon="play" onClick=${() => app.start(m, m === 'focus' ? chosen : null)}>${m === 'focus' ? 'ابدأ التركيز' : 'ابدأ الاستراحة'}</${Btn}>`}
+      ${!t && html`<${Btn} kind="go lg" icon="play" title="أو اضغط مفتاح المسافة" onClick=${begin}>${m === 'focus' ? 'ابدأ التركيز' : 'ابدأ الاستراحة'}</${Btn}>`}
       ${t && html`<${Btn} kind="go lg" icon=${running(t) ? 'pause' : 'play'} onClick=${app.toggle}>${running(t) ? 'وقّف مؤقتًا' : 'كمّل'}</${Btn}><${Btn} kind="soft lg" icon="square" onClick=${app.stop}>${m === 'focus' ? 'أنهِ الجلسة' : 'أنهِ الاستراحة'}</${Btn}>`}
     </div>
   </div>`;

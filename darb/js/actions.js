@@ -1,7 +1,7 @@
 // What the student can do, as changes to the book, and what the hoopoe has to say. No page code here.
 import { DAYS, add, clock, dayMonth, dayName, daysCount, diff, dow, duration, hourWords, lectures, relDay, tasksCount, valid, westernDigits } from './dates.js';
 import { prayerWalls } from './prayers.js';
-import { cushions, makePlan, safeStart, state } from './planner.js';
+import { capacityOf, cushions, makePlan, safeStart, state } from './planner.js';
 import * as M from './model.js';
 
 export const subjectOf = (book, id) => { const s = book.subjects[id]; return s && !s.x ? s : null; };
@@ -67,6 +67,17 @@ export function nameLectures(book, id, text, today, now = Date.now()) {
   const named = M.withChanges(book, out); const byId = new Map(out.map((c) => [`${c[0]}/${c[1].id}`, c]));
   for (const c of draftChanges(named, { ...draftOf(named, s, today), titles: more.join('\n') }, today, now)) byId.set(`${c[0]}/${c[1].id}`, c);
   return [...byId.values()];
+}
+// Ten more minutes on what a session was about, on the next day the student studies. One for each session,
+// whichever device asks for it, and none once its exam is over.
+export function reviewAfter(book, s, today) {
+  const t = book.tasks[s.task]; const id = `again:${s.id}`; const had = book.tasks[id];
+  if ((had && !had.x) || t?.kind === 'rev' || t?.kind === 'fin') return null;
+  const prefs = M.plannerPrefs(book); const exam = subjectOf(book, s.subj)?.exam || '';
+  const date = [1, 2, 3, 4, 5, 6, 7].map((i) => add(today, i)).find((d) => capacityOf(d, prefs) > 0) || add(today, 1);
+  if (exam >= today && exam < date) return null;
+  const what = s.title || `تركيز ${dayName(s.date)}`;
+  return { id, kind: 'own', subj: subjectOf(book, s.subj) ? s.subj : '', title: M.clean(/^مراجعة /.test(what) ? what : `مراجعة ${what}`), date, mins: 10, done: 0, doneOn: null, note: '', at: null, x: 0 };
 }
 export function dropTask(book, id) {
   const t = book.tasks[id];

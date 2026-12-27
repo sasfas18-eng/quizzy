@@ -14,7 +14,7 @@ export function weekOf(book, today, back = 0) {
     days: range(from, 7).map((date) => ({ date, mins: ses.reduce((m, s) => m + (s.date === date ? s.mins : 0), 0), lecs: new Set(done.filter((t) => dayOf(t) === date).map((t) => t.lec || t.id)).size, later: date > today })),
   };
 }
-const between = (a, b) => (a.slice(5, 7) === b.slice(5, 7) ? `من ${+a.slice(8)} إلى ${dayMonth(b)}` : `من ${dayMonth(a)} إلى ${dayMonth(b)}`);
+export const between = (a, b) => (a.slice(5, 7) === b.slice(5, 7) ? `من ${+a.slice(8)} إلى ${dayMonth(b)}` : `من ${dayMonth(a)} إلى ${dayMonth(b)}`);
 const thread = (y, n, s) => Array.from({ length: n }, (_, i) => `M${i * s * 2} ${y + s}l${s} ${-s} ${s} ${s} ${-s} ${s}z`).join('');
 
 export function WeekCard({ w, name, goal }) {
