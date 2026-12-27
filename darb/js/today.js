@@ -93,7 +93,7 @@ function TimerFace({ big = false }) {
   const open = [...app.look.late, ...tasksOn(book, today)].filter((x) => !x.done);
   const far = book.tasks[app.chosen]; if (far && !far.x && !far.done && !open.some((x) => x.id === far.id)) open.push(far); // a lecture of a later day, picked from its window or the widget
   const chosen = t ? book.tasks[t.task] : app.chosen === 'free' ? null : open.find((x) => x.id === app.chosen) || open[0] || null;
-  const total = t ? t.length * 6e4 : left;
+  const total = t ? t.length * 6e4 : left; const named = (x) => { const s = subjectOf(book, x.subj); return `${s ? `${s.name}: ` : ''}${titleOf(book, x)}`; };
   const [step, most] = DIAL[m]; const mins = book.prefs[m]; const [said, setSaid] = useState('');
   const turn = (to) => { const v = Math.min(most, Math.max(step, to)); app.store.apply([], { prefs: { [m]: v } }); setSaid(duration(v)); };
   const begin = () => app.start(m, m === 'focus' ? chosen : null);
@@ -116,8 +116,8 @@ function TimerFace({ big = false }) {
       ${!t && html`<${IconBtn} icon="minus" label=${`نقّص مدة ${MODES[m]}`} disabled=${mins <= step} onClick=${() => turn(Math.ceil(mins / step) * step - step)} /><span class="sr" role="status">${said}</span>`}
     </div>
     <div class="march"><${Walker} part=${(total - left) / total} on=${running(t)} nap=${!!t && m !== 'focus'} /><${Woven} tone="focus" value=${Math.round((total - left) / 1000)} max=${Math.round(total / 1000)} label="ما مضى من الجلسة" /></div>
-    ${m === 'focus' && (t ? html`<p class="face-task">${chosen ? titleOf(book, chosen) : 'تركيز حر'}</p>`
-      : html`<label class="pick" for=${`pick${big}`}><span>على</span><select id=${`pick${big}`} value=${chosen?.id || 'free'} onChange=${(e) => app.choose(e.target.value)}>${open.map((x) => html`<option key=${x.id} value=${x.id}>${subjectOf(book, x.subj) ? `${subjectOf(book, x.subj).name}: ` : ''}${titleOf(book, x)}</option>`)}<option value="free">تركيز حر</option></select></label>`)}
+    ${m === 'focus' && (t ? html`<p class="face-task">${chosen ? named(chosen) : 'تركيز حر'}</p>`
+      : html`<label class="pick" for=${`pick${big}`}><span>على</span><select id=${`pick${big}`} value=${chosen?.id || 'free'} onChange=${(e) => app.choose(e.target.value)}>${open.map((x) => html`<option key=${x.id} value=${x.id}>${named(x)}</option>`)}<option value="free">تركيز حر</option></select></label>`)}
     ${m === 'focus' && chosen && html`<${OpenPapers} t=${chosen} />`}
     <div class="face-acts">
       ${!t && html`<${Btn} kind="go lg" icon="play" title="أو اضغط مفتاح المسافة" onClick=${begin}>${m === 'focus' ? 'ابدأ التركيز' : 'ابدأ الاستراحة'}</${Btn}>`}

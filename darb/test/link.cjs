@@ -16,7 +16,7 @@ const [,, url, out, W, H, dark] = process.argv;
 
   // The running clock, on a browser that has to ask the account first.
   state.slow = 700; const q = await device(`#${run(50, 12, first.id)}`); ok(!(await q.locator('.focus-view').count()), 'it waits for the account'); await q.waitForSelector('.focus-view'); state.slow = 0;
-  ok(near(secs(await face(q)), 38 * 60, 6), 'the same clock goes on: 38 of 50 minutes are left', await face(q)); ok(await mode(q) === 'تركيز من الودجت', 'and says where it is from', await mode(q));
+  ok(near(secs(await face(q)), 38 * 60, 6), 'the same clock goes on: 38 of 50 minutes are left', await face(q)); ok(await mode(q) === 'تركيز من الودجت', 'and says where it is from', await mode(q)); const on = await q.locator('.focus-view .face-task').innerText(); ok(on.startsWith(`${first.subject}: `), 'and which subject it is on', on);
   ok(await until(() => timer()?.id === `widget:s${min36(12)}`) && !!timer().task, 'it is the timer of the account now, with its lecture'); ok(await hash(q) === '#today', 'and the address is the page itself again', await hash(q)); await fits(q, 'l1-focus');
   await q.reload(); await q.waitForSelector('.station'); await q.waitForTimeout(500); ok(!(await q.locator('.focus-view').count()) && await mode(q) === 'تركيز من الودجت', 'a reload does not open it again, and it runs on');
   await go(q, run(50, 12, first.id)); await q.waitForSelector('.focus-view'); ok(!/أنهيتها/.test(await toasts(q)) && !kept().length, 'the same tap again opens the same clock');
