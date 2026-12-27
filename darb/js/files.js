@@ -1,5 +1,5 @@
 // Saving a file to the student's device: through Claude when the page is opened there, otherwise the usual way.
-const cap = async (name) => { try { return (await globalThis.claude?.use?.(name)) || null; } catch { return null; } };
+export const cap = async (name) => { try { return (await globalThis.claude?.use?.(name)) || null; } catch { return null; } };
 let dl = null;
 // Asked for when the settings open, so that the save itself happens inside the student's tap.
 export const readyToSave = async () => { dl = dl || await cap('downloads'); };

@@ -11,10 +11,14 @@ import { helper, readFile, readyToSave, saveFile, saved } from './files.js';
 import { clearExample, hasExample } from './example.js';
 import { CITIES } from './prayers.js';
 import { WeekCard, picture, weekOf } from './share.js';
+import { KeepWords, Match, Papers, PickFiles, ShelfRoom } from './papers.js';
+import { MOST, filesCount, nameFiles, sift, typeOf } from './lecfiles.js';
+import { shelf, toss } from './shelf.js';
 
 // What to tell the student when Claude could not answer.
 const aiTrouble = (e) => (['not_granted', 'sampling_disabled', 'not_declared', 'capability_disabled', 'capability_removed', 'images_unavailable'].includes(e?.code) ? 'Claude غير متاح في هذه الصفحة. اكتبها بنفسك.'
   : e?.code === 'rate_limited' ? 'وصلت حد الاستخدام الآن. جرّب بعد شوي.' : e?.code === 'image_rejected' ? 'ما قدرت أفتح هذه الصورة. جرّب صورة ثانية.' : 'ما ضبطت هذه المرة. جرّب مرة ثانية، أو اكتبها بنفسك.');
+const pagesShot = (n) => count(n, 'صفحة مصوّرة وحدة', 'صفحتين مصوّرتين', 'صفحات مصوّرة', 'صفحة مصوّرة');
 const timesCount = (n) => count(n, 'مرة وحدة', 'مرتين', 'مرات', 'مرة');
 const span = (book, today) => Math.max(7, A.horizon(book, today));
 function Verdict({ res, before, today, extra }) {
@@ -51,7 +55,12 @@ function Weekly({ d, up, id }) {
 function Draft({ d, set, drop, today, only, wrong }) {
   const id = `d-${d.key}`;
   const up = (o) => { const n = { ...d, ...o }; set(n.weekly && !n.perSet ? { ...n, per: M.weeklyNeed(n, today) } : n); };
-  const [more, setMore] = useState(!!d.titles); const seen = (d.old || 0) - (d.left || 0);
+  const [more, setMore] = useState(!!d.titles); const seen = (d.old || 0) - (d.left || 0); const [odd, setOdd] = useState('');
+  const take = (l) => { // lecture files: their names are the lectures, and their number is the count
+    const { good, why } = sift(l); const had = d.files || []; const fresh = nameFiles(good.filter((f) => !had.some((x) => x.file.name === f.name && x.file.size === f.size))); setOdd(why); if (!fresh.length) return;
+    const titles = [d.titles.trimEnd(), ...fresh.map((x) => A.asLine(x.title))].filter(Boolean).join('\n'); const n = A.parseTitles(titles, d.mins).length;
+    up({ titles, files: [...had, ...fresh], count: d.touched ? Math.max(n, d.count) : n }); setMore(true);
+  };
   return html`<fieldset class=${`draft t${d.tone}`}><legend class="sr">${d.name || 'مادة'}</legend>
     <div class="draft-top"><button type="button" class="dot-pick" aria-label="غيّر لون المادة" title="غيّر اللون" onClick=${() => up({ tone: (d.tone + 1) % M.TONES })}></button>
       <input id=${`${id}-name`} class="name-in" aria-label="اسم المادة" placeholder="اسم المادة" maxlength="80" value=${d.name} onInput=${(e) => up({ name: e.target.value })} />
@@ -63,6 +72,7 @@ function Draft({ d, set, drop, today, only, wrong }) {
       <div class="field"><span class="lbl">وقت المحاضرة</span><${Stepper} label="دقائق المحاضرة" value=${d.mins} set=${(mins) => up({ mins })} min=${5} max=${600} step=${5} unit="د" /></div>
       ${d.next && d.scope === 'all' && seen > 0 && html`<div class="field"><span class="lbl">مراجعة كل محاضرة قديمة</span><${Stepper} label="دقائق مراجعة المحاضرة القديمة" value=${d.again} set=${(again) => up({ again })} min=${5} max=${180} step=${5} unit="د" /></div>`}
     </div>
+    ${(!d.id || d.next) && html`<div class="from-files"><${PickFiles} label=${d.files?.length ? 'أضف ملفات ثانية' : 'عندي ملفات المحاضرات'} hint=${d.files?.length ? '' : 'اخترها كلها مرة وحدة، وآخذ منها الأسماء والعدد'} onFiles=${take} />${odd && html`<small role="status">${odd}</small>`}${d.files?.length > 0 && html`<${KeepWords} files=${d.files.map((x) => x.file)} />`}</div>`}
     ${d.next && d.scope === 'all' && d.old > 0 && html`<p class="muted">${[seen > 0 ? `أوزّع لك مراجعة ${lectures(seen)} خلصتها: ${duration(seen * d.again)}` : '', d.left > 0 ? `${lectures(d.left)} ما خلصتها ترجع للجدول` : ''].filter(Boolean).join('، و')}.</p>`}
     ${d.next && d.ahead > 0 && html`<p class="muted">${lectures(d.ahead)} نزلت بعد الاختبار الماضي، وهي محسوبة معه.</p>`}
     <div class="field"><span class="lbl">نزلت كلها؟</span><${Segment} label="نزول المحاضرات" value=${d.weekly} set=${(weekly) => up({ weekly })} options=${[[false, 'نزلت كلها'], [true, 'تنزل كل أسبوع']]} /></div>
@@ -111,6 +121,11 @@ function Builder({ edit = null }) {
     app.run(last.changes, { prefs, label: old ? `تعديل ${old.name}` : drafts.length > 1 ? 'إضافة المواد' : `إضافة ${drafts[0].name}`, text: `${old ? 'عدّلتها' : 'رسمت لك الدرب'}${n && top ? `. أثقل يوم ${relDay(top.date, today)}: ${duration(top.mins)}` : ''}` });
     if (isOn(app.store.book.timer) && !A.subjectOf(app.store.book, app.store.book.timer.subj)) app.store.apply([], { timer: null });
     app.close(); if (!old) app.go('path');
+    shelf().then((box) => { // the lecture files go up while the student looks at the plan
+      const all = box ? drafts.flatMap((d) => A.draftFiles(app.store.book, d)).filter((x) => typeOf(x.file) && x.file.size <= MOST) : [];
+      const sure = all.filter((x) => x.of); if (sure.length) app.shelve(sure);
+      const rest = all.filter((x) => !x.of); if (rest.length) app.open('match', { id: rest[0].subj, files: rest.filter((x) => x.subj === rest[0].subj).map((x) => x.file) });
+    });
   };
   const days = res && M.forecast(res.book, today, span(res.book, today));
   const peak = days && A.peakOf(days); const pst = peak ? A.state(peak.ratio) : 'calm';
@@ -254,14 +269,14 @@ function Subject({ id, at = null }) {
   };
   const Row = (l) => html`<li key=${l.key} id=${`l-${l.key}`} class=${`station t${s.tone} ${l.done ? 'done' : ''}`}>
     <button type="button" class="stone" aria-pressed=${l.done} aria-label=${`${l.done ? 'ألغِ إنجاز' : 'خلصت'} المحاضرة ${l.n + 1}${l.title ? `: ${l.title}` : ''}`} onClick=${() => app.tickLecture(l)}>${l.done ? html`<${Icon} name="check" size=${20} />` : html`<b>${l.n + 1}</b>`}</button>
-    <button type="button" class="station-main" onClick=${() => app.open('task', { id: (l.parts.find((t) => !t.done) || l.parts[0]).id }, ['subject', { id, at: l.key }])}><strong>${l.title || `المحاضرة ${l.n + 1}`}</strong><span class="meta"><span class=${!l.done && l.parts.some((t) => !t.done && t.date < today) ? 'was' : ''}>${when(l)}</span><span>${duration(M.lengthOf(l))}</span></span></button></li>`;
+    <button type="button" class="station-main" onClick=${() => app.open('task', { id: (l.parts.find((t) => !t.done) || l.parts[0]).id }, ['subject', { id, at: l.key }])}><strong>${l.title || `المحاضرة ${l.n + 1}`}</strong><span class="meta"><span class=${!l.done && l.parts.some((t) => !t.done && t.date < today) ? 'was' : ''}>${when(l)}</span><span>${duration(M.lengthOf(l))}</span>${M.filesOf(book, l.key).length > 0 && html`<${Icon} name="paperclip" size=${15} />`}</span></button></li>`;
   return html`<${Dialog} title=${s.name} sub=${s.exam ? `الاختبار ${longDate(s.exam)}${s.exam > today ? `، بعد ${daysCount(diff(today, s.exam))}` : ''}` : null} onClose=${app.close}
     foot=${names !== null ? html`<${Btn} kind="go lg" icon="check" onClick=${rename}>احفظ الأسماء</${Btn}><${Btn} kind="soft lg" onClick=${() => setNames(null)}>رجوع</${Btn}>`
       : html`${first && html`<${Btn} kind="go lg" icon="play" onClick=${() => { app.start('focus', first); app.close(); app.go('today'); }}>ابدأ ${A.titleOf(book, first)}</${Btn}>`}<${Btn} kind="soft lg" icon="sliders-horizontal" onClick=${() => app.open('builder', { edit: id }, ['subject', { id }])}>عدّل المادة</${Btn}>`}>
     ${names !== null ? html`<${Field} id="l-names" label="أسماء المحاضرات بالترتيب" hint="كل محاضرة بسطر. السطر الزايد يصير محاضرة جديدة. لو مدتها مختلفة اكتبها بعد خط: القلب | 60"><textarea id="l-names" class="names" rows=${Math.min(16, Math.max(8, lecs.length + 1))} value=${names} onInput=${(e) => setNames(e.target.value)}></textarea></${Field}>
         ${eye && html`<div class="acts"><${Btn} kind="soft" icon="image" disabled=${reading} onClick=${() => photo.current.click()}>${reading ? 'أقرأ الصورة' : 'اقرأها من صورة الخطة'}</${Btn}><input ref=${photo} type="file" accept="image/*" class="sr" tabindex="-1" aria-label="صورة خطة المادة" onChange=${look} /></div>`}${trouble && html`<p class="err" role="alert">${trouble}</p>`}`
       : html`<div class="so-far"><${Woven} value=${mine.filter((l) => l.done).length} max=${mine.length} label=${`إنجاز ${s.name}`} /><p>${mine.filter((l) => l.done).length} من ${lectures(mine.length)}${after ? ` لهذا الاختبار، و${lectures(after)} تنزل بعده` : ''}${rest ? `، باقي ${duration(rest)}` : ''}${rest && room ? (room.free >= 0 ? `، وفراغك قبل الاختبار ${duration(room.free)}` : html`، و<b class="bad">ناقصك ${duration(-room.free)}</b>`) : ''}</p></div>
-      <div class="acts"><${Btn} kind="soft" icon="pencil" onClick=${() => { setKnown(null); setNames(A.lectureNames(book, id)); }}>اكتب الأسماء</${Btn}>${left.length > 1 && html`<${Btn} kind="soft" icon="check-check" aria-expanded=${known !== null} onClick=${() => setKnown(known === null ? Math.min(lecs.length, done.length + 1) : null)}>خلصت بعضها؟</${Btn}>`}</div>
+      <div class="acts"><${Btn} kind="soft" icon="pencil" onClick=${() => { setKnown(null); setNames(A.lectureNames(book, id)); }}>اكتب الأسماء</${Btn}><${PickFiles} label="الملفات" onFiles=${(files) => app.open('match', { id, files }, ['subject', { id }])} />${left.length > 1 && html`<${Btn} kind="soft" icon="check-check" aria-expanded=${known !== null} onClick=${() => setKnown(known === null ? Math.min(lecs.length, done.length + 1) : null)}>خلصت بعضها؟</${Btn}>`}</div>
       ${known !== null && html`<div class="known"><div class="field"><span class="lbl">خلصت أول كم محاضرة؟</span><${Stepper} label="خلصت أول كم محاضرة" value=${known} set=${setKnown} min=${1} max=${lecs.length} /></div><${Btn} kind="pri" onClick=${know}>أشّرها ووزّع الباقي</${Btn}></div>`}
       ${folded ? html`<button type="button" class="more" aria-expanded="false" onClick=${() => setFolded(false)}><${Icon} name="chevron-down" size=${18} />اللي خلصته (${done.length})</button>` : ''}
       <ol class="stations">${(folded ? left : lecs).map(Row)}</ol>`}
@@ -307,6 +322,7 @@ function Task({ id = null, date = null }) {
       ${made && html`<p class="muted">هذه مراجعة أحطها لك تلقائيًا، ومكانها ممكن يتغير مع إعادة التوزيع.</p>`}`}
     <div class="draft-grid two"><div class="field"><span class="lbl">المدة</span><${Stepper} label="دقائق المهمة" value=${f.mins} set=${(mins) => up({ mins })} min=${5} max=${600} step=${5} unit="د" /></div>
       <${Field} id="t-at" label="الساعة (اختياري)"><input id="t-at" type="time" value=${f.at === null ? '' : clock(f.at)} onInput=${(e) => up({ at: parseClock(e.target.value) })} /></${Field}></div>
+    ${t && html`<${Papers} t=${t} />`}
     <${Field} id="t-note" label="ملاحظاتي"><textarea id="t-note" rows="4" maxlength="4000" value=${f.note} onInput=${(e) => up({ note: e.target.value })}></textarea></${Field}>
     ${t && kind === 'lec' && html`<${Btn} kind="soft" icon="layers" onClick=${() => { app.store.apply([['tasks', { ...t, note: f.note }]]); app.open('card', { subj: t.subj, task: t.id, text: f.note }); }}>سوّ منها بطاقات</${Btn}>`}
   </${Dialog}>`;
@@ -335,10 +351,10 @@ function Finished({ id, rest = 'short', review = false }) {
 }
 
 // ---- cards --------------------------------------------------------------------------------------
-function Card({ id = null, subj = '', task = '', text = '' }) {
+function Card({ id = null, subj = '', task = '', text = '', images = null }) {
   const app = useApp(); const { book, kept } = app; const c = id ? book.cards[id] : null; const subjects = M.subjectsOf(book);
-  const [f, setF] = useState(() => (c ? { q: c.q, a: c.a, subj: c.subj } : { q: '', a: '', ...(text ? {} : kept.card), subj: subj || kept.card?.subj || '' }));
-  const [way, setWay] = useState(text ? 'ai' : 'one'); const [bulk, setBulk] = useState(''); const [src, setSrc] = useState(text); const [ai, setAi] = useState(undefined); const [busy, setBusy] = useState(false); const [fail, setFail] = useState(''); const [got, setGot] = useState(null); const [added, setAdded] = useState(0);
+  const [f, setF] = useState(() => (c ? { q: c.q, a: c.a, subj: c.subj } : { q: '', a: '', ...(text || images ? {} : kept.card), subj: subj || kept.card?.subj || '' })); const [shots, setShots] = useState(images); // pages without words
+  const [way, setWay] = useState(text || images ? 'ai' : 'one'); const [bulk, setBulk] = useState(''); const [src, setSrc] = useState(text); const [ai, setAi] = useState(undefined); const [busy, setBusy] = useState(false); const [fail, setFail] = useState(''); const [got, setGot] = useState(null); const [added, setAdded] = useState(0);
   const eye = useEye(!c); const photo = useRef();
   useEffect(() => { let on = true; if (!c) helper().then((h) => { if (!on) return; setAi(() => h || null); if (!h && way === 'ai') setWay('one'); }); return () => { on = false; }; }, []);
   useEffect(() => { if (!c) kept.card = f.q || f.a ? f : null; }, [f]);
@@ -366,12 +382,12 @@ function Card({ id = null, subj = '', task = '', text = '' }) {
   return html`<${Dialog} title=${c ? 'البطاقة' : 'بطاقات جديدة'} sub=${added ? `أضفت ${cardsCount(added)} الآن` : null} busy=${busy} onClose=${app.close}
     foot=${way === 'one' ? html`<${Btn} kind="go lg" icon="check" onClick=${() => saveOne(false)}>${c ? 'احفظ' : 'أضفها'}</${Btn}>${c ? html`<${Btn} kind="danger" icon="trash-2" onClick=${() => { app.run([['cards', { ...c, x: 1 }]], { label: 'حذف البطاقة', text: 'حذفت البطاقة' }); app.close(); }}>احذف</${Btn}>` : html`<${Btn} kind="soft lg" icon="plus" onClick=${() => saveOne(true)}>أضفها واكتب غيرها</${Btn}>`}`
       : way === 'many' ? html`<${Btn} kind="go lg" icon="check" disabled=${!many.length} onClick=${() => { add(many); app.close(); }}>${many.length ? `أضف ${cardsCount(many.length)}` : 'أضفها'}</${Btn}>`
-      : got ? html`<${Btn} kind="go lg" icon="check" disabled=${!got.some((x) => x.on)} onClick=${() => { add(got.filter((x) => x.on)); app.close(); }}>أضف ${cardsCount(got.filter((x) => x.on).length)}</${Btn}><${Btn} kind="soft lg" onClick=${() => setGot(null)}>رجوع</${Btn}>` : html`<${Btn} kind="go lg" icon="sparkles" disabled=${busy || src.trim().length < 20} onClick=${() => ask()}>${busy ? 'أقرأ ملاحظاتك' : 'جهّز البطاقات'}</${Btn}>`}>
+      : got ? html`<${Btn} kind="go lg" icon="check" disabled=${!got.some((x) => x.on)} onClick=${() => { add(got.filter((x) => x.on)); app.close(); }}>أضف ${cardsCount(got.filter((x) => x.on).length)}</${Btn}><${Btn} kind="soft lg" onClick=${() => setGot(null)}>رجوع</${Btn}>` : html`<${Btn} kind="go lg" icon="sparkles" disabled=${busy || (!shots && src.trim().length < 20)} onClick=${() => ask(shots)}>${busy ? 'أقرأ ملاحظاتك' : 'جهّز البطاقات'}</${Btn}>`}>
     ${!c && html`<${Segment} label="طريقة الإضافة" value=${way} set=${setWay} options=${ways} />`}
     ${subjects.length > 0 && html`<div class="field"><span class="lbl">المادة</span><div class="chips" role="group" aria-label="المادة"><button type="button" class="chip" aria-pressed=${!f.subj} onClick=${() => up({ subj: '' })}>بدون</button>${subjects.map((x) => html`<button key=${x.id} type="button" class="chip" aria-pressed=${f.subj === x.id} onClick=${() => up({ subj: x.id })}>${x.name}</button>`)}</div></div>`}
     ${way === 'one' && html`<${Field} id="c-q" label="السؤال"><textarea id="c-q" rows="2" maxlength="600" value=${f.q} onInput=${(e) => up({ q: e.target.value })}></textarea></${Field}><${Field} id="c-a" label="الجواب"><textarea id="c-a" rows="4" maxlength="3000" value=${f.a} onInput=${(e) => up({ a: e.target.value })}></textarea></${Field}>`}
     ${way === 'many' && html`<${Field} id="c-many" label="كل بطاقة بسطر" hint="السؤال | الجواب"><textarea id="c-many" rows="8" value=${bulk} onInput=${(e) => setBulk(e.target.value)}></textarea></${Field}>`}
-    ${way === 'ai' && (got ? html`<ul class="ai-list">${got.map((x, i) => html`<li key=${i}><label for=${`ai-${i}`}><input id=${`ai-${i}`} type="checkbox" checked=${x.on} onChange=${() => setGot(got.map((y, j) => (j === i ? { ...y, on: !y.on } : y)))} /><span><strong>${x.q}</strong>${x.a}</span></label></li>`)}</ul><p class="muted">راجعها قبل الإضافة. Claude ممكن يغلط.</p>` : html`<${Field} id="c-src" label="الصق ملاحظات المحاضرة" hint="Claude يكتب منها أسئلة وأجوبة، وأنت تختار اللي يعجبك. تُحسب من استخدامك."><textarea id="c-src" rows="9" value=${src} onInput=${(e) => setSrc(e.target.value)}></textarea></${Field}>
+    ${way === 'ai' && (got ? html`<ul class="ai-list">${got.map((x, i) => html`<li key=${i}><label for=${`ai-${i}`}><input id=${`ai-${i}`} type="checkbox" checked=${x.on} onChange=${() => setGot(got.map((y, j) => (j === i ? { ...y, on: !y.on } : y)))} /><span><strong>${x.q}</strong>${x.a}</span></label></li>`)}</ul><p class="muted">راجعها قبل الإضافة. Claude ممكن يغلط.</p>` : shots ? html`<div class="known"><p>${pagesShot(shots.length)}، ما فيها نص. Claude يقرأها ويكتب منها أسئلة وأجوبة، وأنت تختار. تُحسب من استخدامك.</p><${Btn} kind="quiet" onClick=${() => setShots(null)}>أكتبها أنا</${Btn}></div>` : html`<${Field} id="c-src" label="الصق ملاحظات المحاضرة" hint="Claude يكتب منها أسئلة وأجوبة، وأنت تختار اللي يعجبك. تُحسب من استخدامك."><textarea id="c-src" rows="9" value=${src} onInput=${(e) => setSrc(e.target.value)}></textarea></${Field}>
       ${eye && html`<div class="acts"><${Btn} kind="soft" icon="image" disabled=${busy} onClick=${() => photo.current.click()}>${busy ? 'أقرأ ملاحظاتك' : 'أو اقرأها من صور'}</${Btn}><input ref=${photo} type="file" accept="image/*" multiple class="sr" tabindex="-1" aria-label="صور الملاحظات" onChange=${(e) => { const l = [...e.target.files].slice(0, 4); e.target.value = ''; if (l.length) ask(l); }} /></div>`}`)}
     ${fail && html`<p class="err" role="alert">${fail}</p>`}
   </${Dialog}>`;
@@ -401,7 +417,11 @@ function Settings({ at = null }) {
     } catch { setLoad(null); setMsg('هذا الملف ما هو نسخة من سعّد. اختر ملف JSON نزّلته من الموقع.'); }
   };
   const take = () => { const demo = hasExample(book) ? clearExample(book) : []; if (demo.length && !load.old) store.apply(demo); if (load.old) store.apply([...demo, ...load.changes], { prefs: Object.fromEntries(Object.entries(load.prefs).filter(([, v]) => v !== undefined && v !== '')) }, 'نقل البيانات'); else store.replace(load.raw); setLoad(null); app.toast('نقلت بياناتك', ['تراجع', app.undo], 12000); app.close(); };
-  const wipe = () => { const all = M.KINDS.flatMap((k) => M.live(book[k]).map((r) => [k, { ...r, x: 1 }])); store.apply(all, { timer: null }, 'حذف كل البيانات'); app.close(); app.toast('حذفت كل بياناتك', ['تراجع', app.undo], 15000); };
+  const papers = M.live(book.files);
+  const wipe = async () => {
+    const all = M.KINDS.filter((k) => k !== 'files').flatMap((k) => M.live(book[k]).map((r) => [k, { ...r, x: 1 }])); store.apply(all, { timer: null }, 'حذف كل البيانات'); app.close(); app.toast('حذفت كل بياناتك', ['تراجع', app.undo], 15000);
+    if (papers.length && (await toss(store, papers).catch(() => papers.length))) app.toast('بقي بعض ملفات المحاضرات ما انحذف. تلقاها في الإعدادات.', null, 12000); // these cannot come back, so the undo does not hold them
+  };
   return html`<${Dialog} title="الإعدادات" onClose=${() => { if (name.trim() && name !== p.name) set({ name: M.clean(name, 30) }); app.close(); }}>
     <section class="set"><h3>أنت</h3><${Field} id="s-name" label="اسمك"><input id="s-name" maxlength="30" value=${name} onInput=${(e) => setName(e.target.value)} /></${Field}>
       <div class="draft-grid two"><div class="field"><span class="lbl">هدف التركيز اليومي</span><${Stepper} label="هدف التركيز اليومي" value=${p.goal} set=${(goal) => set({ goal })} min=${5} max=${900} step=${15} unit="د" /></div></div>
@@ -415,9 +435,10 @@ function Settings({ at = null }) {
       <div class="acts"><${Btn} kind="soft" icon="download" onClick=${async () => say(await saveFile(`darb-saad-${today}.json`, JSON.stringify(book, null, 1)), 'نزّلت نسخة من كل بياناتك.')}>نزّل نسخة</${Btn}><${Btn} kind="soft" icon="upload" onClick=${() => file.current.click()}>ارفع نسخة</${Btn}><${Btn} kind="soft" icon="calendar-plus" onClick=${async () => say(await saveFile('darb-saad.ics', A.calendarFile(book, today, p.times), 'text/calendar'), 'نزّلت ملف التقويم. افتحه وتنضاف محاضراتك لتقويمك.')}>ملف للتقويم</${Btn}></div>
       <p class="muted">تنقل من موقعك الأول؟ نزّل ملفك من «تنزيل بياناتي» هناك، وارفعه هنا.</p>
       <input ref=${file} type="file" accept=".json,application/json" class="sr" tabindex="-1" aria-label="ملف النسخة" onChange=${pick} />
-      ${load && html`<div class="verdict calm"><b>جاهز</b><div><p>فيه ${tasksCount(load.counts.tasks)}، و${sessionsCount(load.counts.sessions)}، و${cardsCount(load.counts.cards)}. تنضاف للموجود الآن.</p><${Btn} kind="pri" onClick=${take}>انقلها</${Btn}></div></div>`}
+      ${load && html`<div class="verdict calm"><b>جاهز</b><div><p>فيه ${tasksCount(load.counts.tasks)}، و${sessionsCount(load.counts.sessions)}، و${cardsCount(load.counts.cards)}. تنضاف للموجود الآن.</p>${load.files > 0 && html`<p>${filesCount(load.files)} للمحاضرات تبقى في موقعك الأول، والنسخة ما تشيلها. نزّلها من هناك، ثم افتح المادة هنا واخترها كلها من زر «الملفات».</p>`}<${Btn} kind="pri" onClick=${take}>انقلها</${Btn}></div></div>`}
       ${msg && html`<p role="status">${msg}</p>`}
-      ${sure ? html`<div class="verdict crunch"><b>متأكد؟</b><div><p>تنحذف موادك ومهامك وغابتك وبطاقاتك من كل أجهزتك.</p><div class="acts"><${Btn} kind="danger" onClick=${wipe}>احذف كل شي</${Btn}><${Btn} kind="soft" onClick=${() => setSure(false)}>لا، خلّها</${Btn}></div></div></div>` : html`<${Btn} kind="quiet danger" icon="trash-2" onClick=${() => setSure(true)}>احذف كل بياناتي</${Btn}>`}</section>
+      <${ShelfRoom} />
+      ${sure ? html`<div class="verdict crunch"><b>متأكد؟</b><div><p>تنحذف موادك ومهامك وغابتك وبطاقاتك من كل أجهزتك.${papers.length ? ` ومعها ${filesCount(papers.length)} لمحاضراتك، وهذه ما ترجع بالتراجع.` : ''}</p><div class="acts"><${Btn} kind="danger" onClick=${wipe}>احذف كل شي</${Btn}><${Btn} kind="soft" onClick=${() => setSure(false)}>لا، خلّها</${Btn}></div></div></div>` : html`<${Btn} kind="quiet danger" icon="trash-2" onClick=${() => setSure(true)}>احذف كل بياناتي</${Btn}>`}</section>
   </${Dialog}>`;
 }
-export const DIALOGS = { builder: Builder, days: Days, rescue: Rescue, preview: Preview, copy: Copy, week: Week, subject: Subject, task: Task, finished: Finished, card: Card, notes: Notes, settings: Settings };
+export const DIALOGS = { builder: Builder, days: Days, rescue: Rescue, preview: Preview, copy: Copy, week: Week, subject: Subject, task: Task, finished: Finished, card: Card, notes: Notes, settings: Settings, match: Match };

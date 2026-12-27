@@ -1,5 +1,5 @@
 // Shared pieces of the page.
-import { createContext, html, useContext, useEffect, useRef, useState } from './vendor/htm-preact.js';
+import { createContext, html, useContext, useEffect, useLayoutEffect, useRef, useState } from './vendor/htm-preact.js';
 import { ICONS } from './icons.js';
 import { DAYS, DAYS_SHORT, dayMonth, diff, dow, duration, lectures, relDay, tasksCount, westernDigits } from './dates.js';
 import { state } from './planner.js';
@@ -45,6 +45,14 @@ export function useHold() {
     return () => { document.documentElement.classList.toggle('locked', --holds > 0); };
   }, []);
 }
+// Windows lie on top of each other, and only the one on top can be tapped: the page's messages belong to it.
+const layers = [];
+export function useLayer() {
+  const [top, setTop] = useState(true);
+  useEffect(() => { layers[layers.length - 1]?.(false); layers.push(setTop); return () => { layers.splice(layers.indexOf(setTop), 1); layers[layers.length - 1]?.(true); }; }, []);
+  return top;
+}
+export const Say = ({ top }) => { const app = useApp(); return html`<div class="dlg-say"><${Toasts} list=${top ? app.toasts : []} drop=${app.drop} /></div>`; };
 // Night or day, as it looks now: the student's own choice, then Claude's, then the device's.
 export const isDark = () => { const r = document.documentElement; const m = r.dataset.mode; if (m) return m === 'night'; const t = r.dataset.theme; if (t) return t === 'dark'; return matchMedia('(prefers-color-scheme: dark)').matches; };
 export function useDark() {
@@ -59,8 +67,8 @@ export function useDark() {
 }
 
 export function Dialog({ title, sub, onClose, children, foot, size = '', busy }) {
-  const ref = useRef(); const down = useRef(null);
-  useEffect(() => {
+  const ref = useRef(); const down = useRef(null); const top = useLayer();
+  useLayoutEffect(() => { // before the screen is drawn again, so that one window takes the place of another without a blink
     const d = ref.current;
     if (!d.open) d.showModal();
     d.querySelector('h2').focus({ preventScroll: true }); // not the close button: a screen reader starts at the title
@@ -71,6 +79,7 @@ export function Dialog({ title, sub, onClose, children, foot, size = '', busy })
     onPointerDown=${(e) => { down.current = e.target; }} onClick=${(e) => { if (e.target === ref.current && down.current === ref.current && !busy) onClose(); }}>
     <header class="dlg-top"><div><h2 tabindex="-1">${title}</h2>${sub && html`<p>${sub}</p>`}</div><${IconBtn} icon="x" label="إغلاق" onClick=${onClose} /></header>
     <div class="dlg-body">${children}</div>
+    <${Say} top=${top} />
     ${foot && html`<footer class="dlg-foot">${foot}</footer>`}
   </dialog>`;
 }

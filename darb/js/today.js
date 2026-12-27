@@ -5,9 +5,10 @@ import { Crest, Gate, Khuzama, Oasis, TREES, Tree, calmMotion } from './art.js';
 import { add, count, dayMonth, dayName, daysCount, diff, duration, hijri, hourWords, longDate, relDay } from './dates.js';
 import { prayerWalls, prayers } from './prayers.js';
 import { partOf, state, subjectOf, timeline, titleOf } from './actions.js';
-import { live, subjectsOf, tasksOn } from './model.js';
+import { filesFor, live, subjectsOf, tasksOn } from './model.js';
 import { MODES, isOn, leftOf, minutesOn, running, spentOn } from './timer.js';
 import { SOUNDS } from './audio.js';
+import { OpenPapers } from './papers.js';
 
 export const WAIT = 'لحظة، أجيب دربك';
 export const clockFace = (ms) => { const s = Math.ceil(ms / 1000); const h = Math.floor(s / 3600); const m = Math.floor(s / 60) % 60; return `${h ? `${h}:` : ''}${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
@@ -27,7 +28,7 @@ export function Station({ t, at = null, late = false }) {
     <button type="button" class="stone" aria-pressed=${!!t.done} aria-label=${`${t.done ? 'ألغِ إنجاز' : 'خلصت'}${t.kind === 'lec' && t.title ? ` المحاضرة ${t.n + 1}` : ''}: ${title}`} onClick=${() => app.tick(t.id)}>${t.done ? html`<${Icon} name="check" size=${20} />` : mark ? html`<${Icon} name=${mark} size=${17} />` : t.kind === 'lec' ? html`<b>${t.n + 1}</b>` : ''}</button>
     <button type="button" class="station-main" onClick=${() => app.open('task', { id: t.id })}>
       <strong>${title}</strong>
-      <span class="meta">${at !== null && !t.done && html`<b class="at">${hourWords(at)}</b>`}${s && html`<${Tag} s=${s} />`}<span>${duration(t.mins)}</span>${t.rep && html`<span>${t.rep[0] === 'w' ? 'كل أسبوع' : 'كل يوم'}</span>`}${part && html`<span>${part}</span>`}${late && html`<span class="was">كانت ${relDay(t.date, today)}</span>`}${spent > 0 && html`<span>ذاكرت ${duration(spent)}</span>`}${t.note && html`<${Icon} name="notebook-pen" size=${15} />`}</span>
+      <span class="meta">${at !== null && !t.done && html`<b class="at">${hourWords(at)}</b>`}${s && html`<${Tag} s=${s} />`}<span>${duration(t.mins)}</span>${t.rep && html`<span>${t.rep[0] === 'w' ? 'كل أسبوع' : 'كل يوم'}</span>`}${part && html`<span>${part}</span>`}${late && html`<span class="was">كانت ${relDay(t.date, today)}</span>`}${spent > 0 && html`<span>ذاكرت ${duration(spent)}</span>`}${t.note && html`<${Icon} name="notebook-pen" size=${15} />`}${filesFor(book, t).length > 0 && html`<${Icon} name="paperclip" size=${15} />`}</span>
     </button>
     ${!t.done && html`<${IconBtn} icon=${on && running(book.timer) ? 'pause' : 'play'} kind="go" label=${on ? (running(book.timer) ? 'إيقاف مؤقت' : 'كمّل التركيز') : `ابدأ التركيز على ${title}`} onClick=${() => (on ? app.toggle() : app.start('focus', t))} />`}
   </li>`;
@@ -104,6 +105,7 @@ function TimerFace({ big = false }) {
     <${Woven} tone="focus" value=${Math.round((total - left) / 1000)} max=${Math.round(total / 1000)} label="ما مضى من الجلسة" />
     ${m === 'focus' && (t ? html`<p class="face-task">${chosen ? titleOf(book, chosen) : 'تركيز حر'}</p>`
       : html`<label class="pick" for=${`pick${big}`}><span>على</span><select id=${`pick${big}`} value=${chosen?.id || 'free'} onChange=${(e) => app.choose(e.target.value)}>${open.map((x) => html`<option key=${x.id} value=${x.id}>${subjectOf(book, x.subj) ? `${subjectOf(book, x.subj).name}: ` : ''}${titleOf(book, x)}</option>`)}<option value="free">تركيز حر</option></select></label>`)}
+    ${m === 'focus' && chosen && html`<${OpenPapers} t=${chosen} />`}
     <div class="face-acts">
       ${!t && html`<${Btn} kind="go lg" icon="play" title="أو اضغط مفتاح المسافة" onClick=${begin}>${m === 'focus' ? 'ابدأ التركيز' : 'ابدأ الاستراحة'}</${Btn}>`}
       ${t && html`<${Btn} kind="go lg" icon=${running(t) ? 'pause' : 'play'} onClick=${app.toggle}>${running(t) ? 'وقّف مؤقتًا' : 'كمّل'}</${Btn}><${Btn} kind="soft lg" icon="square" onClick=${app.stop}>${m === 'focus' ? 'أنهِ الجلسة' : 'أنهِ الاستراحة'}</${Btn}>`}

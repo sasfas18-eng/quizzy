@@ -4,17 +4,17 @@ import { add, diff, dow, iso, num, valid, minuteOfDay } from './dates.js';
 import { makePlan, capacityOf, DEFAULTS } from './planner.js';
 import { CITIES } from './prayers.js';
 
-export const KINDS = ['subjects', 'tasks', 'sessions', 'cards', 'skips'];
+export const KINDS = ['subjects', 'tasks', 'sessions', 'cards', 'skips', 'files'];
 export const TONES = 8;
 export const PREFS = {
   name: 'سعد', focus: 25, short: 5, long: 15, goal: 120, tree: 0, chime: true, autoBreak: false,
   cap: [...DEFAULTS.cap], off: [], examDay: 0.5, pace: 'light', split: 90, spaced: true,
   buffer: 1, final: 60, dayStart: 17 * 60, dayEnd: 23 * 60 + 30, pause: 10, times: false, ring: true,
-  mode: 'auto', scene: 'lake', autoCatch: false, newDay: 240, city: '', u: 0,
+  mode: 'auto', scene: 'lake', autoCatch: false, newDay: 240, city: '', paper: false, u: 0,
 };
 export const emptyBook = () => ({
   v: 1, prefs: { ...PREFS, cap: [...PREFS.cap], off: [] }, timer: null,
-  subjects: {}, tasks: {}, sessions: {}, cards: {}, skips: {},
+  subjects: {}, tasks: {}, sessions: {}, cards: {}, skips: {}, files: {},
 });
 export const uid = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID().slice(0, 13) : Math.random().toString(36).slice(2, 12) + Date.now().toString(36));
 
@@ -38,6 +38,32 @@ export const taskOrder = (a, b) => a.date.localeCompare(b.date) || (a.at ?? 1441
 // Finished work belongs to the day it was finished, whatever day it was planned for.
 export const dayOf = (t) => (t.done ? t.doneOn || t.date : t.date);
 export const tasksOn = (book, date) => tasksOf(book).filter((t) => dayOf(t) === date).sort(taskOrder);
+
+// ---- lecture files ------------------------------------------------------------------------------
+// A record only points at a file in the student's account: `of` is the lecture's key, or a task's id.
+export const fileKey = (t) => (t.kind === 'lec' ? (t.lec || t.id).split('*')[0] : t.id);
+const shelves = new WeakMap();
+export function filesOf(book, key) {
+  let m = shelves.get(book.files);
+  if (!m) {
+    m = new Map();
+    for (const f of live(book.files)) (m.get(f.of) || m.set(f.of, []).get(f.of)).push(f);
+    for (const l of m.values()) l.sort((a, b) => a.made - b.made || a.name.localeCompare(b.name, 'ar', { numeric: true }));
+    shelves.set(book.files, m);
+  }
+  return m.get(key) || [];
+}
+// A short review opens the files of the lectures it goes back to.
+export function filesFor(book, t) {
+  if (!t) return [];
+  const keys = t.kind === 'rev' ? (t.refs || []).map((r) => r.lec.split('*')[0]) : t.src ? [t.id, t.src] : [fileKey(t)];
+  return keys.flatMap((k) => filesOf(book, k));
+}
+// Files whose lecture or task is gone. They stay until the student says so, because a deletion can be taken back.
+export function lostFiles(book) {
+  const keys = new Set(tasksOf(book).map(fileKey));
+  return live(book.files).filter((f) => !keys.has(f.of));
+}
 
 export function plannerPrefs(book) {
   const p = book.prefs;
@@ -293,6 +319,7 @@ export function cleanRecord(kind, id, r) {
     const t = { ...base, kind: ['lec', 'rev', 'fin', 'own'].includes(r.kind) ? r.kind : 'own', subj: str(r.subj, 90), title: str(r.title, 180), date: r.date, mins: int(r.mins, 1, 600, 30), done: r.done ? int(r.done, 0, 9e15, 1) : 0, doneOn: valid(r.doneOn) ? r.doneOn : r.done ? r.date : null, note: str(r.note, 4000), at: r.at === null || r.at === undefined ? null : int(r.at, 0, 1439, null) };
     if (t.kind === 'lec') Object.assign(t, { lec: str(r.lec, 90) || id, n: int(r.n, 0, 1e5, 0), o: int(r.o, 0, 6000, 0), t: r.t ? int(r.t, 1, 6000, null) : null, from: valid(r.from) ? r.from : null, ...(r.again ? { again: 1 } : {}) });
     if (t.kind === 'own' && /^[wd]./.test(r.rep || '')) t.rep = str(r.rep, 40); // one of a series: weekly or daily
+    if (t.kind === 'own' && r.src) t.src = str(r.src, 90); // the lecture or task it goes back to
     if (t.kind === 'rev') t.refs = Array.isArray(r.refs) ? r.refs.slice(0, 60).filter((x) => x && typeof x.lec === 'string').map((x) => ({ lec: x.lec.slice(0, 90), stage: int(x.stage, 0, 9, 0) })) : [];
     if (r.pos !== undefined && r.pos !== null) t.pos = int(r.pos, -1e6, 1e6, 0);
     return t;
@@ -300,6 +327,10 @@ export function cleanRecord(kind, id, r) {
   if (kind === 'sessions') {
     if (!valid(r.date)) return null;
     return { ...base, date: r.date, at: int(r.at, 0, 9e15, 0), mins: int(r.mins, 1, 600, 25), task: str(r.task, 90), subj: str(r.subj, 90), title: str(r.title, 180), label: str(r.label, 80), tree: int(r.tree, 0, 20, 0), note: str(r.note, 4000), part: r.part ? 1 : 0 };
+  }
+  if (kind === 'files') {
+    if (!r.x && !/^[\w.:~-]{1,160}$/.test(r.asset || '')) return null;
+    return { ...base, of: str(r.of, 90), subj: str(r.subj, 90), name: str(r.name, 200) || 'ملف', size: int(r.size, 0, 1e9, 0), type: str(r.type, 60), asset: str(r.asset, 160), page: int(r.page, 0, 1e4, 0), made: int(r.made, 0, 9e15, 0) };
   }
   const q = str(r.q, 600).trim(); const a = str(r.a, 3000).trim();
   if (!r.x && (!q || !a)) return null;
@@ -310,7 +341,7 @@ export function cleanPrefs(p) {
   if (!p || typeof p !== 'object') return { ...o, cap: [...o.cap], off: [] };
   o.name = str(p.name, 30) || o.name;
   for (const [k, lo, hi] of [['focus', 1, 180], ['short', 1, 60], ['long', 1, 60], ['goal', 5, 900], ['tree', 0, 20], ['split', 25, 240], ['buffer', 0, 5], ['final', 0, 300], ['dayStart', 0, 1439], ['dayEnd', 1, 1800], ['newDay', 0, 360], ['pause', 0, 60], ['u', 0, 9e15]]) o[k] = int(p[k], lo, hi, o[k]);
-  for (const k of ['chime', 'autoBreak', 'spaced', 'times', 'ring', 'autoCatch']) if (typeof p[k] === 'boolean') o[k] = p[k];
+  for (const k of ['chime', 'autoBreak', 'spaced', 'times', 'ring', 'autoCatch', 'paper']) if (typeof p[k] === 'boolean') o[k] = p[k];
   o.cap = Array.isArray(p.cap) && p.cap.length === 7 ? p.cap.map((c, i) => int(c, 0, 1200, PREFS.cap[i])) : [...PREFS.cap];
   o.off = Array.isArray(p.off) ? [...new Set(p.off.map((d) => int(d, 0, 6, 0)))].slice(0, 6) : [];
   if (Number.isFinite(+p.examDay)) o.examDay = Math.min(1, Math.max(0, +p.examDay));
@@ -386,6 +417,7 @@ export function fromOldBook(raw, now = Date.now()) {
   return {
     changes: changes.filter(([, r]) => r),
     prefs: { name: str(p.name, 30), focus: p.focus, short: p.short, long: p.long, goal: p.goal, chime: p.chime, autoBreak: p.autoBreak },
+    files: new Set(raw.tasks.map((t) => t?.file).filter(Boolean)).size, // they stay on the first site's own server
     counts: { tasks: raw.tasks.filter((t) => t && !(t.sample && !t.done)).length, sessions: raw.sessions.length, cards: (raw.cards || []).length, subjects: subj.size },
   };
 }

@@ -62,11 +62,32 @@ export function nameLectures(book, id, text, today, now = Date.now()) {
     const cut = got.mins && got.mins !== M.lengthOf(l) && l.parts.every((t) => !t.done); // a new length joins its parts again
     l.parts.forEach((t, k) => { if (cut) out.push(['tasks', k ? { ...t, x: 1 } : { ...t, title: got.title, mins: got.mins, t: null }]); else if (t.title !== got.title) out.push(['tasks', { ...t, title: got.title }]); });
   });
-  const more = lines.slice(lecs.length).filter((x) => x.trim()); const s = book.subjects[id];
+  return withMore(book, id, out, lines.slice(lecs.length), today, now);
+}
+// The same changes, and a new lecture for each further line.
+function withMore(book, id, out, lines, today, now) {
+  const more = lines.filter((x) => x.trim()); const s = book.subjects[id];
   if (!more.length || !s || s.exam <= today) return out;
   const named = M.withChanges(book, out); const byId = new Map(out.map((c) => [`${c[0]}/${c[1].id}`, c]));
   for (const c of draftChanges(named, { ...draftOf(named, s, today), titles: more.join('\n') }, today, now)) byId.set(`${c[0]}/${c[1].id}`, c);
   return [...byId.values()];
+}
+// What the files chosen for a subject change in it. Each is {title, to}: a lecture's key, 'new' for a lecture of
+// its own, or '' for none. `naming` lets the files name the lectures they were matched to.
+export function placeFiles(book, id, rows, today, naming, now = Date.now()) {
+  const title = new Map(rows.filter((r) => r.to && r.to !== 'new').map((r) => [r.to, M.clean(r.title)]));
+  const out = !naming ? [] : M.lecturesOf(book, id).filter((l) => title.get(l.key) && title.get(l.key) !== l.title).flatMap((l) => l.parts.map((t) => ['tasks', { ...t, title: title.get(l.key) }]));
+  return withMore(book, id, out, rows.filter((r) => r.to === 'new').map((r) => asLine(r.title)), today, now);
+}
+export const asLine = (title) => M.clean(title.replace(/[|\t]+/g, ' ')); // a bar would be read as minutes
+// The lecture each file of a draft became: by its title, or in order when the student changed the names.
+export function draftFiles(book, d) {
+  const id = d.id || `s${d.key}`; const lecs = M.lecturesOf(book, id).filter((l) => !M.filesOf(book, l.key).length); const used = new Set();
+  const is = (l) => l && !used.has(l.key) && used.add(l.key); const out = (d.files || []).map((f) => ({ file: f.file, subj: id, of: '' }));
+  (d.files || []).forEach((f, i) => { const want = parseTitles(asLine(f.title), 0)[0]?.title; const l = lecs.find((x) => !used.has(x.key) && x.title === want); if (is(l)) out[i].of = l.key; });
+  const rest = out.filter((x) => !x.of); const free = lecs.filter((l) => !used.has(l.key) && l.title);
+  if (rest.length && rest.length === free.length) rest.forEach((x, i) => { x.of = free[i].key; });
+  return out;
 }
 // Ten more minutes on what a session was about, on the next day the student studies. One for each session,
 // whichever device asks for it, and none once its exam is over.
@@ -77,7 +98,7 @@ export function reviewAfter(book, s, today) {
   const date = [1, 2, 3, 4, 5, 6, 7].map((i) => add(today, i)).find((d) => capacityOf(d, prefs) > 0) || add(today, 1);
   if (exam >= today && exam < date) return null;
   const what = s.title || `تركيز ${dayName(s.date)}`;
-  return { id, kind: 'own', subj: subjectOf(book, s.subj) ? s.subj : '', title: M.clean(/^مراجعة /.test(what) ? what : `مراجعة ${what}`), date, mins: 10, done: 0, doneOn: null, note: '', at: null, x: 0 };
+  return { id, kind: 'own', subj: subjectOf(book, s.subj) ? s.subj : '', title: M.clean(/^مراجعة /.test(what) ? what : `مراجعة ${what}`), date, mins: 10, done: 0, doneOn: null, note: '', at: null, x: 0, ...(t ? { src: t.src || M.fileKey(t) } : {}) };
 }
 export function dropTask(book, id) {
   const t = book.tasks[id];

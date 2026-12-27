@@ -14,6 +14,9 @@ import { Cards } from './cards.js';
 import { Forest } from './forest.js';
 import { Stats } from './stats.js';
 import { DIALOGS } from './dialogs.js';
+import { Reader } from './reader.js';
+import { send, useSending } from './shelf.js';
+import { apart, filesCount } from './lecfiles.js';
 import { clearExample, exampleChanges, hasExample } from './example.js';
 import { readyToSave, saveFile, saved } from './files.js';
 import { plainColours } from './colours.js';
@@ -34,11 +37,13 @@ function Root() {
   const [clock, setClock] = useState(() => dayNow(store.book.prefs, store.book.timer));
   const [route, setRoute] = useState(readRoute);
   const [dialog, setDialog] = useState(null);
+  const [reading, setReading] = useState(null); // the lecture file being read, over whatever window it was opened from
+  const [over, setOver] = useState(null); // and a window opened from the file
   const [toasts, setToasts] = useState([]);
   const [focus, setFocus] = useState(false);
   const [sound, setSound] = useState(null);
   const [chosen, choose] = useState('');
-  const dialogRef = useRef(null); dialogRef.current = dialog;
+  const dialogRef = useRef(null); dialogRef.current = dialog || reading; const readRef = useRef(null); readRef.current = reading;
   const { book } = store;
   const { today, minute } = clock;
 
@@ -70,8 +75,9 @@ function Root() {
   }, []);
   const undo = () => { const what = store.takeBack(); if (what) toast(`تراجعت عن: ${what}`, null, 3500); };
   // `back` is the window to return to when this one closes: [name, props].
-  const open = (name, props = {}, back = null) => setDialog({ name, props, back, key: Math.random() });
-  const close = () => setDialog((d) => (d?.back ? { name: d.back[0], props: d.back[1], back: null, key: Math.random() } : null));
+  const place = () => (readRef.current ? setOver : setDialog);
+  const open = (name, props = {}, back = null) => place()({ name, props, back, key: Math.random() });
+  const close = () => place()((d) => (d?.back ? { name: d.back[0], props: d.back[1], back: null, key: Math.random() } : null));
   // One change by the student: applied, and offered back.
   const run = (changes, { prefs = null, label = '', text = '' } = {}) => {
     store.apply(changes, prefs ? { prefs } : {}, label);
@@ -134,8 +140,15 @@ function Root() {
     setSound({ kind, volume });
   };
 
+  // Files on their way to the student's account, each with the lecture it belongs to.
+  const shelve = async (items) => {
+    const r = await send(store, items); if (!r) return;
+    const parts = [r.ok ? `حفظت ${filesCount(r.ok)}${r.left.length || r.refused.length ? '' : r.ok > 1 ? ' مع محاضراتها' : ''}` : '', r.left.length ? `باقي ${filesCount(r.left.length)}` : '', r.refused.length ? `ما انحفظ ${r.refused.slice(0, 2).map(apart).join(' و')}${r.refused.length > 2 ? ` و${r.refused.length - 2} غيرها` : ''}` : ''].filter(Boolean);
+    toast(`${parts.join('، و')}${r.why ? `. ${r.why}` : ''}`, r.left.length ? ['كمّلها', () => shelve(r.left)] : null, r.why ? 20000 : 5000);
+  };
+
   const app = {
-    store, book, today, minute, look, route, focus, sound, chosen, kept, waiting,
+    store, toasts, drop, shelve, read: (id, task = '') => setReading({ id, task, key: Math.random() }), book, today, minute, look, route, focus, sound, chosen, kept, waiting,
     go: (r) => { location.hash = r; }, open, close, toast, run, undo, choose, start, toggle, finish, hear, setFocus,
     stop: () => finish(true),
     tick: (id) => {
@@ -174,7 +187,7 @@ function Root() {
 
   const dark = useDark();
   const Page = ROUTES.find((r) => r[0] === route)[3];
-  const D = dialog && DIALOGS[dialog.name];
+  const D = dialog && DIALOGS[dialog.name]; const O = reading && over && DIALOGS[over.name];
   const [icon, words] = SYNC[store.status];
   const dueCards = look.week && Object.keys(book.cards).length ? dueCount(book) : 0;
   const nav = (cls) => html`<nav class=${cls} aria-label="الأقسام">${ROUTES.map(([id, name, ic]) => html`<a key=${id} href=${`#${id}`} aria-current=${route === id ? 'page' : null}><${Icon} name=${ic} size=${22} /><span>${name}</span>${id === 'cards' && dueCards > 0 && html`<b class="dot" aria-label=${`${dueCards} مستحقة`}>${dueCards > 99 ? '99+' : dueCards}</b>`}</a>`)}</nav>`;
@@ -192,13 +205,16 @@ function Root() {
         <${IconBtn} icon="settings" label="الإعدادات" onClick=${() => open('settings')} />
       </div>
     </div></header>
+    <${Sending} />
     ${hasExample(book) && html`<div class="example"><p>هذا مثال للتجربة</p><${Btn} kind="soft" onClick=${app.clear}>امسحه وابدأ بموادي</${Btn}></div>`}
     <main id="main" tabindex="-1" class=${`page p-${route}`}><${Safe} key=${route}>${waiting && route !== 'today' ? html`<p class="wait" role="status">${WAIT}</p>` : html`<${Page} />`}</${Safe}></main>
     ${isOn(timer) && !focus && route !== 'today' && html`<${MiniTimer} app=${app} />`}
     ${nav('dock')}
     ${focus && html`<${FocusView} />`}
     ${D && html`<${SafeDialog} key=${dialog.key} fail=${() => { setDialog(null); toast('صار خطأ في هذه النافذة. بياناتك محفوظة.'); }}><${D} ...${dialog.props} /></${SafeDialog}>`}
-    <${Toasts} list=${toasts} drop=${drop} />
+    ${reading && html`<${SafeDialog} key=${reading.key} fail=${() => { setReading(null); setOver(null); toast('ما قدرت أكمّل فتح الملف. بياناتك محفوظة.'); }}><${Reader} id=${reading.id} task=${reading.task} onClose=${() => { setReading(null); setOver(null); }} /></${SafeDialog}>`}
+    ${O && html`<${SafeDialog} key=${over.key} fail=${() => { setOver(null); toast('صار خطأ في هذه النافذة. بياناتك محفوظة.'); }}><${O} ...${over.props} /></${SafeDialog}>`}
+    <${Toasts} list=${dialog || reading ? [] : toasts} drop=${drop} />
   </${App.Provider}>`;
 }
 // If something breaks while a page is drawn, the student still reads words, and can take their data out.
@@ -222,6 +238,11 @@ function MiniTimer({ app }) {
     <${IconBtn} icon=${running(t) ? 'pause' : 'play'} label=${running(t) ? 'إيقاف مؤقت' : 'كمّل'} onClick=${app.toggle} /></div>`;
 }
 
+function Sending() {
+  const now = useSending();
+  return now && html`<p class="sending" role="status"><${Icon} name="upload" size=${18} /><span>أرفع ملفاتك: ${Math.min(now.total, now.done + 1)} من ${now.total}. خلّ الصفحة مفتوحة.</span></p>`;
+}
+
 plainColours();
 let started = false;
 function start(seed) {
@@ -233,5 +254,5 @@ function start(seed) {
   render(html`<${Safe}><${Root} /></${Safe}>`, root);
 }
 const hot = globalThis.claude?.hot;
-hot?.snapshot?.(() => kept);
+hot?.snapshot?.(() => ({ ...kept, builder: kept.builder?.map(({ files, ...d }) => d) })); // files cannot travel to a new version of the page
 if (hot?.ready) hot.ready(start); else start(hot?.data);
