@@ -1,4 +1,5 @@
 // Reading a card aloud on devices with and without a voice for its language.
+// Usage: node test/aloud.cjs <url> <shots dir> [width] [height]
 const { chromium } = require('playwright'); const [,, url, out, W = 390, H = 844] = process.argv;
 let fails = 0; const ok = (n, c, m = '') => { console.log(c ? 'ok' : 'NOT OK', n, c ? '' : m); if (!c) fails++; }; const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (f, ms = 3000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await f()) return true; await wait(40); } return false; };

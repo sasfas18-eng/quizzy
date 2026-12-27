@@ -1,4 +1,5 @@
 // A browser that does not know light-dark(): every colour on the page has to come out the same.
+// Usage: node test/old-browser.cjs <url> <shots dir>
 const { chromium } = require('playwright');
 (async () => {
   const [, , url, out] = process.argv; const b = await chromium.launch(); const errs = []; const got = {};

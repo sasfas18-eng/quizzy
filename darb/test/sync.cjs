@@ -1,4 +1,5 @@
 // Two devices of one student against a stand-in for the account: the real page code, a pretend Claude around it.
+// Usage: node test/sync.cjs <url> <shots dir>
 const {chromium}=require('playwright');
 const docs=new Map();let ver=0;const state={fail:null,max:0};const saved=[];const asked=[];
 const deep=(a,b)=>{for(const [k,v] of Object.entries(b))a[k]=v&&typeof v==='object'&&!Array.isArray(v)&&a[k]&&typeof a[k]==='object'&&!Array.isArray(a[k])?deep(a[k],v):v;return a};

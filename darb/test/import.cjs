@@ -1,4 +1,5 @@
 // Moving over from the first site, then the page's own backup: out, wipe, in again.
+// Usage: node test/import.cjs <url> <shots dir>
 const {chromium}=require('playwright');const fs=require('fs');
 (async()=>{const [,,url,out]=process.argv;const b=await chromium.launch();const c=await b.newContext({viewport:{width:390,height:844},reducedMotion:'reduce',hasTouch:true,isMobile:true,timezoneId:'Asia/Riyadh',acceptDownloads:true});c.setDefaultTimeout(8000);const p=await c.newPage();const errs=[];p.on('pageerror',e=>errs.push(e.message));p.on('console',m=>{if(m.type()==='error')errs.push(m.text())});
 const ok=(n,v,more='')=>{console.log(v?'ok':'NOT OK',n,v?'':more);if(!v)errs.push(n)};

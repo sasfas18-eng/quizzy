@@ -1,4 +1,5 @@
 // With the keyboard alone; and yesterday's missed lectures spread on their own when asked to.
+// Usage: node test/keys.cjs <url> <shots dir>
 const {chromium}=require('playwright');
 (async()=>{const [,,url,out]=process.argv;const b=await chromium.launch();const c=await b.newContext({viewport:{width:1280,height:850},reducedMotion:'reduce',timezoneId:'Asia/Riyadh'});c.setDefaultTimeout(8000);const p=await c.newPage();const errs=[];p.on('pageerror',e=>errs.push(e.message));
 const ok=(n,v,more='')=>{console.log(v?'ok':'NOT OK',n,v?'':more);if(!v)errs.push(n)};const here=()=>p.evaluate(()=>{const a=document.activeElement;return a?`${a.tagName}|${a.getAttribute('aria-label')||a.textContent.trim().slice(0,30)}`:''});
