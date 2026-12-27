@@ -30,6 +30,7 @@ export function createStore({ now = Date.now, schedule = setTimeout, use = null 
   const exists = new Set();
   let wrote = false; // the account has taken at least one change from this page
   const dirty = new Map(); // document id -> Set of record ids, or true for prefs and timer
+  const again = new Map(); // what was sent up a second time, and which version of it: once each, never in circles
   const subs = new Set();
   let undo = [];
   let busy = false;
@@ -38,8 +39,9 @@ export function createStore({ now = Date.now, schedule = setTimeout, use = null 
   let saveTimer = null;
   let last = 0;
 
-  // Two changes in the same millisecond still have an order.
-  const stamp = () => { last = Math.max(last + 1, now()); return last; };
+  // Two changes in the same millisecond still have an order. And a change is later than what it changes, even where this
+  // device's clock is behind the one that wrote it; the odd milliseconds keep two such devices from a tie.
+  const stamp = (was) => { last = Math.max(last + 1, now()); const u = was?.u || 0; return last > u ? last : u + 1 + Math.floor(Math.random() * 999); };
   const tell = () => { for (const f of subs) f(); };
   const setStatus = (s) => { if (s !== status) { status = s; tell(); } };
 
@@ -76,17 +78,17 @@ export function createStore({ now = Date.now, schedule = setTimeout, use = null 
       if (!ok) continue;
       if (next[kind] === book[kind]) next[kind] = { ...book[kind] };
       before.push([kind, book[kind][ok.id] || { ...ok, x: 1 }]);
-      next[kind][ok.id] = { ...ok, u: stamp() };
+      next[kind][ok.id] = { ...ok, u: stamp(book[kind][ok.id]) };
       touched.push([shardOf(kind, rec.id), rec.id]);
     }
     let prefsBefore = null;
     if (patch.prefs) {
       prefsBefore = book.prefs;
-      next.prefs = cleanPrefs({ ...book.prefs, ...patch.prefs, u: stamp() });
+      next.prefs = cleanPrefs({ ...book.prefs, ...patch.prefs, u: stamp(book.prefs) });
       touched.push(['prefs', true]);
     }
     if ('timer' in patch) {
-      next.timer = patch.timer ? { ...patch.timer, x: 0, u: stamp() } : { x: 1, id: book.timer?.id || '', u: stamp() };
+      next.timer = patch.timer ? { ...patch.timer, x: 0, u: stamp(book.timer) } : { x: 1, id: book.timer?.id || '', u: stamp(book.timer) };
       touched.push(['timer', true]);
     }
     if (!touched.length) return;
@@ -177,16 +179,20 @@ export function createStore({ now = Date.now, schedule = setTimeout, use = null 
       }
     }
     const merged = merge(book, incoming);
-    const first = !heard && !snap.metadata.fromCache;
     if (merged !== book) { book = merged; keepLocal(); tell(); }
-    if (first) {
-      heard = true;
-      // What this device has and the account does not, or has older, goes up now.
-      for (const kind of KINDS) for (const r of Object.values(book[kind])) if ((r.u || 0) > (incoming[kind][r.id]?.u || 0)) mark(shardOf(kind, r.id), r.id);
-      if (book.prefs.u > (incoming.prefs?.u || 0)) mark('prefs', true);
-      if ((book.timer?.u || 0) > (incoming.timer?.u || 0)) mark('timer', true);
-      if (dirty.size) push(0); else setStatus('synced');
-    }
+    if (snap.metadata.fromCache) return;
+    const first = !heard; heard = true;
+    if (!first && (busy || dirty.size)) return; // this device's own changes are still on their way
+    // What this device has and the account does not, or has older, goes up: at the start, and when another device that was
+    // cut off has just sent an old change over a newer one.
+    const behind = (doc, id, mine, theirs) => {
+      const u = mine?.u || 0; if (u <= (theirs?.u || 0)) return;
+      if (!first) { const key = `${doc} ${id}`; if (again.get(key) === u) return; again.set(key, u); }
+      mark(doc, id);
+    };
+    for (const kind of KINDS) for (const r of Object.values(book[kind])) behind(shardOf(kind, r.id), r.id, r, incoming[kind][r.id]);
+    behind('prefs', true, book.prefs, incoming.prefs); behind('timer', true, book.timer, incoming.timer);
+    if (dirty.size) push(first ? 0 : 500); else if (first) setStatus('synced');
   }
 
   async function connect() {

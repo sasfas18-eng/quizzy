@@ -52,7 +52,13 @@ export function useLayer() {
   useEffect(() => { layers[layers.length - 1]?.(false); layers.push(setTop); return () => { layers.splice(layers.indexOf(setTop), 1); layers[layers.length - 1]?.(true); }; }, []);
   return top;
 }
-export const Say = ({ top }) => { const app = useApp(); return html`<div class="dlg-say"><${Toasts} list=${top ? app.toasts : []} drop=${app.drop} /></div>`; };
+// What was said on the page before the window opened stays there: it would only cover the window's buttons.
+export function Say({ top }) {
+  const app = useApp(); const ref = useRef(); const [from] = useState(() => Date.now() - 1000); const list = top ? app.toasts.filter((t) => t.at >= from) : [];
+  // Where the window scrolls, its last button can still come out from under the message.
+  useEffect(() => { const box = ref.current.previousElementSibling; if (box) box.classList.toggle('room', list.length > 0 && (box.classList.contains('room') || box.scrollHeight > box.clientHeight + 1)); }, [list.length]);
+  return html`<div class="dlg-say" ref=${ref}><${Toasts} list=${list} drop=${app.drop} /></div>`;
+}
 // Night or day, as it looks now: the student's own choice, then Claude's, then the device's.
 export const isDark = () => { const r = document.documentElement; const m = r.dataset.mode; if (m) return m === 'night'; const t = r.dataset.theme; if (t) return t === 'dark'; return matchMedia('(prefers-color-scheme: dark)').matches; };
 export function useDark() {

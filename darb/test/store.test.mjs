@@ -115,3 +115,44 @@ test('someone who may only look keeps their own copy on the device', async () =>
   a.apply([task('a')]); await wait(20);
   assert.equal(a.status, 'device'); assert.ok(a.book.tasks.a);
 });
+
+// One device's own line to the account: it can be cut, and what it missed arrives when it is back.
+function line(s) {
+  const me = { down: false, held: null };
+  const cut = () => { if (me.down) throw Object.assign(new Error('down'), { code: 'unavailable' }); };
+  me.use = async (n) => {
+    const real = await s.use(n); if (n !== 'db') return real;
+    const col = real.collection('');
+    return { collection: () => ({
+      doc: (id) => ({ set: async (b) => { cut(); return col.doc(id).set(b); }, update: async (b) => { cut(); return col.doc(id).update(b); } }),
+      onSnapshot: (f) => col.onSnapshot((snap) => { if (me.down) me.held = () => f(snap); else f(snap); }),
+    }) };
+  };
+  me.back = () => { me.down = false; };
+  return me;
+}
+
+test('a device whose clock is behind still has the last word when it is the last to change something', async () => {
+  const s = server(); let t = 9e8; const tick = () => (t += 10);
+  const phone = createStore({ use: s.use, schedule: fast, now: tick }); const laptop = createStore({ use: s.use, schedule: fast, now: () => tick() - 5 * 60e3 }); // five minutes behind
+  await phone.connect(); await laptop.connect(); await wait();
+  phone.apply([task('a')], { prefs: { focus: 40 }, timer: { mode: 'focus', length: 25, left: 0, until: t + 1e6, task: 'a' } }); await wait(20);
+  assert.equal(laptop.book.prefs.focus, 40);
+  laptop.apply([task('a', { done: 1 })], { prefs: { focus: 50 }, timer: null }); await wait(20);
+  assert.ok(phone.book.tasks.a.done, 'the tick arrives'); assert.equal(phone.book.prefs.focus, 50); assert.ok(phone.book.timer.x, 'and the timer stops on both');
+  phone.apply([task('a', { done: 0 })]); await wait(20);
+  assert.ok(!laptop.book.tasks.a.done, 'and the other way round');
+});
+
+test('an old change that arrives late does not bury a newer one', async () => {
+  const s = server(); let t = 9e8; const now = () => (t += 10); const wire = line(s);
+  const phone = createStore({ use: wire.use, schedule: fast, now }); const laptop = createStore({ use: s.use, schedule: fast, now });
+  await phone.connect(); await laptop.connect(); await wait();
+  phone.apply([task('a')]); await wait(20);
+  wire.down = true;
+  phone.apply([task('a', { title: 'old' })]); laptop.apply([task('a', { title: 'new' })]); await wait(20);
+  wire.back(); await phone.flush(); await wait(40); // the phone speaks before it listens
+  const kept = () => Object.values([...s.docs].find(([id]) => id.startsWith('tasks'))[1].items)[0].title;
+  assert.equal(laptop.book.tasks.a.title, 'new'); assert.equal(kept(), 'new', 'the account has the newer one again'); assert.equal(phone.book.tasks.a.title, 'new', 'and so does the phone');
+  const writes = s.state.writes; await wait(40); assert.equal(s.state.writes, writes, 'and nobody goes on writing');
+});

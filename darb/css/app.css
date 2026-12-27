@@ -1,4 +1,5 @@
-*{box-sizing:border-box}
+/* The heading font folds «يح» and «تج» into one raised shape; «التشريح» is easier to read without it. */
+*{box-sizing:border-box;font-variant-ligatures:no-contextual!important}
 html{-webkit-text-size-adjust:100%;scroll-padding-top:84px}
 html.locked{overflow:hidden}
 body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.65 var(--text);-webkit-font-smoothing:antialiased;overflow-x:clip}
@@ -328,6 +329,8 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;bor
 .toast{pointer-events:auto;display:flex;align-items:center;gap:8px;padding:6px 18px 6px 6px;border-radius:18px;background:light-dark(#2a1f45,#efe7fb);color:light-dark(#fff,#2a1f45);box-shadow:0 10px 30px var(--shade);max-width:min(560px,100%)}
 body .mini~.toasts{bottom:96px}
 .toast span{flex:1;padding:8px 0}.toast>button:not(.icon-btn){min-height:44px;padding:0 14px;border-radius:12px;font-weight:700;color:light-dark(#ffc08f,#8a3f0a)}.toast .icon-btn{color:inherit}
+/* a message must not lie on the last button of a window for as long as it stays */
+.dlg .dlg-body.room,.room .sheets-end{padding-bottom:104px}
 @media(hover:hover){.toast .icon-btn:hover{background:#ffffff22}}
 
 @media(max-width:1080px){.sync span{display:none}.cols{grid-template-columns:minmax(0,1fr) 340px;gap:28px}.tabs a{padding:0 10px}}

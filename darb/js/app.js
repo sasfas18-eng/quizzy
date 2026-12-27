@@ -70,7 +70,7 @@ function Root() {
   const toast = useCallback((text, act = null, ms = 7000) => {
     const id = Math.random();
     // One message at a time: an older «تراجع» would take back the newer change. Only another kind of offer may wait.
-    setToasts((l) => [...l.filter((t) => t.act && t.act[0] !== UNDO).slice(-1), { id, text, act }]);
+    setToasts((l) => [...l.filter((t) => t.act && t.act[0] !== UNDO).slice(-1), { id, text, act, at: Date.now() }]);
     setTimeout(() => drop(id), ms);
   }, []);
   const undo = () => { const what = store.takeBack(); if (what) toast(`تراجعت عن: ${what}`, null, 3500); };
