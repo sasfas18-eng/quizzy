@@ -1,6 +1,6 @@
 // A week said in one sentence: «فيزياء 4 محاضرات ورياضيات 3 إلى الخميس». Plain rules and no network, so it follows every key.
 // What comes out is only a suggestion: it fills the rows of the week, and the student sees them before anything is laid on a day.
-import { add, diff, dow, westernDigits } from './dates.js';
+import { MONTHS, add, diff, dow, valid, westernDigits } from './dates.js';
 import { clean } from './model.js';
 
 const flat = (s) => s.toLowerCase().replace(/[\u064b-\u0652\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/[ىئ]/g, 'ي').replace(/ؤ/g, 'و');
@@ -54,7 +54,8 @@ function minutesOf(text) {
   return [mins && Math.min(600, Math.max(5, mins)), text];
 }
 
-const same = (a, b) => { const bare = (s) => flat(clean(s, 80)).split(' ').map((w) => w.replace(/^ال(?=..)/, '')).join(' '); return !!a && !!b && bare(a) === bare(b); };
+const bare = (s) => flat(clean(s)).split(' ').map((w) => w.replace(/^ال(?=..)/, '')).join(' ');
+const same = (a, b) => !!a && !!b && bare(a) === bare(b);
 // Every word that is no subject. The word under the student's finger is held back while it may still become one of them.
 const PLAIN = [...NUMBERS.keys(), ...ONE, ...MANY, ...PAIR, ...FILL, ...LINK, ...NEXT, ...EACH[1], ...words('كل لكل وحدة واحدة إلى لين لحد حتى قبل خلال على بكرة نهاية آخر دقيقة دقايق ساعة ساعتين نص نصف أيام يوم يومين أسبوعين مدة مدتها المحاضرة المحاضرات مواد')];
 const isOpen = (k) => [k, k.replace(/^و(?=.)/, '')].some((h) => h.length < 2 || PLAIN.some((w) => w.length > h.length && w.startsWith(h)));
@@ -136,3 +137,62 @@ export function sentence(typed, { today, names = [], live = false }) {
   }
   return { subjects: subjects.slice(0, 20), by, mins, exam };
 }
+
+// ---- a task with the day it is handed in: «واجب الإحصاء تسليمه الخميس ساعتين» ------------------------
+// A day alone says when to do it, so it takes a word of handing in: one that may stand anywhere, or one right before the day.
+const ASK = '(?:(?:ال|لل)?تسليم(?:ه|ها|هم|ي)?|موعد\\s+(?:ال)?تسليم(?:ه|ها)?|اخر\\s+(?:موعد|مهله)(?:\\s+(?:له|لها|للتسليم|لتسليم(?:ه|ها)?))?|(?:ا|ن|ي|بن|با)سلم(?:ه|ها)?|يتسلم|تتسلم|(?:ال)?ديد ?لاين(?:ه|ها)?|deadline|due(?:\\s+date)?)';
+const TILL = '(?:و?(?:قبل|الي|لين|لحد|لغايه|حتي|بحد)|موعد(?:ه|ها)|اخر\\s+يوم|اخر(?:ه|ها)|مهلت(?:ه|ها)|by|before|until|till)';
+const ENGLISH = ['sun', 'mon', 'tues?', 'wed(?:nes)?', 'thu(?:rs)?', 'fri', 'sat(?:ur)?']; const MONTHS_EN = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const COMING = '(?:\\s+(?:الجاي|الجايه|القادم|القادمه|المقبل|هذا))?';
+const BARE = DAY.map((d) => d.replace(/ال/g, '')); // «للخميس»
+// The days a deadline may name, as [pattern in flat letters, what it is from today on].
+function daysNamed(today) {
+  const week = (i) => add(today, ((i - dow(today) + 7) % 7) || 7); const on = (d, m, y) => { // without a year it is the next time this day comes
+    const make = (year) => `${year}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`; const year = y ? (+y < 100 ? 2000 + +y : +y) : +today.slice(0, 4); const s = make(year);
+    return !valid(s) ? '' : !y && s < today ? make(year + 1) : s;
+  };
+  const month = (w) => { const k = flat(w); const i = MONTHS.findIndex((x) => flat(x) === k); return 1 + (i >= 0 ? i : MONTHS_EN.findIndex((x) => k.startsWith(x))); };
+  return [
+    ['(\\d{4})[-/.](\\d{1,2})[-/.](\\d{1,2})', (y, m, d) => on(d, m, y)], ['(\\d{1,2})\\s?[-/.]\\s?(\\d{1,2})(?:\\s?[-/.]\\s?(\\d{4}|\\d{2}))?', on],
+    [`(\\d{1,2})\\s*(${MONTHS.map(flat).join('|')}|(?:${MONTHS_EN.join('|')})[a-z]*)(?:\\s+(\\d{4}))?`, (d, m, y) => on(d, month(m), y)],
+    ...DAY.map((d, i) => [`(?:يوم\\s+)?${d}${COMING}`, () => week(i)]), ...ENGLISH.map((d, i) => [`(?:next\\s+)?${d}(?:day)?`, () => week(i)]),
+    ['بعد\\s+(?:بكره|بكرا|باكر|غدا?)', () => add(today, 2)], ['بكره|بكرا|باكر|غدا?|tomorrow', () => add(today, 1)], ['اليوم|الليله|today|tonight', () => today],
+    ['بعد\\s+(?:(\\d{1,2}|[\\u0621-\\u064a]+)\\s+)?(ايام|يومين|يوم|اسبوعين|اسبوع|اسابيع)', (n, unit) => { const u = flat(unit); const k = n ? numberOf(n) : 1; return k ? add(today, u === 'يومين' ? 2 : u === 'اسبوعين' ? 14 : /^اس/.test(u) ? 7 * k : k) : ''; }],
+    ['(?:نهايه|اخر)\\s+(?:الاسبوع|هالاسبوع)', () => add(today, dow(today) < 4 ? 4 - dow(today) : dow(today) < 6 ? 6 - dow(today) : 5)], // the last day of classes, or of the weekend
+    [`الاسبوع\\s+(?:الجاي|القادم|المقبل|الثاني)`, () => add(today, 7 - dow(today))], // its first day, to be on the safe side
+  ];
+}
+// How long it takes in all, and the words less that.
+function lengthIn(text) {
+  const half = (w) => ({ نص: 30, نصف: 30, ربع: 15, ثلث: 20 })[flat(w || '')] || 0; let mins = 0;
+  for (const [p, f] of [
+    ['(\\d{1,2}|[\\u0621-\\u064a]+)\\s*(?:ساعات|ساعه|hours?|hrs?|h)(?:\\s+و(نص|نصف|ربع|ثلث))?', (n, w) => (numberOf(n) ? numberOf(n) * 60 + half(w) : 0)],
+    ['ساعتين(?:\\s+و(نص|نصف|ربع|ثلث))?', (w) => 120 + half(w)], ['(نص|نصف|ربع|ثلث)\\s+ساعه', half], ['ساعه\\s+الا\\s+(ربع|ثلث)', (w) => 60 - half(w)], ['ساعه(?:\\s+و(نص|نصف|ربع|ثلث))?', (w) => 60 + half(w)],
+    ['(\\d{1,4})\\s*(?:دقيقه|دقايق|د|mins?|minutes?)', (n) => +n],
+  ]) {
+    text = text.replace(rx(`(?:و?(?:مدت(?:ه|ها)|[يت]اخذ(?:\\s+(?:مني|لها|له))?|يبي?ل(?:ه|ها)|تبي?ل(?:ه|ها)|حوالي|تقريبا)\\s+)*(?:${p})(?:\\s+تقريبا)?`), (m, pre, ...g) => { const got = mins ? 0 : f(...g); if (!got) return m; mins = got; return ' '; });
+    if (mins) break;
+  }
+  const bar = !mins && text.match(/\|\s*(\d{1,4})\s*$/); if (bar) { mins = +bar[1]; text = text.slice(0, bar.index); }
+  return [mins, text];
+}
+// {title, due, mins}: mins is 0 when it was not said. Nothing for a text that names no day to hand it in.
+export function deadline(typed, today) {
+  let text = westernDigits(typed).replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069\u0640]/g, '').replace(/\u00a0/g, ' ').replace(/سل\u0651م/g, 'سلم'); let due = '';
+  text = text.replace(rx(`من\\s+(?:يوم\\s+)?(?:${DAY.join('|')}|اليوم|بكره)(?=\\s+(?:الي|لين|لحد|حتي)\\s)`), ' '); // «من الأحد إلى الخميس» ends on Thursday
+  const take = (p, f) => { if (!due) text = text.replace(rx(p), (m, pre, ...g) => { const day = due ? '' : f(...g); if (!day || day < today) return m; due = day; return ' '; }); };
+  const named = daysNamed(today); const near = (p) => `(?:(?:${ASK}|${TILL})\\s*:?\\s*(?:(?:هو|في|ب|يوم|on|by|نهايه|is)\\s+)*)(?:${p})`;
+  for (const [p, f] of named) take(near(p), f);
+  BARE.forEach((d, i) => take(`(?:${ASK}\\s+)?(?:لل|ليوم\\s+ال)${d}${COMING}`, () => add(today, ((i - dow(today) + 7) % 7) || 7)));
+  take('(?:لبكره|لبكرا)', () => add(today, 1));
+  if (!due && rx(ASK).test(text)) for (const [p, f] of named) take(`(?:(?:في|ب|يوم|on)\\s+)*(?:${p})`, f);
+  if (!due) return null;
+  let mins; [mins, text] = lengthIn(text);
+  const title = clean(text.replace(rx(ASK), ' ')).replace(/^[\s,،:؛.\-–—|]+|[\s,،:؛.\-–—|]+$/g, '').replace(/(?:^|\s)(?:و|في|يوم)$/, '').replace(/^(?:و|في|يوم)\s+/, '').trim();
+  return { title: title || 'واجب', due, mins };
+}
+// The subject a task is about, by the subject's name in it: «واجب الإحصاء». The longest, where one name holds another.
+export const subjectIn = (subjects, title) => {
+  const words = ` ${bare(title.replace(/(^|\s)(?:لل|[وبك]ال)(?=\S\S)/g, '$1ال'))} `;
+  return subjects.filter((s) => bare(s.name) && words.includes(` ${bare(s.name)} `)).sort((a, b) => b.name.length - a.name.length)[0]?.id || '';
+};

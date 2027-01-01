@@ -70,7 +70,7 @@
 .feather.picked .vane{stroke:light-dark(#2a1f45,#fff);stroke-width:2.6}
 .feather:focus-visible .vane{stroke:light-dark(#2a1f45,#fff);stroke-width:4}
 @media(hover:hover){.feather:hover .vane{fill:#ffb27a}.feather.crunch:hover .vane{fill:#ef6a57}}
-.exam-mark path{fill:light-dark(#8a5a34,#e0ad78)}
+.exam-mark path{fill:light-dark(#8a5a34,#e0ad78)}.hand-mark{fill:none;stroke:var(--violet-ink);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .bird .body,.bird .head{fill:#f7a35f}
 .bird .chest,.bird .face{fill:#ffd9b0}
 .bird .wing,.bird .bill{fill:#1f1636}.bird .bill{stroke:light-dark(#1f1636,#7e6cb3);stroke-width:1.6;stroke-linejoin:round}.bird .bar{fill:#fff}

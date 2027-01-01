@@ -16,7 +16,8 @@ import { KeepWords, Match, Papers, PickFiles, ShelfRoom } from './papers.js';
 import { MOST, dirOf, filesCount, nameFiles, sift, typeOf } from './lecfiles.js';
 import { shelf, toss } from './shelf.js';
 import { sessionFrom } from './widget.js';
-import { sentence } from './say.js';
+import { deadline, sentence, subjectIn } from './say.js';
+import { MOST as LONGEST, daysFor, dropRest, dueWords, jobChanges, nameOf, partChanges, planWords, spread } from './jobs.js';
 import { aiTrouble, useEye } from './eye.js';
 import { Classes } from './timetable.js';
 import { lecturesDue } from './classes.js';
@@ -296,7 +297,7 @@ function Preview() {
 
 // ---- the schedule as text, and the week as a picture ----------------------------------------------
 function Copy() {
-  const app = useApp(); const { book, today } = app; const box = useRef(); const exams = M.subjectsOf(book).some((s) => s.exam >= today);
+  const app = useApp(); const { book, today } = app; const box = useRef(); const exams = M.subjectsOf(book).some((s) => s.exam >= today); const dues = [...M.jobsOf(book).values()].some((j) => j.open.length && j.due >= today);
   const [long, setLong] = useState(false); const [msg, setMsg] = useState('');
   const text = A.planText(book, today, long ? span(book, today) : 7);
   useEffect(() => { readyToSave(); }, []);
@@ -306,10 +307,10 @@ function Copy() {
     app.toast('نسخت الجدول. الصقه في أي محادثة.', null, 4000);
   };
   return html`<${Dialog} title="انسخ الجدول" sub="ترسله لزميل، أو تحطه في ملاحظاتك" onClose=${app.close}
-    foot=${html`<${Btn} kind="go lg" icon="copy" disabled=${!text} onClick=${copy}>انسخه</${Btn}><${Btn} kind="soft" icon="calendar-plus" onClick=${async () => setMsg(saved(await saveFile('darb-saad.ics', A.calendarFile(book, today, book.prefs.times), 'text/calendar'), `نزّلت ملف التقويم. افتحه وتنضاف محاضراتك لتقويمك${book.prefs.ring || exams ? `، مع تذكير ${[book.prefs.ring && 'قبل أول محطة كل يوم', exams && 'قبل كل اختبار'].filter(Boolean).join('، و')}` : ''}.`))}>ملف للتقويم</${Btn}>`}>
+    foot=${html`<${Btn} kind="go lg" icon="copy" disabled=${!text} onClick=${copy}>انسخه</${Btn}><${Btn} kind="soft" icon="calendar-plus" onClick=${async () => setMsg(saved(await saveFile('darb-saad.ics', A.calendarFile(book, today, book.prefs.times), 'text/calendar'), `نزّلت ملف التقويم. افتحه وتنضاف محطاتك لتقويمك${book.prefs.ring || exams || dues ? `، مع تذكير ${[book.prefs.ring && 'قبل أول محطة كل يوم', exams && 'قبل كل اختبار', dues && 'قبل كل تسليم'].filter(Boolean).join('، و')}` : ''}.`))}>ملف للتقويم</${Btn}>`}>
     <${Segment} label="المدة" value=${long} set=${setLong} options=${[[false, '7 أيام'], [true, 'كل الجدول']]} />
     <textarea class="plan-text" ref=${box} readonly rows="12" aria-label="الجدول" value=${text || 'ما عندك محطات في هذه المدة.'}></textarea>
-    <${Switch} id="c-ring" label="خلّ التقويم يذكّرني كل يوم" hint=${`قبل أول محطة بعشر دقائق.${exams ? ' الاختبارات يذكّرك قبلها بأسبوع وبيوم.' : ''}`} on=${book.prefs.ring} set=${(ring) => app.store.apply([], { prefs: { ring } })} />
+    <${Switch} id="c-ring" label="خلّ التقويم يذكّرني كل يوم" hint=${`قبل أول محطة بعشر دقائق.${exams ? ' الاختبارات يذكّرك قبلها بأسبوع وبيوم.' : ''}${dues ? ' والتسليم قبله بيومين وبيوم.' : ''}`} on=${book.prefs.ring} set=${(ring) => app.store.apply([], { prefs: { ring } })} />
     ${msg && html`<p role="status">${msg}</p>`}
   </${Dialog}>`;
 }
@@ -379,23 +380,46 @@ function Subject({ id, at = null }) {
 }
 
 // ---- one task -----------------------------------------------------------------------------------
+// How a task is spread over the days before it is handed in: in words, and the days themselves. A tap adds a day or takes one away.
+function Parts({ span, parts, due, mine, pick }) {
+  const { today } = useApp(); const on = new Map(); for (const p of parts) on.set(p.date, (on.get(p.date) || 0) + p.mins);
+  const flip = (date) => { const now = [...on.keys()]; const next = on.has(date) ? now.filter((d) => d !== date) : [...now, date]; if (next.length) pick(next); };
+  return html`<div class="parts"><p aria-live="polite">${planWords(parts, due, today, mine ? '' : span.why)}</p>
+    ${span.why !== 'due' && html`<${DayStrip} days=${span.list} today=${today} parts=${on} set=${flip} label="أيام الشغل عليها" />${mine ? html`<button type="button" class="chip" onClick=${() => pick(null)}>رجّع توزيعك</button>` : span.list.length > 1 && html`<small>اضغط على يوم تضيفه أو تشيله.</small>`}`}</div>`;
+}
+
 function Task({ id = null, date = null }) {
-  const app = useApp(); const { book, today } = app; const t = id ? book.tasks[id] : null;
+  const app = useApp(); const { book, today, minute } = app; const t = id ? book.tasks[id] : null; const job = M.jobOf(book, t);
   const [f, setF] = useState(() => (t ? { title: t.title, subj: t.subj, mins: t.mins, date: t.date, at: t.at, note: t.note } : { title: '', subj: '', mins: 30, date: date && date >= today ? date : today, at: null, note: '' }));
   const [every, setEvery] = useState(0); const [asked, setAsked] = useState(null); const [all, setAll] = useState(false); // how often it comes, how many times, and whether an edit is for the whole series
   const [wrong, setWrong] = useState(false); const [other, setOther] = useState(false);
+  const [hand, setHand] = useState(!!job && !t.done && job.open.length < 2); // the window is about all of a task that has a day to hand it in
+  const [g, setG] = useState({ due: job?.due || '', total: job?.left || 60, pick: null }); // that day, how long all of it takes, and the days the student chose
+  const span = useMemo(() => (hand && valid(g.due) ? daysFor(book, g.due, today, minute, job ? job.open : t && !t.done ? [t] : []) : null), [hand, g.due, book, today, Math.floor(minute / 15)]);
   if (id && (!t || t.x)) return null;
   const kind = t?.kind || 'own'; const made = kind === 'rev' || kind === 'fin'; const s = A.subjectOf(book, t ? t.subj : f.subj);
-  const up = (o) => setF({ ...f, ...o });
-  const far = kind === 'lec' && s?.exam > today ? diff(today, s.exam) : Math.max(21, Math.min(90, A.horizon(book, today)));
+  const up = (o) => setF({ ...f, ...o }); const put = (o) => setG({ ...g, ...o });
+  const asIs = !!job && g.due === job.due && g.total === job.left && !g.pick; // its days stay as they are until the student changes something about them
+  const parts = span && (asIs ? job.open : spread(g.total, span, g.pick));
+  const turn = (on) => { setHand(on); if (on && !job) put({ due: g.due || (f.date > today ? f.date : ''), total: t || f.mins !== 30 ? f.mins : g.total }); };
+  const heard = !t && !hand && deadline(f.title, today); // «واجب الإحصاء تسليمه الخميس», written as its name
+  const take = () => { up({ title: heard.title, subj: f.subj || subjectIn(M.subjectsOf(book), heard.title) }); put({ due: heard.due, total: Math.min(LONGEST, heard.mins || g.total) }); setHand(true); };
+  const far = kind === 'lec' && s?.exam > today ? diff(today, s.exam) : job && !hand && job.due >= today ? diff(today, job.due) + 1 : Math.max(21, Math.min(90, A.horizon(book, today)));
   const days = M.forecast(book, today, Math.max(1, far)).filter((d) => !t?.from || d.date >= t.from);
   const subjects = M.subjectsOf(book); const spent = t ? spentOn(book, t.id) : 0;
   const end = A.lastExam(book, today); const until = end > f.date ? Math.floor(diff(f.date, end) / (every || 1)) + (every === 7 ? 1 : 0) : every === 7 ? 8 : 14; // until the last exam, if there is one
   const times = asked ?? Math.max(2, Math.min(every === 7 ? 30 : 60, until)); const dates = every ? A.repeatDates(f.date, every, times, book.prefs.off) : [];
   const save = () => {
     if (kind === 'own' && !f.title.trim()) { setWrong(true); document.getElementById('t-title').focus(); return; }
+    if (hand) {
+      if (!parts) { setWrong(true); document.querySelector('#t-due button').focus(); return; }
+      const all = { title: f.title, subj: f.subj, note: f.note, due: g.due }; const how = { job: job?.id || '', first: t && !job ? t : null };
+      const r = asIs ? { changes: jobChanges(book, all, parts, how), text: 'حفظت التعديل' } : A.layJob(book, all, parts, today, minute, how);
+      app.run(r.changes, { label: t ? 'تعديل المهمة' : 'إضافة مهمة', text: r.text }); app.close(); return;
+    }
     const rec = t ? { ...t, ...f, title: M.clean(f.title) } : { id: M.taskId(), kind: 'own', done: 0, doneOn: null, x: 0, ...f, title: M.clean(f.title) };
     if (made) { rec.title = ''; }
+    if (job && !t.done && job.parts.length < 2) { delete rec.job; delete rec.due; } // it has a day of its own again, and none to hand it in
     if (t && t.date !== rec.date) { const day = t.was || t.date; delete rec.was; if (kind === 'lec' && rec.date < day) rec.was = day; } // a lecture taken before its day remembers it
     if (every || all) {
       const also = every ? A.repeatTask(rec, every, times, book.prefs.off) : A.editSeries(book, t, rec); const r = A.replan(book, today, app.minute, { also }); const n = timesCount(also.length);
@@ -403,21 +427,35 @@ function Task({ id = null, date = null }) {
     }
     const day = days.find((d) => d.date === rec.date); const moved = !t || t.date !== rec.date || t.mins !== rec.mins;
     const heavy = moved && !t?.done && day && day.cap && (day.todo + (t && t.date === rec.date ? rec.mins - t.mins : rec.mins)) / day.cap > 1.001;
-    app.run([['tasks', rec]], { label: t ? 'تعديل المهمة' : 'إضافة مهمة', text: heavy ? `${t ? 'حفظتها' : 'أضفتها'}، بس ${relDay(rec.date, today)} صار فوق طاقتك` : t ? (t.date !== rec.date ? `صارت ${relDay(rec.date, today)}` : 'حفظت التعديل') : `أضفتها ${to(relDay(rec.date, today))}` });
+    app.run(rec.job ? partChanges(book, rec) : [['tasks', rec]], { label: t ? 'تعديل المهمة' : 'إضافة مهمة', text: heavy ? `${t ? 'حفظتها' : 'أضفتها'}، بس ${relDay(rec.date, today)} صار فوق طاقتك` : t ? (t.date !== rec.date ? `صارت ${relDay(rec.date, today)}` : 'حفظت التعديل') : `أضفتها ${to(relDay(rec.date, today))}` });
     app.close();
   };
-  return html`<${Dialog} title=${t ? A.titleOf(book, t) : 'مهمة جديدة'} sub=${t && s ? `${s.name}${s.exam ? `، الاختبار ${longDate(s.exam)}` : ''}` : null} onClose=${app.close}
-    foot=${html`<${Btn} kind="go lg" icon="check" onClick=${save}>احفظ</${Btn}>${t && html`<${Btn} kind="soft" icon=${t.done ? 'undo-2' : 'check-check'} onClick=${() => { app.tick(t.id); app.close(); }}>${t.done ? 'ما خلصتها' : 'خلصتها'}</${Btn}>${!made && html`<${Btn} kind="danger" icon="trash-2" onClick=${() => { if (all) { const l = A.seriesFrom(book, t); app.run(l.map((x) => ['tasks', { ...x, x: 1 }]), { label: 'حذف مهمة متكررة', text: `حذفتها ${timesCount(l.length)}` }); } else app.remove(t.id); app.close(); }}>احذف</${Btn}>`}`}`}>
+  const drop = () => {
+    if (hand && job) app.run(dropRest(job), { label: `حذف ${nameOf(job)}`, text: `${job.parts.length > job.open.length ? 'حذفت الباقي من' : 'حذفت'} ${nameOf(job)}` });
+    else if (all) { const l = A.seriesFrom(book, t); app.run(l.map((x) => ['tasks', { ...x, x: 1 }]), { label: 'حذف مهمة متكررة', text: `حذفتها ${timesCount(l.length)}` }); } else app.remove(t.id);
+    app.close();
+  };
+  const sub = job && !t.done ? [A.partOf(book, t), dueWords(job.due, today)].filter(Boolean).join('، ') : t && s ? `${s.name}${s.exam ? `، الاختبار ${longDate(s.exam)}` : ''}` : null; const many = hand && job?.open.length > 1;
+  return html`<${Dialog} title=${t ? A.titleOf(book, t) : 'مهمة جديدة'} sub=${sub} onClose=${app.close}
+    foot=${html`<${Btn} kind="go lg" icon="check" onClick=${save}>احفظ</${Btn}>${t && html`<${Btn} kind="soft" icon=${t.done ? 'undo-2' : 'check-check'} onClick=${() => { if (many) app.whole(t.id); else app.tick(t.id); app.close(); }}>${t.done ? 'ما خلصتها' : many ? 'خلّصتها كلها' : 'خلصتها'}</${Btn}>${!made && html`<${Btn} kind="danger" icon="trash-2" onClick=${drop}>احذف</${Btn}>`}`}`}>
     ${t?.rep && !t.done && A.seriesFrom(book, t).length > 1 && html`<div class="field"><span class="lbl">تتكرر ${t.rep[0] === 'w' ? 'كل أسبوع' : 'كل يوم'}. تعديلك على وش؟</span><${Segment} label="التعديل على" value=${all} set=${setAll} options=${[[false, 'هذه فقط'], [true, 'هذه واللي بعدها']]} /></div>`}
+    ${job?.open.length > 1 && !t.done && html`<div class="field"><span class="lbl">تعديلك على وش؟</span><${Segment} label="التعديل على" value=${hand} set=${turn} options=${[[false, 'هذا الجزء'], [true, 'المهمة كلها']]} /></div>`}
     ${!made && html`<${Field} id="t-title" label=${kind === 'lec' ? 'اسم المحاضرة (اختياري)' : 'المهمة'} error=${wrong && !f.title.trim() ? 'اكتب اسم المهمة.' : ''}><input id="t-title" maxlength="180" value=${f.title} placeholder=${kind === 'lec' ? `المحاضرة ${t.n + 1}` : 'مثال: حل واجب الإحصاء'} onInput=${(e) => up({ title: e.target.value })} /></${Field}>`}
+    ${heard && html`<div class="heard"><p><b>${dueWords(heard.due, today)}؟</b> أقدر أوزّعها لك على الأيام اللي قبلها.</p><button type="button" class="chip" onClick=${take}>وزّعها</button></div>`}
     ${kind === 'own' && subjects.length > 0 && html`<div class="field"><span class="lbl">المادة</span><div class="chips" role="group" aria-label="المادة"><button type="button" class="chip" aria-pressed=${!f.subj} onClick=${() => up({ subj: '' })}>بدون</button>${subjects.map((x) => html`<button key=${x.id} type="button" class="chip" aria-pressed=${f.subj === x.id} onClick=${() => up({ subj: x.id })}>${x.name}</button>`)}</div></div>`}
-    ${t?.done ? html`<p class="muted">خلصتها ${relDay(t.doneOn || t.date, today)}${spent ? `، بعد ${duration(spent)} من التركيز` : ''}.</p>${kind === 'lec' && html`<div class="field"><span class="lbl">كيف هي معك؟</span><${Level} value=${t.lv || 0} set=${(lv) => app.rate(t.id, lv)} /></div>`}` : html`<div class="field"><span class="lbl">أي يوم؟${valid(f.date) ? ` ${longDate(f.date)}` : ''}</span><${DayStrip} days=${days} today=${today} value=${f.date} add=${t && t.date >= today ? 0 : f.mins} set=${(d) => up({ date: d })} />
-      ${kind === 'own' && html`<button type="button" class="more" aria-expanded=${other} onClick=${() => setOther(!other)}><${Icon} name="chevron-down" size=${18} />تاريخ أبعد</button>${other && html`<input type="date" id="t-date" aria-label="تاريخ آخر" min=${today} value=${f.date} onInput=${(e) => { if (valid(e.target.value)) up({ date: e.target.value }); }} />`}`}</div>
+    ${kind === 'own' && !t?.rep && !t?.done && (!job || job.parts.length < 2) && html`<div class="field"><span class="lbl">متى؟</span><${Segment} label="متى" value=${hand} set=${turn} options=${[[false, 'في يوم محدد'], [true, 'لها موعد تسليم']]} /></div>`}
+    ${hand ? html`<div class="field"><span class="lbl">يوم التسليم${valid(g.due) ? `: ${longDate(g.due)}` : ''}</span><${DayStrip} id="t-due" days=${days} today=${today} value=${g.due} set=${(d) => put({ due: d })} label="يوم التسليم" />
+        ${wrong && !valid(g.due) && html`<small class="err" role="alert">اختر يوم التسليم.</small>`}
+        <button type="button" class="more" aria-expanded=${other} onClick=${() => setOther(!other)}><${Icon} name="chevron-down" size=${18} />تاريخ أبعد</button>${other && html`<input type="date" id="t-date" aria-label="تاريخ التسليم" min=${today} value=${g.due} onInput=${(e) => { if (valid(e.target.value) && e.target.value >= today) put({ due: e.target.value }); }} />`}</div>
+      <div class="field lone"><span class="lbl">${job && job.parts.length > job.open.length ? 'كم باقي منها؟' : 'كم تاخذ كلها؟'} ${duration(g.total)}</span><${Stepper} label=${job && job.parts.length > job.open.length ? 'كم باقي منها' : 'كم تاخذ كلها'} value=${g.total} set=${(total) => put({ total })} min=${10} max=${LONGEST} step=${30} unit="د" /></div>
+      ${parts ? html`<${Parts} span=${span} parts=${parts} due=${g.due} mine=${!!g.pick} pick=${(pick) => put({ pick })} />` : html`<p class="muted">اختر يوم التسليم، وأوزّعها لك على الأيام اللي قبله.</p>`}`
+    : html`${t?.done ? html`<p class="muted">خلصتها ${relDay(t.doneOn || t.date, today)}${spent ? `، بعد ${duration(spent)} من التركيز` : ''}.</p>${kind === 'lec' && html`<div class="field"><span class="lbl">كيف هي معك؟</span><${Level} value=${t.lv || 0} set=${(lv) => app.rate(t.id, lv)} /></div>`}` : html`<div class="field"><span class="lbl">أي يوم؟${valid(f.date) ? ` ${longDate(f.date)}` : ''}</span><${DayStrip} days=${days} today=${today} value=${f.date} add=${t && t.date >= today ? 0 : f.mins} set=${(d) => up({ date: d })} />
+      ${kind === 'own' && !job && html`<button type="button" class="more" aria-expanded=${other} onClick=${() => setOther(!other)}><${Icon} name="chevron-down" size=${18} />تاريخ أبعد</button>${other && html`<input type="date" id="t-date" aria-label="تاريخ آخر" min=${today} value=${f.date} onInput=${(e) => { if (valid(e.target.value)) up({ date: e.target.value }); }} />`}`}</div>
       ${!t && html`<div class="field"><span class="lbl">تتكرر؟</span><${Segment} label="تكرار المهمة" value=${every} set=${(v) => { setEvery(v); setAsked(null); }} options=${[[0, 'مرة وحدة'], [1, 'كل يوم'], [7, 'كل أسبوع']]} /></div>
         ${every > 0 && html`<div class="field"><span class="lbl">كم مرة؟</span><${Stepper} label="كم مرة تتكرر" value=${times} set=${setAsked} min=${2} max=${every === 7 ? 52 : 120} /></div><p class="muted">آخر مرة ${longDate(dates[dates.length - 1])}${every === 1 && book.prefs.off.length && book.prefs.off.length < 7 ? '، ما عدا أيام راحتك' : ''}.</p>`}`}
       ${made && html`<p class="muted">هذه مراجعة أحطها لك تلقائيًا، ومكانها ممكن يتغير مع إعادة التوزيع.</p>`}`}
     <div class="draft-grid two"><div class="field"><span class="lbl">المدة</span><${Stepper} label="دقائق المهمة" value=${f.mins} set=${(mins) => up({ mins })} min=${5} max=${600} step=${5} unit="د" /></div>
-      <${Field} id="t-at" label="الساعة (اختياري)"><input id="t-at" type="time" value=${f.at === null ? '' : clock(f.at)} onInput=${(e) => up({ at: parseClock(e.target.value) })} /></${Field}></div>
+      <${Field} id="t-at" label="الساعة (اختياري)"><input id="t-at" type="time" value=${f.at === null ? '' : clock(f.at)} onInput=${(e) => up({ at: parseClock(e.target.value) })} /></${Field}></div>`}
     ${t && html`<${Papers} t=${t} />`}
     <${Field} id="t-note" label="ملاحظاتي"><textarea id="t-note" rows="4" maxlength="4000" value=${f.note} onInput=${(e) => up({ note: e.target.value })}></textarea></${Field}>
     ${t && kind === 'lec' && html`<${Btn} kind="soft" icon="layers" onClick=${() => { app.write([['tasks', { ...t, note: f.note }]]); app.open('card', { subj: t.subj, task: t.id, text: f.note }); }}>سوّ منها بطاقات</${Btn}>`}
@@ -445,14 +483,14 @@ function Finished({ id, rest = 'short', review = false }) {
   if (!s || s.x) return null;
   const open = M.tasksOn(book, today).filter((t) => !t.done && !(tick && t.id === s.task)); const next = open.find((t) => t.id !== s.task) || null;
   const total = M.live(book.sessions).filter((x) => !x.part).length; const opened = !review && !s.part && TREES.findIndex((x) => x.at > 0 && x.at === total);
-  const save = () => { const c = [...(note !== s.note ? [['sessions', { ...s, note }]] : []), ...(tick && task && !task.done ? A.toggleTask(book, task.id, today) : [])]; if (c.length) app.write(c); if (tick && lv && about) app.rate(about.id, lv); if (again && more) app.run([['tasks', { ...more, note }]], { label: 'إضافة مراجعة', text: `أضفت المراجعة ${relDay(more.date, today)}` }); };
+  const save = () => { const c = [...(note !== s.note ? [['sessions', { ...s, note }]] : []), ...(tick && task && !task.done ? A.toggleTask(book, task.id, today) : [])]; if (c.length) app.write(c); if (tick && task && !task.done) app.handed(task.id); if (tick && lv && about) app.rate(about.id, lv); if (again && more) app.run([['tasks', { ...more, note }]], { label: 'إضافة مراجعة', text: `أضفت المراجعة ${relDay(more.date, today)}` }); };
   const leave = (then) => { save(); app.close(); then?.(); };
   return html`<${Dialog} title=${review ? s.title || 'تركيز حر' : 'زرعت شجرة'} sub=${review ? `${longDate(s.date)}، ${duration(s.mins)}` : `${duration(s.mins)} من التركيز${s.title ? ` على ${s.title}` : ''}`} onClose=${() => leave()}
     foot=${review ? html`<${Btn} kind="go lg" icon="check" onClick=${() => leave()}>احفظ</${Btn}><${Btn} kind="danger" icon="trash-2" onClick=${() => { app.run([['sessions', { ...s, x: 1 }]], { label: 'حذف الجلسة', text: 'حذفت الجلسة وشجرتها' }); app.close(); }}>احذف الجلسة</${Btn}>`
       : html`<${Btn} kind="go lg" icon="coffee" onClick=${() => leave(() => { if (!isOn(app.store.book.timer)) app.start(rest); })}>${isOn(book.timer) ? 'كمّل الاستراحة' : `استراحة ${duration(book.prefs[rest])}`}</${Btn}>${next && html`<${Btn} kind="soft lg" icon="play" onClick=${() => leave(() => app.start('focus', next))}>المحطة الجاية</${Btn}>`}`}>
     ${!review && html`<${Planted} kind=${s.tree} />`}
     ${opened > 0 && html`<div class="opened"><${Tree} kind=${opened} size=${64} /><div><strong>انفتحت لك شجرة: ${TREES[opened].name}</strong><p>وصلت ${sessionsCount(total)}.</p></div><${Btn} kind="soft" icon="sprout" disabled=${book.prefs.tree === opened} onClick=${() => app.store.apply([], { prefs: { tree: opened } })}>${book.prefs.tree === opened ? 'تنزرع المرة الجاية' : 'ازرعها المرة الجاية'}</${Btn}></div>`}
-    ${!review && task && !task.done && html`<${Switch} id="f-tick" label=${`خلصت ${A.titleOf(book, task)}`} hint="أشّرها وتتقدم على الدرب" on=${tick} set=${setTick} />${tick && about && html`<div class="field"><span class="lbl">كيف ${task.kind === 'rev' ? A.titleOf(book, about) : 'هي'} معك؟ (اختياري)</span><${Level} value=${lv} set=${setLv} /></div>`}`}
+    ${!review && task && !task.done && html`<${Switch} id="f-tick" label=${`خلصت ${A.titleOf(book, task)}${A.partOf(book, task) ? `، ${A.partOf(book, task)}` : ''}`} hint="أشّرها وتتقدم على الدرب" on=${tick} set=${setTick} />${tick && about && html`<div class="field"><span class="lbl">كيف ${task.kind === 'rev' ? A.titleOf(book, about) : 'هي'} معك؟ (اختياري)</span><${Level} value=${lv} set=${setLv} /></div>`}`}
     ${more && html`<${Switch} id="f-again" label=${`مراجعة 10 دقائق ${relDay(more.date, today)}`} hint="محطة قصيرة تثبّت اللي ذاكرته" on=${again} set=${setAgain} />`}
     <${Field} id="f-note" label=${review ? 'ملاحظتي' : 'وش أهم شي ثبت معك؟ (اختياري)'}><textarea id="f-note" rows="3" maxlength="4000" value=${note} onInput=${(e) => setNote(e.target.value)}></textarea></${Field}>
   </${Dialog}>`;
@@ -480,7 +518,7 @@ function Logged({ sessions }) {
     ${was > 0 && html`<p>هي محفوظة عندك ${duration(was)}، ومؤقت الودجت حسبها ${duration(sessions[0].mins)}.</p>`}
     ${one && !sessions[0].part && !was && html`<${Planted} kind=${book.prefs.tree} />`}
     ${sessions.map((s, i) => html`<${Field} key=${s.id} id=${`w-${i}`} label=${one ? 'على وش ذاكرت؟' : when(s)}><select id=${`w-${i}`} value=${on[i]} onChange=${(e) => setOn(on.map((x, j) => (j === i ? e.target.value : x)))}>${list.map((t) => html`<option key=${t.id} value=${t.id}>${name(t)}</option>`)}<option value="free">تركيز حر</option>${!one && html`<option value="no">لا تسجّلها</option>`}</select></${Field}>`)}
-    ${lecs.map((t) => html`<${Switch} key=${t.id} id=${`w-tick-${t.id}`} label=${`خلصت ${A.titleOf(book, t)}`} hint="أشّرها وتتقدم على الدرب" on=${ticks.includes(t.id)} set=${(v) => setTicks(v ? [...ticks, t.id] : ticks.filter((x) => x !== t.id))} />`)}
+    ${lecs.map((t) => html`<${Switch} key=${t.id} id=${`w-tick-${t.id}`} label=${`خلصت ${A.titleOf(book, t)}${A.partOf(book, t) ? `، ${A.partOf(book, t)}` : ''}`} hint="أشّرها وتتقدم على الدرب" on=${ticks.includes(t.id)} set=${(v) => setTicks(v ? [...ticks, t.id] : ticks.filter((x) => x !== t.id))} />`)}
     ${one && html`<${Field} id="w-note" label="وش أهم شي ثبت معك؟ (اختياري)"><textarea id="w-note" rows="3" maxlength="4000" value=${note} onInput=${(e) => setNote(e.target.value)}></textarea></${Field}>`}
   </${Dialog}>`;
 }

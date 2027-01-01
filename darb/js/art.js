@@ -2,6 +2,7 @@
 import { html, useEffect, useLayoutEffect, useRef, useState } from './vendor/htm-preact.js';
 import { DAYS_SHORT, diff, dow, duration, lectures, relDay, tasksCount } from './dates.js';
 import { isOver, stateOf } from './planner.js';
+import { allDone, handIn } from './jobs.js';
 import { BIG_LIFE, FOLDED, SLEEP, SMALL_LIFE, angleOf, arrive, call, cheer, giving, greet, look, poke, startle, still, tickle, useGaze, useLife } from './motion.js';
 
 // Follow a list of numbers smoothly, so that a re-planned week visibly evens out.
@@ -67,7 +68,7 @@ export function dayWords(d, today) {
   const what = d.lecs ? lectures(d.lecs) : d.tasks ? tasksCount(d.tasks) : 'فاضي';
   const st = isOver(d) ? 'خالص' : { calm: 'سالك', full: 'مضغوط', crunch: 'زنقة' }[stateOf(d)];
   const ahead = diff(today, d.date);
-  return `${ahead > 0 && ahead < 7 ? DAYS_SHORT[dow(d.date)] : relDay(d.date, today)}${ahead === 1 ? '، بكرة' : ''}: ${what}${d.mins ? `، ${duration(d.mins)}` : ''}${d.off ? '، يوم راحة' : d.mins ? `، ${st}` : ''}${d.exams.length ? `، اختبار ${d.exams.map((s) => s.name).join(' و')}` : ''}`;
+  return `${ahead > 0 && ahead < 7 ? DAYS_SHORT[dow(d.date)] : relDay(d.date, today)}${ahead === 1 ? '، بكرة' : ''}: ${what}${d.mins ? `، ${duration(d.mins)}` : ''}${d.off ? '، يوم راحة' : d.mins ? `، ${st}` : ''}${d.exams.length ? `، اختبار ${d.exams.map((s) => s.name).join(' و')}` : ''}${d.dues.length ? `، ${handIn(d.dues)}` : ''}`;
 }
 
 // days: seven of forecast()'s days, today first. The front feather is today. While he waits for the student's own
@@ -115,6 +116,7 @@ export function Crest({ days, today, picked, pick, mood = 'calm', news = '', fol
         </g></g>
         <text class="day" aria-hidden="true" x=${at[0] - (side === 'start' ? -6 : side === 'end' ? 6 : 0)} y=${at[1] + 5} style=${{ textAnchor: side }}>${i === 0 ? 'اليوم' : DAYS_SHORT[dow(d.date)]}</text>${' '}
         ${d.exams.length > 0 && html`<g class="exam-mark" transform=${`translate(${at[0] - (side === 'start' ? 24 : side === 'end' ? -6 : 9)} ${at[1] - 35})`}><path d="M0 16V4l3-4 3 4h6l3-4 3 4v12h-6v-5a3 3 0 0 0-6 0v5z" /></g>`}
+        ${d.dues.length > 0 && !d.exams.length && html`<g class="hand-mark" transform=${`translate(${at[0] - (side === 'start' ? 24 : side === 'end' ? -6 : 9)} ${at[1] - 36})`}><rect x="1" y="2" width="15" height="17" rx="3" /><path d=${`M5.5 2V0h6v2${allDone(d.dues) ? 'M5 11.5l2.6 2.6L12 9' : 'M5 8.5h7M5 13h4.5'}`} /></g>`}
       </g>`;
     })}
     ${bird(mood, () => poke(box.current))}

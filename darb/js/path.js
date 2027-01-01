@@ -5,6 +5,7 @@ import { Gate, Hoopoe, Oasis, Rover } from './art.js';
 import { SLEEP, SMALL_LIFE, calmMotion, fan, fly, nod, skip, still, useLife } from './motion.js';
 import { dayMonth, daysCount, diff, duration, hourWords, lectures, longDate, relDay, tasksCount } from './dates.js';
 import { lead, manner, partOf, reviewed, stateOf, subjectOf, titleOf } from './actions.js';
+import { farWords, handIn, markOf } from './jobs.js';
 import { lastDay, subjectProgress, subjectsOf, tasksOf, tasksOn } from './model.js';
 
 const BEND = [30, 58]; // where the track crosses from one day to the next
@@ -34,7 +35,8 @@ function Day({ d, i, last }) {
         ${!d.exams.length && (skipped || !d.off) && html`<button type="button" class="rest-btn" aria-label=${`${skipped ? 'افتح' : 'خلّ'} ${relDay(d.date, today)} ${skipped ? 'للمذاكرة' : 'راحة'}`} title=${skipped ? 'افتح اليوم' : 'خلّه راحة'} onClick=${() => app.restDay(d.date, !skipped)}><${Icon} name=${skipped ? 'undo-2' : 'tent-tree'} size=${19} /><span>${skipped ? 'افتح اليوم' : 'خلّه راحة'}</span></button>`}
       </div>
       ${tasks.length > 0 && html`<ul class="chips-st">${tasks.map((t) => html`<${Chip} key=${t.id} t=${t} />`)}</ul>`}
-      ${rest && html`<p class="rest-say">واحة. ما عليك شي هنا.</p>`}
+      ${d.dues.map((j) => html`<p key=${j.id} class="hand-say"><${Icon} name=${markOf([j])} size=${18} /><b>${handIn([j])}</b><span>${farWords(j)}</span></p>`)}
+      ${rest && !d.dues.length && html`<p class="rest-say">واحة. ما عليك شي هنا.</p>`}
     </div></li>`;
 }
 
@@ -82,10 +84,10 @@ export function Path() {
   const subjects = subjectsOf(book).map((s) => ({ s, p: subjectProgress(book, s.id) }));
   const ahead = subjects.filter(({ s }) => s.exam >= today); const free = subjects.filter(({ s, p }) => !s.exam && p.done < p.total);
   const over = subjects.filter(({ s, p }) => (s.exam ? s.exam < today : p.total > 0 && p.done === p.total)); const bare = subjects.filter(({ s, p }) => !s.exam && !p.total);
-  const todo = tasksOf(book).filter((t) => t.kind === 'own' && !t.done && t.date >= today).length; const said = lead(book, today);
+  const todo = new Set(tasksOf(book).filter((t) => t.kind === 'own' && !t.done && t.date >= today).map((t) => t.job || t.id)).size; const said = lead(book, today);
   const room = new Map(look.room.map((r) => [r.id, r]));
   const days = look.all;
-  let end = days.length; while (end > 1 && !days[end - 1].tasks && !days[end - 1].exams.length) end--;
+  let end = days.length; while (end > 1 && !days[end - 1].tasks && !days[end - 1].exams.length && !days[end - 1].dues.length) end--;
   const shown = days.slice(0, more ? end : Math.min(end, 21));
   const goTo = (date) => { pick(date); if (diff(today, date) >= shown.length) setMore(true); setTimeout(() => document.getElementById(`d-${date}`)?.scrollIntoView({ behavior: calmMotion() ? 'auto' : 'smooth', block: 'center' }), 30); };
 

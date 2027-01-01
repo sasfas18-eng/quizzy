@@ -6,7 +6,7 @@ import { cleanLink } from './widget.js';
 
 const KEY = 'darb:1';
 const LAST = 'darb:last';
-const SOME = ['again', 'lv', 'lvOn', 'rep', 'src', 'was', 'pos']; // what only some tasks have
+const SOME = ['again', 'lv', 'lvOn', 'rep', 'src', 'was', 'pos', 'job', 'due']; // what only some tasks have
 const SHARDS = 16; // documents per kind, so that none comes near the 256 KB a document may hold
 
 // The same words for the same thing: the account may give the parts of a record back in another order.

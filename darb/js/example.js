@@ -1,6 +1,7 @@
 // Three made-up subjects in the middle of a term, so that a new student sees the page at work in one tap: two with an exam,
-// and one without, in which the student is a lecture ahead (`early`: how many days before its day each one was done).
-// Every record's id or subject starts with `demo:`; one tap takes them all away again.
+// and one without, in which the student is a lecture ahead (`early`: how many days before its day each one was done); and a task with
+// the day it is handed in.
+// Every record's id, subject or task starts with `demo:`; one tap takes them all away again.
 import { add } from './dates.js';
 import { cleanRecord, live } from './model.js';
 
@@ -36,11 +37,12 @@ export function exampleChanges(today, now) {
       });
     });
   }
-  out.push(['tasks', { id: 'demo:own', kind: 'own', subj: 'demo:stat', title: 'حل واجب الإحصاء', mins: 30, date: today, note: '', done: 0, doneOn: null }]);
+  const own = { kind: 'own', subj: 'demo:stat', title: 'حل واجب الإحصاء', mins: 30, note: '', done: 0, doneOn: null, job: 'demo:own', due: add(today, 3) }; // handed in three days from now, in two parts
+  out.push(['tasks', { ...own, id: 'demo:own', date: today }], ['tasks', { ...own, id: 'demo:own:2', date: add(today, 2) }]);
   CARDS.forEach(([subj, q, a, wait, level], i) => out.push(['cards', { id: `demo:card:${i}`, q, a, subj, task: '', due: now + wait * day - 6e4, level, seen: level ? now - 2 * day : 0 }]));
   return out.map(([k, r]) => [k, cleanRecord(k, r.id, r)]);
 }
 
 export function clearExample(book) {
-  return ['subjects', 'tasks', 'sessions', 'cards'].flatMap((k) => live(book[k]).filter((r) => isExample(r.id) || isExample(r.subj)).map((r) => [k, { ...r, x: 1 }]));
+  return ['subjects', 'tasks', 'sessions', 'cards'].flatMap((k) => live(book[k]).filter((r) => isExample(r.id) || isExample(r.subj) || isExample(r.job)).map((r) => [k, { ...r, x: 1 }]));
 }

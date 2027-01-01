@@ -26,8 +26,7 @@ const cut = (s, most) => {
 function nameOf(book, t) {
   if (t.kind === 'fin') return 'مراجعة ختامية';
   if (t.kind === 'rev') { const ns = reviewed(book, t); return !ns.length ? 'مراجعة سريعة' : ns.length > 4 ? `مراجعة ${lectures(ns.length)}` : `مراجعة ${ns.join('، ')}`; }
-  if (t.kind !== 'lec') return cut(t.title || 'مهمة', 40);
-  const part = /\d+/.exec(partOf(book, t));
+  const part = /\d+/.exec(partOf(book, t)); if (t.kind !== 'lec') return `${cut(t.title || 'مهمة', part ? 31 : 40)}${part ? ` (جزء ${part[0]})` : ''}`;
   return `${t.title && t.title.length <= 24 ? t.title : `محاضرة ${t.n + 1}`}${part ? ` (جزء ${part[0]})` : ''}`;
 }
 const timeOf = (m) => (m === null || m === undefined ? '' : hourWords(m));

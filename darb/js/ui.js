@@ -4,6 +4,7 @@ import { ICONS } from './icons.js';
 import { DAYS, DAYS_SHORT, dayMonth, diff, dow, duration, lectures, relDay, tasksCount, westernDigits } from './dates.js';
 import { isOver, state, stateOf } from './planner.js';
 import { LEVELS } from './model.js';
+import { handIn, markOf } from './jobs.js';
 
 export const App = createContext(null);
 export const useApp = () => useContext(App);
@@ -132,8 +133,8 @@ export function LoadBars({ days, before = null, today, picked, pick, tall = 132 
           ${d.mins > 0 && html`<i class=${`new ${st} ${inside(d.full) ? 'in' : ''}`} style=${{ height: h(d.full) }} data-n=${d.lecs || null}>${d.mins > d.todo && html`<u style=${{ height: `${(1 - d.todo / d.mins) * 100}%` }}></u>`}</i>`}
           ${d.off && !d.mins && html`<em title="راحة"></em>`}
         </span>
-        <span class="bar-day" aria-hidden="true">${dayName(d, i, today)}</span> <span class=${`bar-num ${d.exams.length ? 'exam' : ''}`} aria-hidden="true">${d.exams.length ? html`<${Icon} name="flag" size=${15} />` : +d.date.slice(8)}</span>`;
-      const words = `${dayName(d, i, today)} ${d.exams.length ? '' : +d.date.slice(8)}${diff(today, d.date) === 1 ? '، بكرة' : ''}: ${d.off && !d.mins ? 'راحة' : loadWords(d)}${d.exams.length ? `، اختبار ${d.exams.map((s) => s.name).join(' و')}` : ''}`;
+        <span class="bar-day" aria-hidden="true">${dayName(d, i, today)}</span> <span class=${`bar-num ${d.exams.length ? 'exam' : d.dues.length ? 'hand' : ''}`} aria-hidden="true">${d.exams.length || d.dues.length ? html`<${Icon} name=${d.exams.length ? 'flag' : markOf(d.dues)} size=${15} />` : +d.date.slice(8)}</span>`;
+      const words = `${dayName(d, i, today)} ${d.exams.length ? '' : +d.date.slice(8)}${diff(today, d.date) === 1 ? '، بكرة' : ''}: ${d.off && !d.mins ? 'راحة' : loadWords(d)}${d.exams.length ? `، اختبار ${d.exams.map((s) => s.name).join(' و')}` : ''}${d.dues.length ? `، ${handIn(d.dues)}` : ''}`;
       return pick
         ? html`<button key=${d.date} type="button" class=${`bar ${picked === d.date ? 'picked' : ''}`} aria-pressed=${picked === d.date} aria-label=${words} title=${words} onClick=${() => pick(d.date)}>${body}</button>`
         : html`<span key=${d.date} class="bar" title=${words}>${body}</span>`;
@@ -166,15 +167,16 @@ export function capWords(prefs) {
 }
 
 // Choose a day while seeing how full each one is.
-export function DayStrip({ days, today, value, set, add = 0, label = 'اختر اليوم', id }) {
+// One day to choose; or, with `parts` (day -> minutes), the days a task is spread over, each pressed and with its own part.
+export function DayStrip({ days, today, value, set, add = 0, label = 'اختر اليوم', id, parts = null }) {
   const ref = useRef();
   useEffect(() => { ref.current?.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'center' }); }, []);
   return html`<div class="strip" role="group" aria-label=${label} ref=${ref} id=${id}>${days.map((d) => {
-    const mine = d.date === value;
-    const r = d.cap ? (d.todo + (mine ? 0 : add)) / d.cap : 9;
-    const st = d.cap ? state(r) : 'off'; const none = isOver(d) ? 'خالص' : 'فاضي';
-    return html`<button key=${d.date} type="button" class=${st} aria-pressed=${mine} onClick=${() => set(d.date)} aria-label=${`${relDay(d.date, today).split(' ')[0]} ${dayMonth(d.date)} ${d.off ? 'راحة' : d.todo ? `${duration(d.todo)}، ${d.todoLecs ? lectures(d.todoLecs) : tasksCount(d.open)}، ${STATE_WORD[st] || ''}` : none}`}>
-      <b>${relDay(d.date, today).split(' ')[0]}</b> <small>${dayMonth(d.date)}</small> <i><u style=${{ height: `${Math.min(100, (d.cap ? d.todo / d.cap : 0) * 100)}%` }}></u></i><small>${d.off ? 'راحة' : d.todo ? duration(d.todo) : none}</small></button>`;
+    const part = parts?.get(d.date) || 0; const mine = parts ? part > 0 : d.date === value; const load = d.todo + part;
+    const r = d.cap ? (load + (mine ? 0 : add)) / d.cap : 9;
+    const st = d.cap ? state(r) : 'off'; const none = isOver(d) ? 'خالص' : 'فاضي'; const day = relDay(d.date, today).split(' ')[0];
+    return html`<button key=${d.date} type="button" class=${st} aria-pressed=${mine} onClick=${() => set(d.date)} aria-label=${`${day} ${dayMonth(d.date)} ${part ? `${duration(part)} منها` : d.off ? 'راحة' : d.todo ? `${duration(d.todo)}، ${d.todoLecs ? lectures(d.todoLecs) : tasksCount(d.open)}، ${STATE_WORD[st] || ''}` : none}`}>
+      <b>${day}</b> <small>${dayMonth(d.date)}</small> <i><u style=${{ height: `${Math.min(100, (d.cap ? load / d.cap : 0) * 100)}%` }}></u></i><small>${part ? duration(part) : d.off ? 'راحة' : d.todo ? duration(d.todo) : none}</small></button>`;
   })}</div>`;
 }
 

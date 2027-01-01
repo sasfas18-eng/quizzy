@@ -1,13 +1,15 @@
 // Today: the hoopoe's news, the day's stations, and the focus timer.
-import { html, useEffect, useRef, useState } from './vendor/htm-preact.js';
+import { html, useEffect, useMemo, useRef, useState } from './vendor/htm-preact.js';
 import { Btn, Empty, Icon, IconBtn, STATE_WORD, Segment, Tag, Woven, useApp, useDark, useHold, useNow } from './ui.js';
 import { Crest, Gate, Khuzama, Mark, Oasis, Perched, TREES, Tree } from './art.js';
 import { SLEEP, WALK, calmMotion, reward, skip, useLife } from './motion.js';
 import { add, dayMonth, dayName, daysCount, diff, duration, hijri, hourWords, longDate, relDay, stationsCount, to } from './dates.js';
 import { prayers } from './prayers.js';
 import { ClassStrip } from './timetable.js';
-import { nextAhead, parseTitles, partOf, state, subjectOf, timeline, titleOf, wallsOn } from './actions.js';
-import { filesFor, live, subjectsOf, taskId, tasksOf, tasksOn } from './model.js';
+import { layJob, nextAhead, parseTitles, partOf, state, subjectOf, timeline, titleOf, wallsOn } from './actions.js';
+import { MOST, daysFor, dueWords, farWords, handIn, markOf, planWords, spread } from './jobs.js';
+import { deadline, subjectIn } from './say.js';
+import { dueOf, filesFor, live, subjectsOf, taskId, tasksOf, tasksOn } from './model.js';
 import { MODES, isOn, leftOf, minutesOn, running, spentOn } from './timer.js';
 import { SOUNDS } from './audio.js';
 import { OpenPapers } from './papers.js';
@@ -24,28 +26,39 @@ export function Station({ t, at = null, late = false }) {
   const app = useApp(); const { book, today } = app;
   const s = subjectOf(book, t.subj); const title = titleOf(book, t); const part = partOf(book, t);
   const on = isOn(book.timer) && book.timer.mode === 'focus' && book.timer.task === t.id;
-  const spent = spentOn(book, t.id);
+  const spent = spentOn(book, t.id); const due = t.done ? '' : dueOf(book, t);
   const mark = { rev: 'repeat', fin: 'target' }[t.kind];
   return html`<li class=${`station t${s ? s.tone : 0} ${t.done ? 'done' : ''} ${on ? 'on' : ''}`}>
     <button type="button" class="stone" aria-pressed=${!!t.done} aria-label=${`${t.done ? 'ألغِ إنجاز' : 'خلصت'}${t.kind === 'lec' && t.title ? ` المحاضرة ${t.n + 1}` : ''}: ${title}`} onClick=${(e) => { if (!t.done) reward(e.currentTarget, t.date === today && !tasksOn(book, today).some((x) => !x.done && x.id !== t.id)); app.tick(t.id); }}>${t.done ? html`<${Icon} name="check" size=${20} />` : mark ? html`<${Icon} name=${mark} size=${17} />` : t.kind === 'lec' ? html`<b>${t.n + 1}</b>` : ''}</button>
     <button type="button" class="station-main" onClick=${() => app.open('task', { id: t.id })}>
       <strong>${title}</strong>
-      <span class="meta">${at !== null && !t.done && html`<b class="at">${hourWords(at)}</b>`}${s && html`<${Tag} s=${s} />`}<span>${duration(t.mins)}</span>${t.rep && html`<span>${t.rep[0] === 'w' ? 'كل أسبوع' : 'كل يوم'}</span>`}${part && html`<span>${part}</span>`}${late && html`<span class="was">كانت ${relDay(t.date, today)}</span>`}${spent > 0 && html`<span>ذاكرت ${duration(spent)}</span>`}${t.note && html`<${Icon} name="notebook-pen" size=${15} />`}${filesFor(book, t).length > 0 && html`<${Icon} name="paperclip" size=${15} />`}</span>
+      <span class="meta">${at !== null && !t.done && html`<b class="at">${hourWords(at)}</b>`}${s && html`<${Tag} s=${s} />`}<span>${duration(t.mins)}</span>${t.rep && html`<span>${t.rep[0] === 'w' ? 'كل أسبوع' : 'كل يوم'}</span>`}${part && html`<span>${part}</span>`}${due ? html`<span class=${due <= today ? 'was' : ''}>${dueWords(due, today)}</span>` : late && html`<span class="was">كانت ${relDay(t.date, today)}</span>`}${spent > 0 && html`<span>ذاكرت ${duration(spent)}</span>`}${t.note && html`<${Icon} name="notebook-pen" size=${15} />`}${filesFor(book, t).length > 0 && html`<${Icon} name="paperclip" size=${15} />`}</span>
     </button>
     ${!t.done && html`<${IconBtn} icon=${on && running(book.timer) ? 'pause' : 'play'} kind="go" label=${on ? (running(book.timer) ? 'إيقاف مؤقت' : 'كمّل التركيز') : `ابدأ التركيز على ${title}`} onClick=${() => (on ? app.toggle() : app.start('focus', t))} />`}
   </li>`;
 }
 
-// A task in the fewest steps: its name, and Enter. «المذاكرة | 45» gives its minutes too.
+// A task in the fewest steps: its name, and Enter. «المذاكرة | 45» gives its minutes too, and «واجب الإحصاء تسليمه الخميس ساعتين» the
+// day it is handed in: then it is spread over the days before that one, and the line says so before it is added.
 function QuickTask({ date }) {
-  const app = useApp(); const { today } = app; const [text, setText] = useState(''); const box = useRef();
+  const app = useApp(); const { book, today, minute } = app; const [text, setText] = useState(''); const [plain, setPlain] = useState(''); const box = useRef();
+  const heard = useMemo(() => {
+    const got = text !== plain && deadline(text, today); if (!got) return null;
+    const total = Math.min(MOST, Math.max(5, got.mins || 60)); const span = daysFor(book, got.due, today, minute); return { ...got, total, span, parts: spread(total, span) };
+  }, [text, plain, today, book, Math.floor(minute / 15)]);
   const save = (e) => {
-    e.preventDefault(); const [got] = parseTitles(text, 30); box.current.focus(); if (!got?.title) return;
+    e.preventDefault(); box.current.focus();
+    if (heard) {
+      const r = layJob(book, { title: heard.title, subj: subjectIn(subjectsOf(book), heard.title), due: heard.due }, heard.parts, today, minute);
+      app.run(r.changes, { label: 'إضافة مهمة', text: r.text }); setText(''); return;
+    }
+    const [got] = parseTitles(text, 30); if (!got?.title) return;
     app.run([['tasks', { id: taskId(), kind: 'own', subj: '', title: got.title, mins: got.mins, date, at: null, note: '', done: 0, doneOn: null, x: 0 }]], { label: 'إضافة مهمة', text: `أضفتها ${to(relDay(date, today))}` });
     setText('');
   };
-  return html`<form class="quick" onSubmit=${save}><input ref=${box} maxlength="180" autocomplete="off" enterkeyhint="done" aria-label=${`مهمة سريعة ${relDay(date, today)}`} placeholder="اكتب مهمة واضغط إدخال" value=${text} onInput=${(e) => setText(e.target.value)} />
-    <button type="submit" class="icon-btn" aria-label="أضفها" title="أضفها" disabled=${!text.trim()}><${Icon} name="plus" /></button></form>`;
+  return html`<div class="quick-box"><form class="quick" onSubmit=${save}><input ref=${box} maxlength="180" autocomplete="off" enterkeyhint="done" aria-label=${`مهمة سريعة ${relDay(date, today)}`} placeholder="مثال: واجب تسليمه الخميس ساعتين" value=${text} onInput=${(e) => setText(e.target.value)} />
+    <button type="submit" class="icon-btn" aria-label="أضفها" title="أضفها" disabled=${!text.trim()}><${Icon} name="plus" /></button></form>
+    <div aria-live="polite">${heard && html`<div class="heard"><p><b>${dueWords(heard.due, today)}${heard.mins ? `، ${duration(heard.total)}` : ''}.</b> ${planWords(heard.parts, heard.due, today, heard.span.why)}${heard.mins ? '' : ' حسبتها ساعة، وإذا هي أكثر اكتب مثلًا «3 ساعات».'}</p><button type="button" class="chip" onClick=${() => { setPlain(text); box.current.focus(); }}>لا، مهمة عادية</button></div>`}</div></div>`;
 }
 
 export function DayStations({ date, head = true }) {
@@ -53,7 +66,7 @@ export function DayStations({ date, head = true }) {
   const tasks = tasksOn(book, date);
   const open = tasks.filter((t) => !t.done); const done = tasks.filter((t) => t.done);
   const info = look.all[diff(today, date)] || null;
-  const exams = subjectsOf(book).filter((s) => s.exam === date);
+  const exams = subjectsOf(book).filter((s) => s.exam === date); const dues = info?.dues || [];
   const times = book.prefs.times && date >= today ? new Map(timeline(open, book.prefs, date === today ? Math.ceil(app.minute / 5) * 5 : null, wallsOn(book, date)).map((x) => [x.t.id, x.at])) : null;
   if (times) open.sort((a, b) => (times.get(a.id) ?? 9999) - (times.get(b.id) ?? 9999));
   // With times shown, the prayers stand between the stations they part.
@@ -73,8 +86,9 @@ export function DayStations({ date, head = true }) {
       <ul class="stations">${late.slice(0, 12).map((t) => html`<${Station} key=${t.id} t=${t} late />`)}</ul>${late.length > 12 && html`<p>و${late.length - 12} غيرها.</p>`}</div>`}
     <ul class="stations">${rows.map(({ t, name, at }) => (t ? html`<${Station} key=${t.id} t=${t} at=${times ? times.get(t.id) ?? null : t.at} />` : html`<li key=${name} class="call"><span>${name}</span><b>${hourWords(at)}</b></li>`))}${done.map((t) => html`<${Station} key=${t.id} t=${t} />`)}</ul>
     ${exams.map((s) => html`<div key=${s.id} class="end gate-end"><${Gate} size=${64} open /><div><h3>اختبار ${s.name}</h3><p>${s.examAt !== null ? `الساعة ${hourWords(s.examAt)}` : 'بوابة اليوم'}</p></div></div>`)}
+    ${dues.map((j) => html`<div key=${j.id} class="end hand-end"><i aria-hidden="true"><${Icon} name=${markOf([j])} size=${26} /></i><div><h3>${handIn([j])}</h3><p>${farWords(j)}${j.open.length ? '' : date === today ? '. باقي تسلّمها' : ' قبل يومها'}</p></div></div>`)}
     ${tasks.length > 0 && !open.length && !exams.length && html`<div class="end"><${Oasis} size=${60} /><div><h3>وصلت الواحة</h3><p>${date === today ? 'خلصت كل محطات اليوم. ارتاح.' : 'هذا اليوم خالص.'}</p></div>${ahead && html`<${Btn} kind="soft" icon="plus" onClick=${app.ahead}>استبق بمحطة</${Btn}>`}</div>`}
-    ${!tasks.length && !late.length && !exams.length && html`<${Empty} art=${html`<${Oasis} size=${88} />`} title=${info?.off ? 'يوم راحة' : 'ما فيه محطات'} act=${ahead ? html`<div class="acts"><${Btn} kind="pri" icon="plus" onClick=${app.ahead}>استبق بمحطة</${Btn}></div>` : !subjectsOf(book).length && html`<div class="acts"><${Btn} kind="pri" icon="route" onClick=${() => app.open('builder')}>أضف مادة</${Btn}></div>`}>${ahead ? `ارتاح، أو خذ محطة من ${relDay(ahead.date, today)}.` : date === today ? 'اكتب مهمة تخلّصها اليوم، أو أضف مادة وأوزّع لك محاضراتها.' : 'اكتب له مهمة، أو انقل له محطة من يوم مزدحم.'}</${Empty}>`}
+    ${!tasks.length && !late.length && !exams.length && !dues.length && html`<${Empty} art=${html`<${Oasis} size=${88} />`} title=${info?.off ? 'يوم راحة' : 'ما فيه محطات'} act=${ahead ? html`<div class="acts"><${Btn} kind="pri" icon="plus" onClick=${app.ahead}>استبق بمحطة</${Btn}></div>` : !subjectsOf(book).length && html`<div class="acts"><${Btn} kind="pri" icon="route" onClick=${() => app.open('builder')}>أضف مادة</${Btn}></div>`}>${ahead ? `ارتاح، أو خذ محطة من ${relDay(ahead.date, today)}.` : date === today ? 'اكتب مهمة تخلّصها اليوم، أو أضف مادة وأوزّع لك محاضراتها.' : 'اكتب له مهمة، أو انقل له محطة من يوم مزدحم.'}</${Empty}>`}
     ${date >= today && html`<${QuickTask} key=${date} date=${date} />`}
   </section>`;
 }

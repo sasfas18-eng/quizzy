@@ -54,9 +54,32 @@ export const taskOrder = (a, b) => a.date.localeCompare(b.date) || (a.at ?? 1441
 export const dayOf = (t) => (t.done ? t.doneOn || t.date : t.date);
 export const tasksOn = (book, date) => tasksOf(book).filter((t) => dayOf(t) === date).sort(taskOrder);
 
+// ---- a task and the day it is handed in ------------------------------------------------------------
+// Its parts are the student's own tasks that share a `job`: see js/jobs.js. Those that are done come first, in the order they were done.
+const jobCache = new WeakMap();
+const partOrder = (a, b) => !!b.done - !!a.done || (a.done ? a.done - b.done : 0) || taskOrder(a, b);
+export function jobsOf(book) {
+  let m = jobCache.get(book.tasks);
+  if (!m) {
+    m = new Map(); const all = new Map();
+    for (const t of tasksOf(book)) if (t.job) (all.get(t.job) || all.set(t.job, []).get(t.job)).push(t);
+    for (const [id, parts] of all) {
+      parts.sort(partOrder); const open = parts.filter((t) => !t.done);
+      const { title, subj, due, note } = (open.length ? open : parts).reduce((a, t) => ((t.u || 0) > (a.u || 0) ? t : a)); // the last word on it
+      m.set(id, { id, title, subj, due, note, parts, open, left: open.reduce((n, t) => n + t.mins, 0) });
+    }
+    jobCache.set(book.tasks, m);
+  }
+  return m;
+}
+export const jobOf = (book, t) => (t?.job ? jobsOf(book).get(t.job) || null : null);
+export const dueOf = (book, t) => jobOf(book, t)?.due || '';
+// Those still to be finished that are handed in on this day.
+export const dueOn = (book, date) => [...jobsOf(book).values()].filter((j) => j.open.length && j.due === date);
+
 // ---- lecture files ------------------------------------------------------------------------------
 // A record only points at a file in the student's account: `of` is the lecture's key, or a task's id.
-export const fileKey = (t) => (t.kind === 'lec' ? (t.lec || t.id).split('*')[0] : t.id);
+export const fileKey = (t) => (t.kind === 'lec' ? (t.lec || t.id).split('*')[0] : t.job || t.id);
 const shelves = new WeakMap();
 export function filesOf(book, key) {
   let m = shelves.get(book.files);
@@ -94,6 +117,7 @@ export const leftOn = (book, date, minute) => Math.max(0, book.prefs.dayEnd - mi
 // No weekday has more time for study than its classes leave between the hours the student studies.
 const capsOf = (book) => { const p = book.prefs; return live(book.classes).length ? p.cap.map((c, d) => Math.max(0, Math.min(c, p.dayEnd - p.dayStart - inClass(classesOf(book, d), p.dayStart, p.dayEnd)))) : p.cap; };
 
+export const isShut = (date, prefs) => capacityOf(date, prefs) === 0; // by plannerPrefs
 export function plannerPrefs(book) {
   const p = book.prefs;
   return { cap: capsOf(book), off: p.off, except: skipsOf(book), examDay: p.examDay, pace: p.pace, split: p.split, spaced: p.spaced };
@@ -115,11 +139,11 @@ const NEXT = '+';
 export const real = (id) => (id.endsWith(NEXT) ? id.slice(0, -1) : id);
 
 // Undone work whose day has passed. Missed reviews are not chased (the next plan makes them again), nor
-// is anything of a subject whose exam is over.
+// is anything of a subject whose exam is over. Of a task with a day to hand it in, nothing is late before that day.
 // A task that repeats is let go once a newer time of it has come: five missed days are not five tasks today.
 const latest = (book, today) => { const m = new Map(); for (const t of tasksOf(book)) if (t.rep && t.date <= today && !(m.get(t.rep) > t.date)) m.set(t.rep, t.date); return m; };
 export const overdue = (book, today, last = latest(book, today)) => tasksOf(book).filter((t) => {
-  if (t.done || t.date >= today || t.kind === 'rev' || t.kind === 'fin' || inFree(book, t) || behind(book, t) || (t.rep && t.date < last.get(t.rep))) return false;
+  if (t.done || t.date >= today || t.kind === 'rev' || t.kind === 'fin' || (t.job && dueOf(book, t) >= today) || inFree(book, t) || behind(book, t) || (t.rep && t.date < last.get(t.rep))) return false;
   const s = book.subjects[t.subj];
   return !(t.kind === 'lec' && s && s.exam && s.exam <= today && !beyond(s, t));
 }).sort(taskOrder);
@@ -228,11 +252,12 @@ export function forecast(book, today, n = 7, minute = null) {
   const prefs = plannerPrefs(book);
   const exams = new Map();
   for (const s of subjectsOf(book)) if (valid(s.exam)) exams.set(s.exam, [...(exams.get(s.exam) || []), s]);
+  const dues = new Map(); for (const j of jobsOf(book).values()) dues.set(j.due, [...(dues.get(j.due) || []), j]);
   const days = Array.from({ length: n }, (_, i) => {
     const date = add(today, i);
     let cap = capacityOf(date, prefs);
     if (cap && exams.has(date)) cap = Math.round(cap * (1 - prefs.examDay));
-    return { date, cap, mins: 0, lecs: 0, tasks: 0, open: 0, todo: 0, todoLecs: 0, todoLecMins: 0, exams: exams.get(date) || [], off: capacityOf(date, prefs) === 0 };
+    return { date, cap, mins: 0, lecs: 0, tasks: 0, open: 0, todo: 0, todoLecs: 0, todoLecMins: 0, exams: exams.get(date) || [], dues: dues.get(date) || [], off: capacityOf(date, prefs) === 0 };
   });
   const lecs = days.map(() => new Set()); const todo = days.map(() => new Set());
   for (const t of tasksOf(book)) {
@@ -386,7 +411,8 @@ export function cleanRecord(kind, id, r) {
     if (!valid(r.date)) return null;
     const t = { ...base, kind: ['lec', 'rev', 'fin', 'own'].includes(r.kind) ? r.kind : 'own', subj: str(r.subj, 90), title: str(r.title, 180), date: r.date, mins: int(r.mins, 1, 600, 30), done: r.done ? int(r.done, 0, 9e15, 1) : 0, doneOn: valid(r.doneOn) ? r.doneOn : r.done ? r.date : null, note: str(r.note, 4000), at: r.at === null || r.at === undefined ? null : int(r.at, 0, 1439, null) };
     if (t.kind === 'lec') Object.assign(t, { lec: str(r.lec, 90) || id, n: int(r.n, 0, 1e5, 0), o: int(r.o, 0, 6000, 0), t: r.t ? int(r.t, 1, 6000, null) : null, from: valid(r.from) ? r.from : null, ...(r.again ? { again: 1 } : {}), ...levelIn(r, t) });
-    if (t.kind === 'own' && /^[wd]./.test(r.rep || '')) t.rep = str(r.rep, 40); // one of a series: weekly or daily
+    if (t.kind === 'own' && str(r.job, 90) && valid(r.due)) Object.assign(t, { job: str(r.job, 90), due: r.due }); // a part of what is handed in on a day
+    else if (t.kind === 'own' && /^[wd]./.test(r.rep || '')) t.rep = str(r.rep, 40); // one of a series: weekly or daily
     if (t.kind === 'own' && r.src) t.src = str(r.src, 90); // the lecture or task it goes back to
     if (t.kind === 'rev') t.refs = Array.isArray(r.refs) ? r.refs.slice(0, 60).filter((x) => x && typeof x.lec === 'string').map((x) => ({ lec: x.lec.slice(0, 90), stage: int(x.stage, 0, 9, 0) })) : [];
     if ((t.kind === 'lec' || t.kind === 'own') && valid(r.was)) t.was = r.was; // its day in the plan, when it was taken before that
