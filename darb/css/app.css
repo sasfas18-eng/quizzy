@@ -230,6 +230,9 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;bor
 .grades{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.grades.one{grid-template-columns:1fr}
 .grade{display:grid;justify-items:center;gap:2px;padding:14px 8px;border-radius:18px;min-height:88px}.grade small{color:inherit}
 .grade.crunch{background:var(--crunch-soft);color:var(--crunch)}.grade.full{background:var(--full-soft);color:var(--full)}.grade.calm{background:var(--green-soft);color:var(--green)}
+.levels button[aria-pressed=true].lv1{background:var(--crunch-soft);color:var(--crunch)}.levels button[aria-pressed=true].lv2{background:var(--full-soft);color:var(--full)}.levels button[aria-pressed=true].lv3{background:var(--green-soft);color:var(--green)}
+.lv{padding:0 9px;border-radius:9px;font-size:.875rem;line-height:1.75}.lv1{background:var(--crunch-soft);color:var(--crunch)}.lv2{background:var(--full-soft);color:var(--full)}.lv3{background:var(--green-soft);color:var(--green)}.levels button{background:none;color:var(--muted)}
+.toast-acts{display:flex;gap:6px}.toast-acts button{min-height:44px;padding:0 14px;text-align:center;border-radius:12px;font-weight:700;background:light-dark(#ffffff1f,#2a1f4517);color:inherit}
 .card-end{display:grid;justify-items:center;gap:12px;text-align:center;padding:72px 0}.card-end h2{font-size:2rem}
 
 /* forest */
@@ -358,6 +361,7 @@ body .mini~.toasts{bottom:96px}
 /* a message must not lie on the last button of a window for as long as it stays */
 .dlg .dlg-body.room,.room .sheets-end{padding-bottom:104px}
 @media(hover:hover){.toast .icon-btn:hover{background:#ffffff22}}
+@media(max-width:600px){.toast.asks{width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;padding:4px 10px 10px}.toast.asks>span{padding-inline-start:8px}.toast.asks .toast-acts{grid-area:2/1/auto/-1}.toast.asks .toast-acts button{flex:1;padding:0 6px}}
 
 @media(max-width:1080px){.sync span{display:none}.cols{grid-template-columns:minmax(0,1fr) 340px;gap:28px}.tabs a{padding:0 10px}}
 /* a tablet held upright: the words and the hoopoe share the width, so no word is cut */

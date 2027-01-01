@@ -4,8 +4,8 @@ import { App, Btn, Empty, Icon, IconBtn, Toasts, useDark, useNow } from './ui.js
 import { Hoopoe, Mark } from './art.js';
 import { createStore } from './store.js';
 import { duration, relDay } from './dates.js';
-import { catchUp, dropTask, glance, momentOf, nextAhead, outlook, peakOf, replan, slide, subjectOf, takeAhead, titleOf, toggleLecture, toggleTask, horizon } from './actions.js';
-import { KINDS, forecast, withChanges } from './model.js';
+import { aboutLecture, catchUp, dropTask, glance, momentOf, nextAhead, outlook, peakOf, rate, rateWords, replan, slide, subjectOf, takeAhead, titleOf, toggleLecture, toggleTask, horizon } from './actions.js';
+import { HUSH, KINDS, LEVELS, clean, forecast, withChanges } from './model.js';
 import { KEEP_FROM, MODES, dayNow, isOn, isOver, leftOf, newTimer, nextBreak, pause, resume, running, sessionOf } from './timer.js';
 import { chime, playSound, setVolume, stopSound, wake } from './audio.js';
 import { Today, FocusView, WAIT, clockFace } from './today.js';
@@ -79,10 +79,10 @@ function Root() {
   document.documentElement.toggleAttribute('data-still', !book.prefs.motion); // here, so that it stands before the hoopoe is drawn
 
   const drop = useCallback((id) => setToasts((l) => l.filter((t) => t.id !== id)), []);
-  const toast = useCallback((text, act = null, ms = 7000) => {
-    const id = Math.random();
+  const toast = useCallback((text, act = null, ms = 7000) => { // `act` is one button, or a list of them
+    const id = Math.random(); const acts = !act ? [] : Array.isArray(act[0]) ? act : [act];
     // One message at a time: an older «تراجع» would take back the newer change. Only another kind of offer may wait.
-    setToasts((l) => [...l.filter((t) => t.act && t.act[0] !== UNDO).slice(-1), { id, text, act, at: Date.now() }]);
+    setToasts((l) => [...l.filter((t) => t.acts.length && t.acts[0][0] !== UNDO && !(acts.length > 1 && t.acts.length > 1)).slice(-1), { id, text, acts, at: Date.now() }]);
     setTimeout(() => drop(id), ms);
   }, []);
   const undo = () => { const what = store.takeBack(); if (what) toast(`تراجعت عن: ${what}`, null, 3500); };
@@ -175,16 +175,28 @@ function Root() {
     toast(`${parts.join('، و')}${r.why ? `. ${r.why}` : ''}`, r.left.length ? ['كمّلها', () => shelve(r.left)] : null, r.why ? 20000 : 5000);
   };
 
+  // A lecture is done: «كيف هي معك؟». Whoever lets that go by changes nothing, and after a few times it is not asked again.
+  const ask = (t) => {
+    if (!t || book.prefs.hush >= HUSH) return {};
+    toast(`كيف ${t.title ? `«${clean(t.title, 40)}»` : titleOf(book, t)} معك؟`, [1, 2, 3].map((lv) => [LEVELS[lv], () => app.rate(t.id, lv)]), 10000);
+    return { prefs: { hush: book.prefs.hush + 1 } };
+  };
+
   const app = {
     store, toasts, drop, shelve, read: (id, task = '') => setReading({ id, task, key: Math.random() }), book, today, minute, look, route, focus, sound, chosen, kept, waiting,
     go: (r) => { location.hash = r; }, open, close, toast, write, run, undo, choose, start, toggle, finish, hear, setFocus,
     stop: () => finish(true),
     tick: (id) => {
       const t = book.tasks[id]; if (!t) return;
-      write(toggleTask(book, id, today));
+      write(toggleTask(book, id, today), t.done ? {} : ask(aboutLecture(book, t)));
       if (!t.done && isOn(timer) && timer.task === id) finish(true);
     },
-    tickLecture: (l) => { if (l.parts.length === 1) app.tick(l.parts[0].id); else { write(toggleLecture(book, l, today)); if (!l.done && isOn(timer) && l.parts.some((t) => t.id === timer.task)) finish(true); } },
+    tickLecture: (l) => { if (l.parts.length === 1) app.tick(l.parts[0].id); else { write(toggleLecture(book, l, today), l.done ? {} : ask(l.parts[0])); if (!l.done && isOn(timer) && l.parts.some((t) => t.id === timer.task)) finish(true); } },
+    rate: (id, lv) => { // what the student says of a lecture
+      const now = bookOn(today).book; const t = now.tasks[id]; if (!t || t.x) return;
+      const r = rate(now, t, lv, today, minute); const title = t.title ? `«${clean(t.title, 40)}»` : titleOf(now, t);
+      write(r.changes, { prefs: { hush: 0 } }, `مستواك في ${title}`); toast(rateWords(lv, r.next, today), [UNDO, undo]);
+    },
     remove: (id) => { const t = book.tasks[id]; if (t) run(dropTask(book, id), { label: `حذف ${titleOf(book, t)}`, text: `حذفت ${titleOf(book, t)}` }); },
     catchUp: () => {
       const r = catchUp(book, today, minute);

@@ -53,6 +53,19 @@ for (let r = 0; r < runs; r++) {
     },
     tickAny: () => { const l = M.tasksOf(book); if (!l.length) return 'skip'; put(A.toggleTask(book, pick(l).id, today, ++clock)); },
     lecture: () => { const l = M.subjectsOf(book); if (!l.length) return 'skip'; const q = M.lecturesOf(book, pick(l).id); if (!q.length) return 'skip'; put(A.toggleLecture(book, pick(q), today, ++clock)); },
+    // «كيف هي معك؟»: a word on a finished lecture. Its own subject's short reviews follow, and nothing else moves.
+    level: () => {
+      const l = M.subjectsOf(book).flatMap((x) => M.lecturesOf(book, x.id)).filter((x) => x.done); if (!l.length) return 'skip'; const one = pick(l); const t = pick(one.parts); const lv = int(0, 3); const own = new Set(one.parts.map((x) => x.id));
+      const where = `seed ${seed0} run ${r}: ${trail.slice(-6).join(' > ')} on ${today}: ${one.key} ${lv}`; if (!A.aboutLecture(book, t)) note('a finished lecture is not asked about', where);
+      const got = A.rate(book, t, lv, today, minute);
+      for (const [k, x] of got.changes) {
+        const was = book.tasks[x.id]; if (k !== 'tasks' || (x.kind === 'rev' ? x.subj !== t.subj : !own.has(x.id))) note('a word on a lecture changed something else', `${where} ${words(x)}`);
+        if (own.has(x.id) && ['date', 'mins', 'done', 'doneOn', 'n', 'from', 'at'].some((f) => x[f] !== was[f])) note('a word on a lecture moved it', `${where} ${words([was, x])}`); if (was?.done && x.kind === 'rev') note('a finished review was changed by a word', `${where} ${words([was, x])}`);
+      }
+      put(got.changes); const mine = (b) => M.tasksOf(b).filter((x) => x.kind === 'rev' && !x.done && x.subj === t.subj).map((x) => `${x.date} ${x.mins} ${words(x.refs)}`).sort().join('|');
+      const again = A.rate(book, book.tasks[t.id], lv, today, minute); if (mine(again.book) !== mine(book)) note('the same word twice lays other reviews', `${where} ${mine(book)} became ${mine(again.book)}`); if (again.next !== got.next) note('the same word twice names another day', `${where} ${got.next} ${again.next}`);
+      const now = M.lecturesOf(book, t.subj).find((x) => x.key === one.key); if (now?.level !== lv) note('the word was not kept', `${where} ${now?.level}`); if (got.next && got.next < today) note('it comes back before today', `${where} ${got.next}`);
+    },
     known: () => { const l = M.subjectsOf(book); if (!l.length) return 'skip'; const x = pick(l); const n = M.lecturesOf(book, x.id).length; put(A.replan(book, today, minute, { also: A.knownUpTo(book, x.id, int(1, n || 1), today, ++clock) }).changes); },
     names: () => { const l = M.subjectsOf(book); if (!l.length) return 'skip'; const x = pick(l); const t = A.lectureNames(book, x.id).split('\n').map((y, i) => (rnd() < 0.3 ? `${i + 1}. اسم ${i}${rnd() < 0.3 ? ` | ${pick([25, 60, 80])}` : ''}` : y)); if (rnd() < 0.3) t.push('محاضرة زيادة'); put(A.replan(book, today, minute, { also: A.nameLectures(book, x.id, t.join('\n'), today, ++clock) }).changes); },
     dropTask: () => { const l = M.tasksOf(book); if (!l.length) return 'skip'; put(A.dropTask(book, pick(l).id)); },
@@ -71,7 +84,7 @@ for (let r = 0; r < runs; r++) {
     wait: () => { const n = int(1, 4); today = add(today, n); minute = int(300, 1600); },
     later: () => { minute = Math.min(1679, minute + int(10, 300)); },
   };
-  const names = ['classes', 'spread', 'spread', 'absent', 'subject', 'week', 'week', 'week', 'edit', 'edit', 'drop', 'tick', 'tick', 'tick', 'tick', 'tickAny', 'lecture', 'lecture', 'known', 'names', 'dropTask', 'own', 'series', 'editSeries', 'rest', 'rest', 'catchUp', 'catchUp', 'ahead', 'move', 'days', 'rescue', 'example', 'clear', 'undo', 'wait', 'wait', 'wait', 'later'];
+  const names = ['classes', 'spread', 'spread', 'absent', 'subject', 'week', 'week', 'week', 'edit', 'edit', 'drop', 'tick', 'tick', 'tick', 'tick', 'tickAny', 'lecture', 'lecture', 'level', 'level', 'level', 'known', 'names', 'dropTask', 'own', 'series', 'editSeries', 'rest', 'rest', 'catchUp', 'catchUp', 'ahead', 'move', 'days', 'rescue', 'example', 'clear', 'undo', 'wait', 'wait', 'wait', 'later'];
   try {
     for (let i = 0; i < 40; i++) {
       const what = i === 0 ? (r % 2 ? 'week' : 'subject') : pick(names); trail.push(what); if (acts[what]() === 'skip') { trail.pop(); continue; } steps++;

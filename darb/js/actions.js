@@ -49,6 +49,24 @@ export function toggleTask(book, id, today, now = Date.now()) {
 }
 // A lecture with all its parts: the open ones are done together, and a finished lecture opens again whole.
 export const toggleLecture = (book, l, today, now = Date.now()) => l.parts.filter((t) => !!t.done === l.done).flatMap((t) => toggleTask(book, t.id, today, now));
+// ---- how well a lecture is known ------------------------------------------------------------------
+const wholeOf = (book, key) => M.tasksOf(book).filter((x) => x.kind === 'lec' && !x.again && (x.lec || x.id) === key);
+// The lecture this task finishes, or goes over: the one to ask the student about. None for a part that leaves others open.
+export function aboutLecture(book, t) {
+  const key = t.kind === 'lec' ? t.lec || t.id : t.kind === 'rev' && t.refs?.length === 1 ? t.refs[0].lec : ''; const parts = key ? wholeOf(book, key) : [];
+  return parts.length && parts.every((x) => x.done || x.id === t.id) ? parts[0] : null;
+}
+// What the student says of it, 1 to 3, or 0 to take it back; and its short reviews laid anew, for its own subject alone. The
+// lectures stay where they are. `next` is the day it comes back.
+export function rate(book, t, lv, today, minute) {
+  const key = t.lec || t.id;
+  const also = wholeOf(book, key).map(({ lv: a, lvOn: b, ...x }) => ['tasks', { ...x, ...(lv ? { lv, lvOn: today } : {}) }]);
+  const base = M.withChanges(book, also); const plan = makePlan({ ...M.plannerInput(base, today, minute), keep: true });
+  const moves = M.planChanges(base, plan, today, new Set([t.subj])).filter(([, r]) => r.kind === 'rev'); const after = M.withChanges(base, moves);
+  const next = M.tasksOf(after).filter((x) => x.kind === 'rev' && !x.done && x.date >= today && x.refs.some((r) => r.lec === key)).reduce((d, x) => (!d || x.date < d ? x.date : d), '');
+  return { changes: [...also, ...moves], book: after, next };
+}
+export const rateWords = (lv, next, today) => (!lv ? 'شلت مستواها' : `${['', 'سجّلتها صعبة عليك', 'سجّلتها نص نص', 'كفو! ضابطها'][lv]}${next ? `. ترجع لك ${relDay(next, today)}` : ''}`);
 // The first lectures of a subject, studied before the site knew: done, and long enough ago to need no short review.
 export function knownUpTo(book, id, count, today, now = Date.now()) {
   const long = add(today, -14); const since = book.subjects[id]?.since || '';

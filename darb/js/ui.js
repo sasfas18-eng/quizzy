@@ -3,6 +3,7 @@ import { createContext, html, useContext, useEffect, useLayoutEffect, useRef, us
 import { ICONS } from './icons.js';
 import { DAYS, DAYS_SHORT, dayMonth, diff, dow, duration, lectures, relDay, tasksCount, westernDigits } from './dates.js';
 import { isOver, state, stateOf } from './planner.js';
+import { LEVELS } from './model.js';
 
 export const App = createContext(null);
 export const useApp = () => useContext(App);
@@ -105,6 +106,8 @@ export function Stepper({ id, label, value, set, min = 0, max = 999, step = 1, u
 }
 
 export const Segment = ({ label, options, value, set }) => html`<div class="segment" role="group" aria-label=${label}>${options.map(([v, text]) => html`<button key=${v} type="button" aria-pressed=${value === v} onClick=${() => set(v)}>${text}</button>`)}</div>`;
+// How well a lecture is known. A tap on what is chosen takes it back.
+export const Level = ({ label = 'كيف هي معك؟', value = 0, set }) => html`<div class="segment levels" role="group" aria-label=${label}>${[1, 2, 3].map((lv) => html`<button key=${lv} type="button" class=${`lv${lv}`} aria-pressed=${value === lv} onClick=${() => set(value === lv ? 0 : lv)}>${LEVELS[lv]}</button>`)}</div>`;
 export const Switch = ({ id, label, hint, on, set }) => html`<label class="switch" for=${id}><span>${label}${hint && html`<small>${hint}</small>`}</span><input id=${id} type="checkbox" role="switch" checked=${on} onChange=${(e) => set(e.target.checked)} /><i aria-hidden="true"></i></label>`;
 export const Field = ({ id, label, hint, children, error }) => html`<div class="field"><label for=${id}>${label}</label>${children}${hint && !error && html`<small>${hint}</small>`}${error && html`<small class="err" role="alert">${error}</small>`}</div>`;
 export const Woven = ({ value, max, label, tone = '' }) => html`<div class=${`woven ${tone}`} role="progressbar" aria-label=${label} aria-valuemin="0" aria-valuemax=${max} aria-valuenow=${Math.min(value, max)}><i style=${{ width: `${max ? Math.min(100, (value / max) * 100) : 0}%` }}></i></div>`;
@@ -175,4 +178,4 @@ export function DayStrip({ days, today, value, set, add = 0, label = 'اختر �
   })}</div>`;
 }
 
-export const Toasts = ({ list, drop }) => html`<div class="toasts" role="status" aria-live="polite">${list.map((t) => html`<div key=${t.id} class="toast"><span>${t.text}</span>${t.act && html`<button type="button" onClick=${() => { t.act[1](); drop(t.id); }}>${t.act[0]}</button>`}<${IconBtn} icon="x" size=${18} label="إخفاء" onClick=${() => drop(t.id)} /></div>`)}</div>`;
+export const Toasts = ({ list, drop }) => html`<div class="toasts" role="status" aria-live="polite">${list.map((t) => html`<div key=${t.id} class=${`toast ${t.acts.length > 1 ? 'asks' : ''}`}><span>${t.text}</span>${t.acts.length > 1 ? html`<div class="toast-acts">${t.acts.map(([label, act]) => html`<button key=${label} type="button" onClick=${() => { drop(t.id); act(); }}>${label}</button>`)}</div>` : t.acts.map(([label, act]) => html`<button key=${label} type="button" onClick=${() => { act(); drop(t.id); }}>${label}</button>`)}<${IconBtn} icon="x" size=${18} label="إخفاء" onClick=${() => drop(t.id)} /></div>`)}</div>`;

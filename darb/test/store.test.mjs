@@ -55,6 +55,17 @@ test('work done before the account answers is kept and sent, and the account is 
   assert.ok(first.book.tasks.early && first.book.tasks.old);
 });
 
+test('what a task no longer has is gone from the account too, also when it was taken back before the account answered', async () => {
+  const s = server(); const phone = createStore({ use: s.use, schedule: fast }); await phone.connect(); await wait(10);
+  const lec = (o = {}) => ['tasks', { id: 'l', kind: 'lec', subj: 's', lec: 'l', n: 0, title: '', date: '2027-01-03', mins: 30, done: 1, doneOn: '2027-01-03', ...o }]; const there = async () => { const tablet = createStore({ use: s.use, schedule: fast }); await tablet.connect(); await wait(20); return tablet.book.tasks.l; };
+  phone.apply([lec()]); await wait(20); phone.apply([lec({ lv: 1, lvOn: '2027-01-03', was: '2027-01-05' })], {}, 'صعبة'); await wait(20);
+  let t = await there(); assert.equal(t.lv, 1); assert.equal(t.was, '2027-01-05');
+  phone.takeBack(); await wait(20); t = await there(); assert.ok(!('lv' in t) && !('lvOn' in t) && !('was' in t), JSON.stringify(t)); assert.ok(!('lv' in phone.book.tasks.l));
+  s.state.down = true; phone.apply([lec({ lv: 2, lvOn: '2027-01-03' })], {}, 'نص'); await wait(20); s.state.down = false; await phone.flush(); phone.takeBack(); await phone.flush(); await wait(20); t = await there(); assert.ok(!('lv' in t), JSON.stringify(t));
+  // another device, which has only heard of it
+  phone.apply([lec({ lv: 3, lvOn: '2027-01-03' })]); await wait(20); const laptop = createStore({ use: s.use, schedule: fast }); await laptop.connect(); await wait(20); laptop.apply([lec()]); await wait(20); assert.ok(!('lv' in phone.book.tasks.l), 'the first one hears that it is gone'); assert.ok(!('lv' in await there()));
+});
+
 test('nothing is written when nothing changed', async () => {
   const s = server();
   const a = createStore({ use: s.use, schedule: fast }); await a.connect(); await wait(10);

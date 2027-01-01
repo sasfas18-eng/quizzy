@@ -4,7 +4,6 @@ import { DAYS, add, count, dow, hourWords, parseClock } from './dates.js';
 import * as M from './model.js';
 
 // ---- the rows of the window ------------------------------------------------------------------------
-export const SUN_TO_THU = [0, 1, 2, 3, 4];
 export const blankClass = (tone = 0, like = null) => ({ key: M.uid(), id: null, name: '', tone: tone % M.TONES, days: [], from: like?.from ?? 480, to: like?.to ?? 540, place: '' });
 export const classRows = (book) => firstFirst(M.live(book.classes)).map((c) => ({ ...c, key: c.id }));
 const firstFirst = (l) => [...l].sort((a, b) => a.days[0] - b.days[0] || a.from - b.from || a.name.localeCompare(b.name, 'ar'));

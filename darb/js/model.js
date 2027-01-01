@@ -6,11 +6,13 @@ import { CITIES } from './prayers.js';
 
 export const KINDS = ['subjects', 'tasks', 'sessions', 'cards', 'skips', 'files', 'classes', 'missed'];
 export const TONES = 8;
+// «كيف هي معك؟» after a lecture: so many in a row without an answer, and the page asks no more.
+export const HUSH = 4;
 export const PREFS = {
   name: 'سعد', focus: 25, short: 5, long: 15, goal: 120, tree: 0, chime: true, autoBreak: false,
   cap: [...DEFAULTS.cap], off: [], examDay: 0.5, pace: 'light', split: 90, spaced: true,
   buffer: 1, final: 60, dayStart: 17 * 60, dayEnd: 23 * 60 + 30, pause: 10, times: false, ring: true,
-  mode: 'auto', scene: 'lake', autoCatch: false, newDay: 240, city: '', paper: false, motion: true, absent: 25, weeks: 15, u: 0,
+  mode: 'auto', scene: 'lake', autoCatch: false, newDay: 240, city: '', paper: false, motion: true, absent: 25, weeks: 15, hush: 0, u: 0,
 };
 export const emptyBook = () => ({
   v: 1, prefs: { ...PREFS, cap: [...PREFS.cap], off: [] }, timer: null,
@@ -129,24 +131,26 @@ export function plannerInput(book, today, minute = minuteOfDay()) {
   const open = new Map(subjects.filter((s) => s.exam > today).map((s) => [s.id, s]));
   const free = subjectsOf(book).filter(isFree).map((s) => paceOf(s, today)); const loose = new Set(free.map((s) => s.id));
   const units = []; const fixed = {}; const did = { [today]: 0 }; const learned = new Map(); const reviewed = new Set();
-  const waiting = new Set(); const after = new Map(); const mine = new Map(subjects.map((s) => [s.id, s]));
+  const waiting = new Set(); const gone = []; const after = new Map(); const mine = new Map(subjects.map((s) => [s.id, s]));
   for (const t of tasksOf(book)) {
     const next = !t.done && beyond(mine.get(t.subj), t);
     if (t.kind === 'lec' && !t.done && (next || open.has(t.subj) || loose.has(t.subj))) {
       if (behind(book, t)) continue;
-      units.push({ id: t.id, lec: t.lec || t.id, subj: next ? t.subj + NEXT : t.subj, n: t.n, o: t.o || 0, t: t.t, mins: t.mins, from: t.from, day: t.date, again: t.again });
+      units.push({ id: t.id, lec: t.lec || t.id, subj: next ? t.subj + NEXT : t.subj, n: t.n, o: t.o || 0, t: t.t, mins: t.mins, from: t.from, day: t.date, again: t.again, level: t.lv, said: t.lvOn });
       waiting.add(t.lec || t.id);
       if (next) after.set(t.subj, [after.get(t.subj) || today, t.from].sort()[1]);
     } else if (t.done) {
       if (t.doneOn === today) did[today] += t.mins;
       if (t.kind === 'lec' && !t.again && !behind(book, t)) {
         const key = t.lec || t.id; const old = learned.get(key);
-        learned.set(key, { lec: key, subj: t.subj, date: old && old.date > t.doneOn ? old.date : t.doneOn, mins: t.t || t.mins });
+        learned.set(key, { lec: key, subj: t.subj, date: old && old.date > t.doneOn ? old.date : t.doneOn, mins: t.t || t.mins, level: t.lv, said: t.lvOn });
       }
-      if (t.kind === 'rev') for (const r of t.refs || []) reviewed.add(`${r.lec}:${r.stage}`);
+      if (t.kind === 'rev') for (const r of t.refs || []) { if (r.stage < 2) reviewed.add(`${r.lec}:${r.stage}`); else gone.push([r, t.doneOn]); }
     } else if (t.kind === 'own' && t.date >= today) fixed[t.date] = (fixed[t.date] || 0) + t.mins;
   }
   for (const key of waiting) learned.delete(key);
+  // Those of a hard lecture count from the last time the student called it hard.
+  for (const [r, day] of gone) if (day > (learned.get(r.lec)?.said || '')) reviewed.add(`${r.lec}:${r.stage}`);
   const finished = new Set(tasksOf(book).filter((t) => t.kind === 'fin' && t.done && !behind(book, t)).map((t) => t.subj));
   for (const s of subjects) if (finished.has(s.id)) s.final = 0;
   for (const [id, last] of after) subjects.push({ id: id + NEXT, exam: add(last, 8), buffer: 0, final: 0, soft: true });
@@ -246,14 +250,16 @@ export function forecast(book, today, n = 7, minute = null) {
   return days;
 }
 
+// What the student says of a lecture: 1 hard, 2 so-so, 3 they have it down; 0 when they said nothing.
+export const LEVELS = ['', 'صعبة', 'نص نص', 'ضابطها'];
 // A subject's lectures in teaching order, for the exam it is heading to. `all` adds those behind it.
 export function lecturesOf(book, id, all = false) {
   const m = new Map();
   for (const t of tasksOf(book)) {
     if (t.subj !== id || t.kind !== 'lec' || t.again || (!all && behind(book, t))) continue;
     const key = t.lec || t.id;
-    const l = m.get(key) || { key, n: t.n, title: t.title, parts: [], done: true, from: null };
-    l.parts.push(t);
+    const l = m.get(key) || { key, n: t.n, title: t.title, parts: [], done: true, from: null, level: 0, said: '' };
+    l.parts.push(t); if (t.lv && t.lvOn >= l.said) { l.level = t.lv; l.said = t.lvOn; }
     if (!t.done) { l.done = false; l.from = t.from || l.from; }
     m.set(key, l);
   }
@@ -361,6 +367,7 @@ export function merge(a, b) {
 // ---- reading outside data safely ----------------------------------------------------------------
 const int = (v, lo, hi, d) => (Number.isFinite(+v) && v !== null && v !== '' ? Math.min(hi, Math.max(lo, Math.round(+v))) : d);
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+const levelIn = (r, t) => { const lv = int(r.lv, 0, 3, 0); return lv ? { lv, lvOn: valid(r.lvOn) ? r.lvOn : t.doneOn || t.date } : {}; };
 export function cleanRecord(kind, id, r) {
   if (!r || typeof r !== 'object') return null;
   const base = { id, u: int(r.u, 0, 9e15, 0), x: r.x ? 1 : 0 };
@@ -378,7 +385,7 @@ export function cleanRecord(kind, id, r) {
   if (kind === 'tasks') {
     if (!valid(r.date)) return null;
     const t = { ...base, kind: ['lec', 'rev', 'fin', 'own'].includes(r.kind) ? r.kind : 'own', subj: str(r.subj, 90), title: str(r.title, 180), date: r.date, mins: int(r.mins, 1, 600, 30), done: r.done ? int(r.done, 0, 9e15, 1) : 0, doneOn: valid(r.doneOn) ? r.doneOn : r.done ? r.date : null, note: str(r.note, 4000), at: r.at === null || r.at === undefined ? null : int(r.at, 0, 1439, null) };
-    if (t.kind === 'lec') Object.assign(t, { lec: str(r.lec, 90) || id, n: int(r.n, 0, 1e5, 0), o: int(r.o, 0, 6000, 0), t: r.t ? int(r.t, 1, 6000, null) : null, from: valid(r.from) ? r.from : null, ...(r.again ? { again: 1 } : {}) });
+    if (t.kind === 'lec') Object.assign(t, { lec: str(r.lec, 90) || id, n: int(r.n, 0, 1e5, 0), o: int(r.o, 0, 6000, 0), t: r.t ? int(r.t, 1, 6000, null) : null, from: valid(r.from) ? r.from : null, ...(r.again ? { again: 1 } : {}), ...levelIn(r, t) });
     if (t.kind === 'own' && /^[wd]./.test(r.rep || '')) t.rep = str(r.rep, 40); // one of a series: weekly or daily
     if (t.kind === 'own' && r.src) t.src = str(r.src, 90); // the lecture or task it goes back to
     if (t.kind === 'rev') t.refs = Array.isArray(r.refs) ? r.refs.slice(0, 60).filter((x) => x && typeof x.lec === 'string').map((x) => ({ lec: x.lec.slice(0, 90), stage: int(x.stage, 0, 9, 0) })) : [];
@@ -402,7 +409,7 @@ export function cleanPrefs(p) {
   const o = { ...PREFS };
   if (!p || typeof p !== 'object') return { ...o, cap: [...o.cap], off: [] };
   o.name = str(p.name, 30) || o.name;
-  for (const [k, lo, hi] of [['focus', 1, 180], ['short', 1, 60], ['long', 1, 60], ['goal', 5, 900], ['tree', 0, 20], ['split', 25, 240], ['buffer', 0, 5], ['final', 0, 300], ['dayStart', 0, 1439], ['dayEnd', 1, 1800], ['newDay', 0, 360], ['pause', 0, 60], ['absent', 5, 60], ['weeks', 1, 40], ['u', 0, 9e15]]) o[k] = int(p[k], lo, hi, o[k]);
+  for (const [k, lo, hi] of [['focus', 1, 180], ['short', 1, 60], ['long', 1, 60], ['goal', 5, 900], ['tree', 0, 20], ['split', 25, 240], ['buffer', 0, 5], ['final', 0, 300], ['dayStart', 0, 1439], ['dayEnd', 1, 1800], ['newDay', 0, 360], ['pause', 0, 60], ['absent', 5, 60], ['weeks', 1, 40], ['hush', 0, HUSH], ['u', 0, 9e15]]) o[k] = int(p[k], lo, hi, o[k]);
   for (const k of ['chime', 'autoBreak', 'spaced', 'times', 'ring', 'autoCatch', 'paper', 'motion']) if (typeof p[k] === 'boolean') o[k] = p[k];
   o.cap = Array.isArray(p.cap) && p.cap.length === 7 ? p.cap.map((c, i) => int(c, 0, 1200, PREFS.cap[i])) : [...PREFS.cap];
   o.off = Array.isArray(p.off) ? [...new Set(p.off.map((d) => int(d, 0, 6, 0)))].slice(0, 6) : [];

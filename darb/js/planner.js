@@ -15,6 +15,10 @@ export const CALM = 0.9; // up to here a day is fine; from here to 1 it is full;
 export const LIMIT = 1.05; // a few minutes over the day's time is not a crunch yet; more than this is
 const EASY = 0.75; // a schedule this light is not worth disturbing
 export const REVIEW_GAPS = [2, 7]; // days after a lecture when a short review pays most
+// What the student said of a lecture changes that. One that is hard (1) comes back sooner and once more, counted from the day they
+// said so; one they have down (3) comes back once. Each is the days after, and the number that review is known by.
+const USUAL = REVIEW_GAPS.map((gap, stage) => [gap, stage]); const HARD = [[1, 2], [3, 3], [7, 4]]; const ONCE = [USUAL[1]];
+const reviewsOf = (level) => (level === 1 ? HARD : level === 3 ? ONCE : USUAL);
 export const PACES = [1, 2, 4, 6, 99]; // one lecture every two days, one a day, two, three, and as many as a day holds
 export const PACE = 2;
 const EPS = 1e-9;
@@ -475,16 +479,18 @@ function layReviews(days, learned, subjects, unitsBySubject, doneReviews, today)
     const last = s.exam ? deadline(s, days, 0) : days.length - 1;
     if (last < 0) continue;
     const lastPart = new Map(); // a lecture is learned when its last sitting is
-    for (const l of learned.filter((x) => x.subj === s.id)) lastPart.set(l.lec, { lec: l.lec, day: num(l.date) - t0, mins: l.mins, open: false });
+    for (const l of learned.filter((x) => x.subj === s.id)) lastPart.set(l.lec, { lec: l.lec, day: num(l.date) - t0, mins: l.mins, level: l.level, said: l.said });
     for (const { u, j } of unitsBySubject.get(s.id) || []) {
       const old = lastPart.get(u.lec);
-      lastPart.set(u.lec, { lec: u.lec, day: Math.max(j, old ? old.day : -Infinity), mins: u.t || u.mins, open: true });
+      lastPart.set(u.lec, { lec: u.lec, day: Math.max(j, old ? old.day : -Infinity), mins: u.t || u.mins, level: u.level, said: u.said });
     }
-    for (const l of [...lastPart.values()].sort((a, b) => a.day - b.day)) {
-      REVIEW_GAPS.forEach((gap, stage) => {
+    // The hard ones choose their place first.
+    for (const l of [...lastPart.values()].sort((a, b) => (b.level === 1) - (a.level === 1) || a.day - b.day)) {
+      const start = l.level === 1 && l.said ? Math.max(l.day, num(l.said) - t0) : l.day;
+      reviewsOf(l.level).forEach(([gap, stage], nth) => {
         if (doneReviews.has(`${l.lec}:${stage}`)) return;
-        const due = l.day + gap;
-        if (due < -3 || due > last) { if (due > last && stage === 0) skipped++; return; }
+        const due = start + gap;
+        if (due < -3 || due > last) { if (due > last && !nth) skipped++; return; }
         const mins = Math.max(5, Math.min(15, Math.round((l.mins * 0.2) / 5) * 5));
         for (let j = Math.max(0, due); j <= Math.min(last, due + 3); j++) {
           const d = days[j];
@@ -497,7 +503,7 @@ function layReviews(days, learned, subjects, unitsBySubject, doneReviews, today)
           d.load += mins;
           return;
         }
-        if (stage === 0) skipped++;
+        if (!nth) skipped++;
       });
     }
   }
@@ -509,7 +515,7 @@ function layReviews(days, learned, subjects, unitsBySubject, doneReviews, today)
 //   free      [{id, rate, by}] subjects without an exam. They never change the plan of those that have one
 //   fixed     {date: minutes} that will not move        did    {date: minutes} already done
 //   left      minutes left today, or null
-//   learned   [{lec, subj, date, mins}] already studied reviewed  Set of 'lec:stage' already reviewed
+//   learned   [{lec, subj, date, mins, level, said}] already studied; reviewed  Set of 'lec:stage' already reviewed
 export function makePlan(input) {
   const prefs = { ...DEFAULTS, ...input.prefs };
   const subjects = input.subjects.filter((s) => s.exam > input.today); const free = input.free || [];

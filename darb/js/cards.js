@@ -5,6 +5,7 @@ import { Hoopoe } from './art.js';
 import { cardsCount, daysCount, duration } from './dates.js';
 import { gradeCard, live, subjectsOf } from './model.js';
 import { subjectOf } from './actions.js';
+import { dirOf } from './lecfiles.js';
 
 const waitWords = (ms) => { const m = Math.round(ms / 6e4); if (m < 60) return `بعد ${duration(m)}`; const h = Math.round(m / 60); if (h < 24) return `بعد ${duration(h * 60)}`; return `بعد ${daysCount(Math.round(h / 24))}`; };
 const GRADES = [['نسيت', 'x', 'crunch'], ['تردّدت', 'repeat', 'full'], ['أتقنت', 'check', 'calm']];
@@ -60,8 +61,8 @@ function Session({ ids, onEnd }) {
   const s = subjectOf(book, card.subj);
   return html`<section class="review" aria-label="مراجعة البطاقات"><h1 class="sr">مراجعة البطاقات</h1>
     <div class="review-top"><${Btn} kind="soft" icon="x" onClick=${onEnd}>أنهِ المراجعة</${Btn}><span>${done + 1} من ${total}</span></div>
-    <article class=${`flash t${s ? s.tone : 0}`} ref=${box} tabindex="-1">${s && html`<${Tag} s=${s} />`}<h2>${card.q}</h2>
-      ${shown ? html`<p class="answer">${card.a}</p>` : html`<p class="think">جاوبها في بالك أول.</p>`}
+    <article class=${`flash t${s ? s.tone : 0}`} ref=${box} tabindex="-1">${s && html`<${Tag} s=${s} />`}<h2 dir=${dirOf(card.q)}>${card.q}</h2>
+      ${shown ? html`<p class="answer" dir=${dirOf(card.a)}>${card.a}</p>` : html`<p class="think">جاوبها في بالك أول.</p>`}
       ${globalThis.speechSynthesis && html`<${Aloud} key=${`${card.id} ${shown}`} text=${shown ? card.a : card.q} />`}
     </article>
     ${shown ? html`<div class="grades">${GRADES.map(([name, ic, cls], g) => html`<button key=${g} type="button" class=${`grade ${cls}`} onClick=${() => grade(g)}><${Icon} name=${ic} /><b>${name}</b><small>${waitWords(gradeCard(card, g, Date.now(), s?.exam || '').due - Date.now())}</small></button>`)}</div>`
@@ -85,6 +86,6 @@ export function Cards() {
       ${due.length > 0 ? html`<${Btn} kind="go lg" icon="play" onClick=${() => setRun({ key: now, ids: due.slice(0, 60).map((c) => c.id) })}>راجعها</${Btn}>` : mine.length > 0 && html`<${Btn} kind="soft lg" onClick=${() => setRun({ key: now, ids: mine.slice(0, 20).map((c) => c.id) })}>راجع على أي حال</${Btn}>`}</section>
     <div class="card-tools"><div class="search"><${Icon} name="search" size=${18} /><input id="card-q" type="search" aria-label="ابحث في البطاقات" placeholder="ابحث في البطاقات" value=${q} onInput=${(e) => setQ(e.target.value)} /></div>
       ${used.length > 0 && html`<div class="chips" role="group" aria-label="المادة"><button type="button" class="chip" aria-pressed=${!subj} onClick=${() => setSubj('')}>الكل</button>${used.map((s) => html`<button key=${s.id} type="button" class="chip" aria-pressed=${subj === s.id} onClick=${() => setSubj(s.id)}>${s.name}</button>`)}</div>`}</div>
-    ${mine.length ? html`<ul class="card-list">${mine.slice(0, 200).map((c) => { const s = subjectOf(book, c.subj); return html`<li key=${c.id}><button type="button" onClick=${() => app.open('card', { id: c.id })}><strong>${c.q}</strong><span>${c.a}</span><small>${s && html`<${Tag} s=${s} />`}<span class="pips" aria-label=${`ثباتها ${Math.min(6, c.level)} من 6`}>${[0, 1, 2, 3, 4, 5].map((i) => html`<i class=${i < c.level ? 'on' : ''}></i>`)}</span><span>${c.due <= now ? 'مستحقة' : waitWords(c.due - now)}</span></small></button></li>`; })}</ul>${mine.length > 200 && html`<p class="muted">تظهر أول 200 بطاقة. ابحث لتصل للباقي.</p>`}`
+    ${mine.length ? html`<ul class="card-list">${mine.slice(0, 200).map((c) => { const s = subjectOf(book, c.subj); return html`<li key=${c.id}><button type="button" onClick=${() => app.open('card', { id: c.id })}><strong dir=${dirOf(c.q)}>${c.q}</strong><span dir=${dirOf(c.a)}>${c.a}</span><small>${s && html`<${Tag} s=${s} />`}<span class="pips" aria-label=${`ثباتها ${Math.min(6, c.level)} من 6`}>${[0, 1, 2, 3, 4, 5].map((i) => html`<i class=${i < c.level ? 'on' : ''}></i>`)}</span><span>${c.due <= now ? 'مستحقة' : waitWords(c.due - now)}</span></small></button></li>`; })}</ul>${mine.length > 200 && html`<p class="muted">تظهر أول 200 بطاقة. ابحث لتصل للباقي.</p>`}`
       : html`<p class="muted">ما لقيت بطاقة بهذا البحث.</p>`}`;
 }

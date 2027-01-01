@@ -6,6 +6,7 @@ import { cleanLink } from './widget.js';
 
 const KEY = 'darb:1';
 const LAST = 'darb:last';
+const SOME = ['again', 'lv', 'lvOn', 'rep', 'src', 'was', 'pos']; // what only some tasks have
 const SHARDS = 16; // documents per kind, so that none comes near the 256 KB a document may hold
 
 // The same words for the same thing: the account may give the parts of a record back in another order.
@@ -36,6 +37,7 @@ export function createStore({ now = Date.now, schedule = setTimeout, use = null 
   let wrote = false; // the account has taken at least one change from this page
   const dirty = new Map(); // document id -> Set of record ids, or true for prefs and timer
   const again = new Map(); // what was sent up a second time, and which version of it: once each, never in circles
+  const has = new Map(); // task id -> which of SOME the account's copy may have
   const subs = new Set();
   let undo = [];
   let busy = false;
@@ -118,19 +120,26 @@ export function createStore({ now = Date.now, schedule = setTimeout, use = null 
   }
 
   // ---- the account ----
+  const noted = (id, r) => { const now = SOME.filter((k) => r[k] !== undefined && r[k] !== null); if (now.length) has.set(id, new Set([...(has.get(id) || []), ...now])); };
+  // `update` merges field by field, so what a task no longer has is sent as null. Without that it would stay in the account.
+  const outgoing = (kind, id) => {
+    const r = book[kind][id]; if (kind !== 'tasks') return r;
+    const gone = [...(has.get(id) || [])].filter((k) => !(k in r)); noted(id, r);
+    return gone.length ? { ...r, ...Object.fromEntries(gone.map((k) => [k, null])) } : r;
+  };
   const payload = (doc) => {
     if (doc === 'prefs') return { prefs: book.prefs };
     if (doc === 'timer') return { timer: book.timer || { x: 1, u: 1 } };
     const kind = doc.split('-')[0];
     const items = {};
-    for (const [id, r] of Object.entries(book[kind])) if (shardOf(kind, id) === doc) items[id] = r;
+    for (const id of Object.keys(book[kind])) if (shardOf(kind, id) === doc) items[id] = outgoing(kind, id);
     return { items };
   };
   const patchFor = (doc, ids) => {
     if (ids === true) return payload(doc);
     const kind = doc.split('-')[0];
     const items = {};
-    for (const id of ids) if (book[kind][id]) items[id] = book[kind][id];
+    for (const id of ids) if (book[kind][id]) items[id] = outgoing(kind, id);
     return { items };
   };
 
@@ -203,7 +212,7 @@ export function createStore({ now = Date.now, schedule = setTimeout, use = null 
         if (!KINDS.includes(kind)) continue;
         for (const [id, r] of Object.entries(data.items || {})) {
           const ok = cleanRecord(kind, id, r);
-          if (ok) incoming[kind][id] = ok;
+          if (ok) { incoming[kind][id] = ok; if (kind === 'tasks') noted(id, r); }
         }
       }
     }
