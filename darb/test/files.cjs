@@ -11,7 +11,7 @@ const shim = () => {
   const err = (code) => Object.assign(new Error(code), { code }); const docs = new Map(); let next = () => {};
   const all = () => [...docs].map(([id, d]) => ({ id, exists: true, data: () => JSON.parse(d) })); const say = () => setTimeout(() => next({ metadata: { fromCache: false, hasPendingWrites: false }, docs: all() }), 5);
   const deep = (a, b) => { for (const [k, v] of Object.entries(b)) a[k] = v && typeof v === 'object' && a[k] && typeof a[k] === 'object' ? deep(a[k], v) : v; return a; };
-  const col = (p) => ({ path: p, doc: (id) => ({ async set(b) { docs.set(id, JSON.stringify(b)); say(); }, async update(b) { if (!docs.has(id)) throw err('invalid_argument'); docs.set(id, JSON.stringify(deep(JSON.parse(docs.get(id)), b))); say(); } }), onSnapshot(f) { next = f; say(); return () => {}; } });
+  const col = (p) => ({ path: p, doc: (id) => ({ async set(b) { docs.set(id, JSON.stringify(b)); say(); }, async update(b) { if (!docs.has(id)) throw err('invalid_argument'); docs.set(id, JSON.stringify(deep(JSON.parse(docs.get(id)), b))); say(); }, async delete() { docs.delete(id); say(); } }), onSnapshot(f) { next = f; say(); return () => {}; } });
   const b64 = (blob) => new Promise((r) => { const f = new FileReader(); f.onload = () => r(f.result.split(',')[1]); f.readAsDataURL(blob); });
   window.shelfSays = null; window.shelfWait = 60;
   const kinds = {

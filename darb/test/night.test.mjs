@@ -5,7 +5,7 @@ import { add, studyNow } from '../js/dates.js';
 import * as M from '../js/model.js';
 import * as A from '../js/actions.js';
 import { dayNow, newTimer, pause, sessionOf } from '../js/timer.js';
-import { clearExample, exampleChanges, hasExample } from '../js/example.js';
+import { clearExample, exampleChanges, hasExample, leftOver } from '../js/example.js';
 import { makePlan } from '../js/planner.js';
 
 const TODAY = '2026-12-26';
@@ -96,6 +96,18 @@ test('the example shows a working term and leaves nothing behind', () => {
   assert.ok(!hasExample(after));
   assert.deepEqual(M.tasksOf(after).map((t) => t.id), ['mine']);
   assert.equal(M.live(after.sessions).length + M.live(after.cards).length + M.subjectsOf(after).length, 0);
+});
+
+test('what stayed behind of an example that was cleared goes too, and nothing of one that was asked for again', () => {
+  let u = 1000; const put = (b, changes) => M.withChanges(b, changes.map(([k, r]) => [k, { ...r, u: ++u }])); const now = new Date(2026, 11, 26, 18, 0).getTime();
+  const mine = ['cards', M.cleanRecord('cards', 'mine', { id: 'mine', q: 'س', a: 'ج', subj: '' })]; const b = put(put(M.emptyBook(), exampleChanges(TODAY, now)), [mine]); assert.equal(leftOver(b).length, 0, 'it is there to be used');
+  const gone = clearExample(b); const all = put(b, gone); assert.equal(leftOver(all).length, 0);
+  for (const kind of ['tasks', 'sessions', 'cards']) { // the page was closed before these had arrived
+    const half = { ...all, [kind]: b[kind] }; const rest = leftOver(half); assert.equal(rest.length, M.live(b[kind]).filter((r) => r.id !== 'mine').length); assert.ok(rest.every(([k, r]) => k === kind && r.x));
+    const clean = M.withChanges(half, rest); assert.equal(leftOver(clean).length, 0); assert.deepEqual(M.live(clean.cards).map((c) => c.id), ['mine'], 'the student\'s own card stays');
+  }
+  const again = put(all, exampleChanges(TODAY, now)); assert.equal(leftOver(again).length, 0); assert.equal(leftOver({ ...again, subjects: all.subjects }).length, 0, 'not even where its subjects have not arrived yet');
+  assert.equal(leftOver(put(all, [['subjects', { ...b.subjects['demo:stat'] }]])).length, 0, 'the clearing was taken back');
 });
 
 test('the example is fine on every day of the week and at any hour', () => {

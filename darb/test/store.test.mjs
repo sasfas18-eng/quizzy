@@ -13,6 +13,7 @@ function server() {
     doc: (id) => ({
       async set(b) { guard(b); docs.set(id, clone(b)); send(); },
       async update(b) { guard(b); if (!docs.has(id)) throw Object.assign(new Error('missing'), { code: 'invalid_argument' }); deep(docs.get(id), b); send(); },
+      async delete() { guard({}); docs.delete(id); send(); },
     }),
     onSnapshot(f) { listeners.add(f); queueMicrotask(() => f(snap())); return () => listeners.delete(f); },
   };
@@ -227,4 +228,86 @@ test('the newest schedule wins when one is still on its way', async () => {
   const a = createStore({ use: slow, schedule: fast }); await a.connect(); await wait(10);
   a.leave(plan('2027-01-03', 'x')); await wait(5); a.leave(plan('2027-01-03', 'x', 'y')); await wait(5); open(); await wait(20);
   assert.deepEqual(left(s).items.map((x) => x.id), ['x', 'y']);
+});
+
+// ---- the student closes the page while a change is still on its way up ----
+// Every write takes a moment, and after `left` of them the page is gone: what it sends later never arrives, and no answer comes.
+function page(s, left = 1e9, lag = 1) {
+  const me = { left, most: 0, sent: [], fail: null }; let open = 0; const now = new Set();
+  me.use = async (n) => {
+    const real = await s.use(n); if (n !== 'db') return real; const col = real.collection('');
+    const send = async (id, f) => {
+      if (me.left-- <= 0) return new Promise(() => {});
+      assert.ok(!now.has(id), `two writes at once to ${id}`); now.add(id); me.most = Math.max(me.most, ++open); me.sent.push(id);
+      try { await wait(lag); if (me.fail) me.fail(id, open); return await f(); } finally { now.delete(id); open--; }
+    };
+    return { collection: () => ({ doc: (id) => ({ set: (b) => send(id, () => col.doc(id).set(b)), update: (b) => send(id, () => col.doc(id).update(b)), delete: () => send(id, () => col.doc(id).delete()) }), onSnapshot: (f) => col.onSnapshot((x) => { if (me.left > 0) f(x); }) }) };
+  };
+  return me;
+}
+const until = async (f, what, ms = 4000) => { const t = Date.now(); while (!f()) { assert.ok(Date.now() - t < ms, what); await wait(2); } };
+const device = async (me) => { const d = createStore({ use: me.use, schedule: fast }); await d.connect(); await until(() => d.status === 'synced', 'the page opens'); return d; };
+const calm = async (s) => { let n; do { n = s.state.writes; await wait(30); } while (n !== s.state.writes); };
+const plain = (b) => JSON.stringify([...['subjects', 'tasks', 'sessions', 'cards'].map((k) => Object.keys(b[k]).sort().map((id) => b[k][id])), b.prefs, b.timer]);
+const many = (o = {}, n = 60) => [['subjects', { id: 's', name: 'التشريح', ...o }], ...Array.from({ length: n }, (_, i) => task(`t${i}`, { subj: 's', ...o })), ...Array.from({ length: 9 }, (_, i) => ['cards', { id: `c${i}`, q: `س${i}`, a: 'ج', subj: 's', ...o }])];
+const kept = (s, kind) => Object.assign({}, ...[...s.docs].filter(([id]) => id === kind || id.startsWith(`${kind}-`)).map(([, d]) => d.items)); // in its own documents
+const parked = (s) => [...s.docs.keys()].filter((id) => id.startsWith('outbox-'));
+
+test('a page closed at any moment of a large change leaves all of it in the account', async () => {
+  await Promise.all([1, 2, 3, 5, 8, 13, 21, 26, 27, 28, 29, 40].map(async (left) => {
+    const s = server(); (await device(s)).apply(many()); await calm(s); assert.deepEqual(parked(s), [], 'nothing stays behind');
+    const me = page(s); const phone = await device(me); me.left = left;
+    phone.apply(many({ x: 1 }), { prefs: { goal: 90 } }); await until(() => me.left < 0 || phone.status === 'synced', 'closed or done'); await calm(s);
+    const next = await device(page(s)); // knows nothing of its own
+    assert.equal(plain(next.book), plain(phone.book), `closed after ${left} writes`);
+    assert.ok(Object.values(kept(s, 'tasks')).every((t) => t.x) && Object.values(kept(s, 'cards')).every((c) => c.x), 'what was cut off is finished, each record in its own document');
+    await calm(s); assert.deepEqual(parked(s), [], `and nothing stays behind (${left})`);
+  }));
+});
+
+test('what goes up side by side is never two writes on one document, and one at a time where the account says it is too much', async () => {
+  const s = server(); const me = page(s); const phone = await device(me);
+  phone.apply(many()); await wait(8); phone.apply(many({ title: 'ثاني' })); await calm(s); assert.equal(me.most, 4); assert.equal(phone.status, 'synced');
+  assert.ok(Object.values(kept(s, 'tasks')).every((t) => t.title === 'ثاني')); assert.deepEqual(parked(s), []);
+  me.fail = (_, open) => { if (open > 1) { me.most = 0; throw Object.assign(new Error('slow down'), { code: 'resource_exhausted' }); } };
+  phone.apply(many({ title: 'ثالث' })); await calm(s); await until(() => phone.status === 'synced', 'goes up all the same'); await calm(s);
+  assert.ok(Object.values(kept(s, 'tasks')).every((t) => t.title === 'ثالث')); assert.equal(me.most, 1); assert.deepEqual(parked(s), []);
+});
+
+test('a small change goes straight to its own document', async () => {
+  const s = server(); const me = page(s); const phone = await device(me); phone.apply([task('a'), task('b')], { prefs: { goal: 90 } }); await calm(s);
+  assert.deepEqual(me.sent.filter((id) => id.startsWith('outbox-')), []); assert.equal(me.sent.length, 3);
+});
+
+test('a term too large for one document is parked in a few, and is whole after the page is closed', async () => {
+  const s = server(); const real = s.use; s.state.max = 2e5; // what a document may hold here
+  const me = page(s); const phone = await device(me); const n = 1500; const notes = { note: 'ملاحظة '.repeat(12) };
+  phone.apply(many(notes, n)); await until(() => me.sent.filter((id) => !id.startsWith('outbox-')).length > 2, 'parked'); me.left = 0; await calm(s);
+  assert.ok(parked(s).length > 2, `${parked(s).length} documents`);
+  const next = await device({ use: real }); assert.equal(Object.keys(next.book.tasks).length, n); assert.equal(plain(next.book), plain(phone.book)); await calm(s); assert.deepEqual(parked(s), []);
+});
+
+test('closed again and again before it is done, it still arrives, and only the last one stays parked', async () => {
+  const s = server(); let me = page(s); let phone = await device(me); me.left = 3; phone.apply(many()); await until(() => me.left < 0, 'closed'); const all = plain(phone.book);
+  for (let i = 0; i < 4; i++) { me = page(s, 5); phone = createStore({ use: me.use, schedule: fast }); await phone.connect(); await until(() => me.left < 0, 'closed once more'); await calm(s); assert.equal(plain(phone.book), all); assert.ok(parked(s).length <= 2, `${parked(s).length} parked`); }
+  const last = await device(s); assert.equal(plain(last.book), all); await calm(s); assert.deepEqual(parked(s), []);
+});
+
+test('a second device sees a large change whole, takes nothing of it away, and its own changes stand', async () => {
+  const s = server(); const laptop = await device(s); const me = page(s, 1e9, 6); const phone = await device(me);
+  phone.apply(many()); await until(() => laptop.book.tasks.t59 && laptop.book.cards.c8 && laptop.book.subjects.s, 'all of it at once'); assert.ok(Object.keys(kept(s, 'tasks')).length < 60, 'though most of it is still on its way');
+  laptop.apply([task('t5', { subj: 's', done: 1 })]); me.left = 0; await wait(20); assert.ok(parked(s).length, 'the laptop leaves what is parked');
+  const tablet = await device(s); assert.ok(tablet.book.tasks.t5.done); assert.equal(Object.keys(tablet.book.tasks).length, 60); await calm(s);
+  assert.ok(kept(s, 'tasks').t5.done); assert.equal(Object.keys(kept(s, 'tasks')).length, 60); assert.deepEqual(parked(s), []); assert.equal(plain(laptop.book), plain(tablet.book));
+});
+
+test('what is parked and older than what the account has buries nothing', async () => {
+  const s = server(); const a = await device(s); a.apply(many()); await calm(s); const was = JSON.parse(JSON.stringify(a.book.tasks.t1));
+  a.apply([task('t1', { subj: 's', title: 'جديد' })]); await calm(s); s.docs.set('outbox-old', { items: { tasks: { t1: was }, junk: 5 }, prefs: 'x' });
+  const b = await device(s); assert.equal(b.book.tasks.t1.title, 'جديد'); await calm(s); assert.deepEqual(parked(s), []); assert.equal(kept(s, 'tasks').t1.title, 'جديد');
+});
+
+test('where the account takes no more documents, the change goes up without being parked', async () => {
+  const s = server(); const me = page(s); const phone = await device(me); me.fail = (id) => { if (id.startsWith('outbox-')) throw Object.assign(new Error('full'), { code: 'quota_exceeded' }); };
+  phone.apply(many()); await calm(s); assert.equal(phone.status, 'synced'); assert.equal(Object.keys(kept(s, 'tasks')).length, 60); assert.equal(me.sent.filter((id) => id.startsWith('outbox-')).length, 2, 'tried once, and taken away once');
 });

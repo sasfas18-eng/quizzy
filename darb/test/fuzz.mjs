@@ -61,7 +61,7 @@ for (let r = 0; r < runs; r++) {
       const got = A.rate(book, t, lv, today, minute);
       for (const [k, x] of got.changes) {
         const was = book.tasks[x.id]; if (k !== 'tasks' || (x.kind === 'rev' ? x.subj !== t.subj : !own.has(x.id))) note('a word on a lecture changed something else', `${where} ${words(x)}`);
-        if (own.has(x.id) && ['date', 'mins', 'done', 'doneOn', 'n', 'from', 'at'].some((f) => x[f] !== was[f])) note('a word on a lecture moved it', `${where} ${words([was, x])}`); if (was?.done && x.kind === 'rev') note('a finished review was changed by a word', `${where} ${words([was, x])}`);
+        if (own.has(x.id) && ['date', 'mins', 'done', 'doneOn', 'n', 'from', 'at'].some((f) => x[f] !== was[f])) note('a word on a lecture moved it', `${where} ${words([was, x])}`); if (was?.done && !was.x && x.kind === 'rev') note('a finished review was changed by a word', `${where} ${words([was, x])}`);
       }
       put(got.changes); const mine = (b) => M.tasksOf(b).filter((x) => x.kind === 'rev' && !x.done && x.subj === t.subj).map((x) => `${x.date} ${x.mins} ${words(x.refs)}`).sort().join('|');
       const again = A.rate(book, book.tasks[t.id], lv, today, minute); if (mine(again.book) !== mine(book)) note('the same word twice lays other reviews', `${where} ${mine(book)} became ${mine(again.book)}`); if (again.next !== got.next) note('the same word twice names another day', `${where} ${got.next} ${again.next}`);

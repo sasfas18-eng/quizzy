@@ -4,11 +4,11 @@ const {chromium}=require('playwright');
 const docs=new Map();let ver=0;const state={fail:null,max:0};const saved=[];const asked=[];
 const NOW=new Date(Date.now()+((7-new Date().getUTCDay())%7)*864e5).toISOString().slice(0,10)+'T16:10:00Z'; // a Sunday: the days of the week are not alike
 const deep=(a,b)=>{for(const [k,v] of Object.entries(b))a[k]=v&&typeof v==='object'&&!Array.isArray(v)&&a[k]&&typeof a[k]==='object'&&!Array.isArray(a[k])?deep(a[k],v):v;return a};
-const call=async(op,path,id,body)=>{ if(state.slow&&op!=='set'&&op!=='update')await new Promise(r=>setTimeout(r,state.slow)); if(op==='version')return ver; if(op==='all')return [...docs].filter(([k])=>k.startsWith(path+'/')).map(([k,v])=>[k.slice(path.length+1),v]);
+const call=async(op,path,id,body)=>{ if(state.slow&&(op==='version'||op==='all'))await new Promise(r=>setTimeout(r,state.slow)); if(op==='version')return ver; if(op==='all')return [...docs].filter(([k])=>k.startsWith(path+'/')).map(([k,v])=>[k.slice(path.length+1),v]);
   if(state.fail)return {error:state.fail}; const key=`${path}/${id}`; const data=JSON.parse(body); if(state.max&&body.length>state.max)return {error:'invalid_argument'};
-  if(op==='update'){if(!docs.has(key))return {error:'invalid_argument'};deep(docs.get(key),data)}else docs.set(key,data); ver++;return {ok:1}};
+  if(op==='delete')docs.delete(key);else if(op==='update'){if(!docs.has(key))return {error:'invalid_argument'};deep(docs.get(key),data)}else docs.set(key,data); ver++;return {ok:1}};
 const shim=()=>{ const err=(code)=>Object.assign(new Error(code),{code});
-  const col=(path)=>({path,doc:(id)=>({async set(b){const r=await window.__db('set',path,id,JSON.stringify(b));if(r.error)throw err(r.error)},async update(b){const r=await window.__db('update',path,id,JSON.stringify(b));if(r.error)throw err(r.error)}}),
+  const col=(path)=>({path,doc:(id)=>({async set(b){const r=await window.__db('set',path,id,JSON.stringify(b));if(r.error)throw err(r.error)},async update(b){const r=await window.__db('update',path,id,JSON.stringify(b));if(r.error)throw err(r.error)},async delete(){const r=await window.__db('delete',path,id,'{}');if(r.error)throw err(r.error)}}),
     onSnapshot(next){let last=-1;const tick=async()=>{const v=await window.__db('version');if(v!==last){last=v;const all=await window.__db('all',path);next({metadata:{fromCache:false,hasPendingWrites:false},docs:all.map(([id,d])=>({id,exists:true,data:()=>d}))})}};tick();const t=setInterval(tick,60);return ()=>clearInterval(t)}});
   const kinds={db:{collection:col},user:{id:async()=>'u_test'},downloads:{save:async({filename,data})=>{await window.__save(filename,data instanceof Blob?`blob ${data.type} ${data.size}`:String(data).slice(0,60));return {status:'saved'}}},
     sample:{limits:async()=>({images:{maxCount:4}}),json:async(input,o)=>window.__ask(String(input).slice(0,80),!!o?.images)}};

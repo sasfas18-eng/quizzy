@@ -1,0 +1,37 @@
+// The student closes the page while what they changed is still on its way to the account, where each document takes its time. The
+// next device knows nothing but what the account has. The real page code. Usage: node test/leave.cjs <url> <shots dir> [width] [height] [dark]
+const account = require('./account.cjs');
+const [,, url, out, W, H, dark] = process.argv;
+(async () => {
+  const { docs, state, ok, items, until, device, shut, fits, end, put } = await account({ url, out, W, H, dark, sunday: true });
+  const button = (p, name, exact = true) => p.getByRole('button', { name, exact }); const go = async (p, h, wait) => { await p.evaluate((x) => { location.hash = x; }, h); await p.waitForSelector(wait); };
+  const parked = () => [...docs.keys()].filter((id) => id.startsWith('outbox-')).length; const live = (kind) => (kind === 'subjects' ? Object.values(docs.get('subjects')?.items || {}) : items(kind)).filter((r) => !r.x); const saved = (p) => until(() => p.evaluate(() => document.querySelector('.sync').classList.contains('synced')), 15000);
+  const own = () => [...docs.keys()].filter((id) => /^(tasks|sessions|cards)-/.test(id)).length; const quiet = async () => { let n; do { n = state.writes; await new Promise((r) => setTimeout(r, 400)); } while (n !== state.writes); return n; };
+  const leaving = (p) => p.evaluate(() => { dispatchEvent(new PageTransitionEvent('pagehide')); }); const stations = async (p) => { await go(p, 'path', '.p-path'); return p.locator('.road-day').count(); };
+
+  // ---- the example, cleared, and the page closed a second later
+  let p = await device(); await button(p, 'شوف مثال').click(); await p.waitForSelector('.station'); ok(await saved(p) && live('tasks').length > 30 && live('cards').length === 6, 'the example is in the account', `${live('tasks').length}`); ok(!parked() && own() > 20, 'in many documents, and nothing is left parked', `${parked()} ${own()}`);
+  state.lag = 200; const was = state.writes; await button(p, 'امسحه وابدأ بموادي').click(); ok(await until(() => state.writes > was + 3, 4000), 'the clearing is on its way'); const open = live('tasks').length + live('cards').length + live('sessions').length; await shut(p, true);
+  ok(open > 10 && parked() === 1, 'the page is closed when most of it is still to come', `${open} ${parked()}`);
+  p = await device(); ok(await until(async () => await button(p, 'شوف مثال').count() === 1) && !(await p.locator('.station').count()) && !(await p.locator('.example').count()), 'the next device has no example', await p.locator('#main').innerText()); await go(p, 'cards', '.p-cards'); ok(!/الانحراف|أفوجادرو/.test(await p.locator('#main').innerText()) && !(await p.locator('.dot').count()), 'nor its cards'); await fits(p, 'v1-cleared');
+  ok(await until(() => !live('tasks').length && !live('cards').length && !live('sessions').length && !live('subjects').length, 15000) && await until(() => !parked(), 4000), 'and finishes the clearing', `${live('tasks').length} ${live('cards').length} ${parked()}`);
+
+  // ---- a subject of thirty lectures, and the page closed in the same second
+  await go(p, 'path', '.p-path'); await button(p, 'أضف مادة').first().click(); await p.waitForSelector('dialog[open]'); await button(p, 'مادة كاملة أو اختبار').click(); await p.locator('.draft .name-in').fill('الكيمياء'); await p.locator('.draft').getByRole('textbox', { name: 'عدد المحاضرات' }).fill('30'); await until(async () => await p.locator('.build-view .bar').count() > 5); await button(p, 'اعتمد الدرب').click(); await p.waitForSelector('.p-path .road'); const road = await p.locator('.road-day').count();
+  await leaving(p); await shut(p); await quiet(); ok(!live('tasks').length && parked() >= 1, 'nothing has reached its own place yet', `${live('tasks').length} ${parked()}`);
+  p = await device(); ok(await until(async () => await stations(p) === road), 'the next device has the whole road', `${await p.locator('.road-day').count()} of ${road}`); await fits(p, 'v2-road'); ok(await until(() => live('tasks').filter((t) => t.kind === 'lec').length === 30, 15000) && await until(() => !parked(), 4000), 'and every lecture gets to its place', `${live('tasks').length} ${parked()}`);
+
+  // ---- one more change while a large one is going up, and the page closed at once
+  await go(p, 'today', '.quick'); await quiet(); await button(p, 'الإعدادات').click(); await p.waitForSelector('dialog[open]'); await p.keyboard.press('Escape'); await p.waitForSelector('dialog[open]', { state: 'detached' });
+  await go(p, 'path', '.p-path'); await p.locator('.subject button').filter({ hasText: 'الكيمياء' }).click(); await p.waitForSelector('dialog[open]'); await button(p, 'عدّل المادة').click(); await p.locator('.draft .name-in').fill('الكيمياء العامة'); await p.locator('.draft').getByRole('textbox', { name: 'عدد المحاضرات' }).fill('34'); const n = state.writes; await button(p, 'احفظ ووزّع').click(); await p.waitForSelector('dialog[open] .draft', { state: 'detached' }); await p.keyboard.press('Escape'); await p.waitForSelector('dialog[open]', { state: 'detached' });
+  await until(() => state.writes > n + 1); await go(p, 'today', '.quick'); await p.locator('.quick input').fill('اتصل بالدكتور'); await p.locator('.quick input').press('Enter'); await leaving(p); await shut(p); await quiet();
+  p = await device(); ok(await until(async () => /اتصل بالدكتور/.test(await p.locator('#main').innerText())), 'the last change has arrived too', (await p.locator('#main').innerText()).slice(0, 300)); ok(await until(() => live('tasks').filter((t) => t.kind === 'lec').length === 34 && live('tasks').some((t) => t.title === 'اتصل بالدكتور') && live('subjects')[0]?.name === 'الكيمياء العامة', 15000) && await until(() => !parked(), 4000), 'with all of the one before it', `${live('tasks').length} ${parked()}`);
+  await quiet(); await shut(p); state.lag = 0;
+
+  // ---- what an earlier version of the page left behind: the example's subjects are gone, its cards are still there
+  for (const id of [...docs.keys()]) docs.delete(id); p = await device(); await button(p, 'شوف مثال').click(); await p.waitForSelector('.station'); await saved(p); const cards = JSON.parse(JSON.stringify([...docs].filter(([id]) => id.startsWith('cards-')))); await button(p, 'امسحه وابدأ بموادي').click(); await until(() => !live('cards').length); await quiet(); await shut(p); for (const [id, d] of cards) put(id, d); ok(live('cards').length === 6, 'six cards are back');
+  const before = await quiet(); p = await device(); await saved(p); await go(p, 'cards', '.p-cards'); ok(!/الانحراف|أفوجادرو/.test(await p.locator('#main').innerText()) && !(await p.locator('.dot').count()), 'the page does not show them', (await p.locator('#main').innerText()).slice(0, 200)); await fits(p, 'v3-no-cards'); ok(await quiet() === before, 'and opening it writes nothing', `${state.writes - before}`);
+  await go(p, 'today', '.quick'); await p.locator('.quick input').fill('ترتيب الملاحظات'); await p.locator('.quick input').press('Enter'); ok(await until(() => !live('cards').length && live('tasks').length === 1), 'they go with the next change', `${live('cards').length}`);
+  ok(await until(async () => await button(p, 'تراجع').count() > 0), 'which can be taken back'); await button(p, 'تراجع').first().click(); ok(await until(() => !live('tasks').length) && !live('cards').length, 'without bringing them back', `${live('cards').length}`);
+  await end();
+})().catch((e) => { console.log('STOPPED', e.message.slice(0, 900)); process.exit(1); });

@@ -46,3 +46,9 @@ export function exampleChanges(today, now) {
 export function clearExample(book) {
   return ['subjects', 'tasks', 'sessions', 'cards'].flatMap((k) => live(book[k]).filter((r) => isExample(r.id) || isExample(r.subj) || isExample(r.job)).map((r) => [k, { ...r, x: 1 }]));
 }
+// What stayed behind of an example that was cleared: the page was closed before all of that had reached the account. An example
+// that was asked for again is newer than the clearing, so nothing of it goes.
+export function leftOver(book) {
+  const cleared = Math.min(...SUBJECTS.map((s) => (book.subjects[s.id]?.x ? book.subjects[s.id].u || 0 : 0)));
+  return cleared ? clearExample(book).filter(([, r]) => (r.u || 0) < cleared) : [];
+}

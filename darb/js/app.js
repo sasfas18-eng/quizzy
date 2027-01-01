@@ -18,7 +18,7 @@ import { DIALOGS } from './dialogs.js';
 import { Reader } from './reader.js';
 import { send, useSending } from './shelf.js';
 import { apart, filesCount } from './lecfiles.js';
-import { clearExample, exampleChanges, hasExample } from './example.js';
+import { clearExample, exampleChanges, hasExample, leftOver } from './example.js';
 import { readyToSave, saveFile, saved } from './files.js';
 import { plainColours } from './colours.js';
 import { answerTo, askedBy, feedOf, ofWidget, timerOf } from './widget.js';
@@ -28,12 +28,13 @@ const ROUTES = [['today', 'اليوم', 'house', Today], ['path', 'الدرب', 
 const readRoute = () => { const h = location.hash.slice(1); return h === 'plans' ? 'path' : ROUTES.some((r) => r[0] === h) ? h : 'today'; };
 export const kept = { builder: null, card: null }; // what was being typed, kept if a dialog closes by accident
 
-// The book as it stands on this day: what was missed of a subject without an exam has moved on by itself. It is worked out
-// from what is kept, on every device alike, and written down only with the student's next change.
+// The book as it stands on this day: what was missed of a subject without an exam has moved on by itself, and nothing stays of
+// an example that was cleared. It is worked out from what is kept, on every device alike, and written down only with the
+// student's next change.
 const stand = { of: null, today: '', moved: [], book: null };
 function bookOn(today) {
   const { book } = store;
-  if (stand.of !== book || stand.today !== today) { const moved = slide(book, today); Object.assign(stand, { of: book, today, moved, book: moved.length ? withChanges(book, moved) : book }); }
+  if (stand.of !== book || stand.today !== today) { const left = leftOver(book); const moved = [...left, ...slide(withChanges(book, left), today)]; Object.assign(stand, { of: book, today, moved, book: moved.length ? withChanges(book, moved) : book }); }
   return stand;
 }
 
