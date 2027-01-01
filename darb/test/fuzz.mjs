@@ -1,10 +1,10 @@
 // node test/fuzz.mjs <seed> <runs>
 // A student who taps at random for weeks: after every tap the plan has to stay whole and the words have to stay sane.
 import * as A from '../js/actions.js';
+import * as K from '../js/classes.js';
 import * as M from '../js/model.js';
-import { add, diff } from '../js/dates.js';
+import { add, diff, dow } from '../js/dates.js';
 import { exampleChanges, clearExample } from '../js/example.js';
-import { prayerWalls } from '../js/prayers.js';
 import { LIMIT, PACES, capacityOf } from '../js/planner.js';
 const seed0 = +process.argv[2] || 1, runs = +process.argv[3] || 60;
 let s = 1; const rnd = () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -29,6 +29,22 @@ for (let r = 0; r < runs; r++) {
       // Its days are not over their time because of it, and no subject is twice on a day while a day before it has none and has room.
       const mine = new Set(made.filter((d) => d.how === 'week').map((d) => d.id || `s${d.key}`)); for (const d of M.forecast(book, today, diff(today, till.by) + 1)) { const l = M.tasksOn(book, d.date).filter((t) => !t.done && t.kind === 'lec' && mine.has(t.subj)); if (l.length > 1 && d.open && d.ratio > 1 + 1e-9 && !trail.some((x) => ['move', 'own', 'series', 'editSeries', 'ahead', 'tickAny'].includes(x))) note('a day of the week is over its time', `seed ${seed0} run ${r}: ${trail.slice(-6).join(' > ')} on ${today} ${d.date} ${d.mins}/${d.cap}`); }
     },
+    // «دوامي»: a timetable, its lectures laid on the week, and the absences.
+    classes: () => {
+      const rows = K.classRows(book).filter(() => rnd() < 0.7); for (let i = int(1, 3); i > 0; i--) { const from = int(420, 1260); rows.push({ ...K.blankClass(int(0, 7)), name: pick(['الأحياء', 'الفيزياء', 'اللغة', 'القانون', 'Math 101', 'معمل']), days: [0, 1, 2, 3, 4, 5, 6].filter(() => rnd() < 0.3), from, to: from + pick([50, 75, 100, 180]) }); }
+      const ok = rows.filter((x) => !K.classProblem(x)); const easy = K.lighter(ok, book.prefs); const prefs = easy && rnd() < 0.5 ? { cap: easy.cap } : null; if (easy && easy.cap.some((c, i) => c > book.prefs.cap[i])) note('a lighter day has more', words(easy));
+      const other = ok.some((x) => rnd() < 0.2) ? ok.map((x) => (rnd() < 0.3 ? { ...x, name: pick(['الأحياء', 'التشريح']) } : x)) : ok; put(A.replan(book, today, minute, { also: K.classChanges(book, other, clock), prefs }).changes, prefs); if (K.classChanges(book, K.classRows(book)).length) note('a saved timetable is not settled', words(K.classChanges(book, K.classRows(book)).slice(0, 2)));
+    },
+    spread: () => {
+      const by = rnd() < 0.7 ? A.nextEnd(book, today) : add(today, int(1, 16)); const due = K.lecturesDue(book, today, by); if (!due) return 'skip'; const mins = pick([30, 45, 60]); const rows = A.classRowsOf(book, A.weekRows(book), today, by).filter(A.isWritten); const sum = rows.reduce((m, x) => m + (x.froms || []).length, 0);
+      const where = `seed ${seed0} run ${r}: ${trail.slice(-6).join(' > ')} on ${today} until ${by}`; if (sum !== due) note('the rows do not hold what is due', `${where}: ${sum} of ${due}`); const before = M.tasksOf(book).filter((t) => t.kind === 'lec' && !t.done).reduce((m, t) => m + t.mins, 0);
+      const wrong = rows.map((x) => A.weekDraft(book, x, { by, mins }, today)).find((d) => A.draftProblem(d, today)); if (wrong) note('a row from the classes cannot be saved', `${where}: ${A.draftProblem(wrong, today)}`);
+      put(A.replan(book, today, minute, { also: rows.map((x) => A.weekDraft(book, x, { by, mins }, today)).flatMap((d) => A.draftChanges(book, d, today, clock)) }).changes);
+      const after = M.tasksOf(book).filter((t) => t.kind === 'lec' && !t.done).reduce((m, t) => m + t.mins, 0); if (after < before + due * mins) note('lectures of the classes are missing', `${where}: ${before} ${after} ${due}x${mins}`);
+      if (K.lecturesDue(book, today, by)) note('the classes ask for the same lectures again', `${where}: ${K.lecturesDue(book, today, by)} of ${due}: ${words(rows.map((x) => [x.name, x.froms]))} ${words(M.subjectsOf(book).filter((x) => K.classDays(book, x.name, today, by).length).map((x) => [x.name, x.by, x.exam, K.classDays(book, x.name, today, by), M.lecturesOf(book, x.id, true).map((l) => [l.parts[0].from, l.parts[0].date, l.done ? 1 : 0])]))}`);
+      for (const t of M.tasksOf(book)) if (t.kind === 'lec' && !t.done && t.from && t.date < t.from && t.date >= today && M.inFree(book, t)) note('a lecture stands before its class', `${where}: ${t.id} ${t.date} < ${t.from}`);
+    },
+    absent: () => { const l = K.courses(book); if (!l.length) return 'skip'; const c = pick(l); if (rnd() < 0.5) { const day = add(today, -int(0, 9)); const on = M.classesOf(book, dow(day)); if (!on.length) return 'skip'; put(K.toggleMissed(book, pick(on), day)); } else put(K.countMissed(c, rnd() < 0.7)); for (const o of K.courses(book)) if (o.count < 0 || o.left > o.most || Number.isNaN(o.left) || /undefined|NaN|-\d/.test(K.leftWords(o) + K.absentWords(o))) note('absences that cannot be', words(o)); },
     edit: () => { const l = M.subjectsOf(book); if (!l.length) return 'skip'; const x = pick(l); const d = A.draftOf(book, x, today); if (rnd() < 0.4) { d.how = 'exam'; d.exam = add(today, int(1, 60)); } else if (rnd() < 0.3) { d.how = 'free'; d.rate = pick(PACES); } else if (rnd() < 0.3) { d.how = 'week'; d.by = rnd() < 0.5 ? A.weekEnd(today) : add(today, int(1, 21)); } if (rnd() < 0.4) d.count = Math.max(1, d.count + int(-3, 4)); if (rnd() < 0.3) d.mins = pick([30, 45, 75]); if (A.draftProblem(d, today)) return 'skip'; put(A.replan(book, today, minute, { also: A.draftChanges(book, d, today, clock) }).changes); },
     drop: () => { const l = M.subjectsOf(book); if (l.length < 2) return 'skip'; const x = pick(l); put(A.replan(book, today, minute, { also: A.dropSubject(book, x.id) }).changes); },
     tick: () => {
@@ -55,7 +71,7 @@ for (let r = 0; r < runs; r++) {
     wait: () => { const n = int(1, 4); today = add(today, n); minute = int(300, 1600); },
     later: () => { minute = Math.min(1679, minute + int(10, 300)); },
   };
-  const names = ['subject', 'week', 'week', 'week', 'edit', 'edit', 'drop', 'tick', 'tick', 'tick', 'tick', 'tickAny', 'lecture', 'lecture', 'known', 'names', 'dropTask', 'own', 'series', 'editSeries', 'rest', 'rest', 'catchUp', 'catchUp', 'ahead', 'move', 'days', 'rescue', 'example', 'clear', 'undo', 'wait', 'wait', 'wait', 'later'];
+  const names = ['classes', 'spread', 'spread', 'absent', 'subject', 'week', 'week', 'week', 'edit', 'edit', 'drop', 'tick', 'tick', 'tick', 'tick', 'tickAny', 'lecture', 'lecture', 'known', 'names', 'dropTask', 'own', 'series', 'editSeries', 'rest', 'rest', 'catchUp', 'catchUp', 'ahead', 'move', 'days', 'rescue', 'example', 'clear', 'undo', 'wait', 'wait', 'wait', 'later'];
   try {
     for (let i = 0; i < 40; i++) {
       const what = i === 0 ? (r % 2 ? 'week' : 'subject') : pick(names); trail.push(what); if (acts[what]() === 'skip') { trail.pop(); continue; } steps++;
@@ -83,7 +99,7 @@ for (let r = 0; r < runs; r++) {
       // «ما بقي يوم متاح» is said only where the student takes no work on any day that is left.
       if (n.id === 'lost') { const s0 = o.next.plan.unplaced.map((u) => [u, A.subjectOf(book, u.subj)]).find(([, x]) => x && x.exam > today); const prefs = M.plannerPrefs(book); for (let d = [today, s0[0].from || today].sort()[1]; d < s0[1].exam; d = add(d, 1)) if (capacityOf(d, prefs) > 0) { note('a day is left, and the page says there is none', `${where} at ${minute}: ${d} for ${words(s0[0])} exam ${s0[1].exam}`); break; } }
       for (const d of o.week) if (!(d.mins >= 0) || Number.isNaN(d.ratio)) note('a day without a number', `${where} ${words(d)}`);
-      const day = M.tasksOn(book, today).filter((t) => !t.done); const line = A.timeline(day, book.prefs, minute, prayerWalls(book.prefs.city, today)); const at = line.filter((x) => x.at !== null && x.at !== undefined).sort((a, b) => a.at - b.at);
+      const day = M.tasksOn(book, today).filter((t) => !t.done); const line = A.timeline(day, book.prefs, minute, A.wallsOn(book, today)); for (const x of line) if (x.at !== null && x.at !== undefined && x.t.at === null) for (const c of M.classesOf(book, dow(today))) if (x.at < c.to && c.from < x.at + x.t.mins) note('a station stands on a class', `${where}: ${x.at}+${x.t.mins} on ${c.from}-${c.to}`); const at = line.filter((x) => x.at !== null && x.at !== undefined).sort((a, b) => a.at - b.at);
       for (let j = 1; j < at.length; j++) if (at[j].at < at[j - 1].at + at[j - 1].t.mins && at[j].t.at === null && at[j - 1].t.at === null) note('two stations at one time', `${where} ${at[j - 1].at}+${at[j - 1].t.mins} then ${at[j].at}`);
       if (i % 5 === 0) { const txt = A.planText(book, today, 7); if (/undefined|NaN|null/.test(txt)) note('odd words in the copied plan', `${where}: ${txt.slice(0, 300)}`); const cal = A.calendarFile(book, today, book.prefs.times, new Date(`${today}T08:00:00`)); const c = typeof cal === 'string' ? cal : cal?.text || ''; if (/undefined|NaN/.test(c)) note('odd words in the calendar', where); if ((c.match(/BEGIN:VEVENT/g) || []).length !== (c.match(/END:VEVENT/g) || []).length) note('a calendar event left open', where); const again = M.cleanBook(JSON.parse(JSON.stringify(book))); if (words(M.subjectsOf(again).map((x) => x.id)) !== words(M.subjectsOf(book).map((x) => x.id)) || M.tasksOf(again).length !== M.tasksOf(book).length) note('a backup loses something', where); }
     }

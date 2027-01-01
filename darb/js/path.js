@@ -102,7 +102,7 @@ export function Path() {
   };
   const Row = ({ s, p }, words, act) => html`<li key=${s.id}><button type="button" onClick=${act}><${Tag} s=${s} /><span>${words}</span>${p.total > 0 && html`<span>${p.done} من ${lectures(p.total)}</span>`}</button></li>`;
   return html`<div class="page-head"><div><h1>الدرب</h1><p>${where}${said ? html`، <b class="good">${said}</b>` : ''}</p></div>
-      <div class="acts"><${Btn} kind="pri" icon="plus" onClick=${() => app.open('builder')}>أضف مادة</${Btn}><${Btn} kind="soft" icon="sliders-horizontal" onClick=${() => app.open('days')}>أيامي وطاقتي</${Btn}><${Btn} kind="soft" icon="refresh-cw" onClick=${() => app.open('preview')}>أعد التوزيع</${Btn}><${Btn} kind="soft" icon="copy" onClick=${() => app.open('copy')}>انسخ الجدول</${Btn}></div></div>
+      <div class="acts"><${Btn} kind="pri" icon="plus" onClick=${() => app.open('builder')}>أضف مادة</${Btn}><${Btn} kind="soft" icon="sliders-horizontal" onClick=${() => app.open('days')}>أيامي وطاقتي</${Btn}><${Btn} kind="soft" icon="calendar-days" onClick=${() => app.open('classes')}>دوامي</${Btn}><${Btn} kind="soft" icon="refresh-cw" onClick=${() => app.open('preview')}>أعد التوزيع</${Btn}><${Btn} kind="soft" icon="copy" onClick=${() => app.open('copy')}>انسخ الجدول</${Btn}></div></div>
     ${ahead.length + free.length > 0 && html`<ul class="subjects">${[...ahead, ...free].map(card)}</ul>`}
     <section class="crowd" aria-labelledby="crowd-h"><div class="sec-head"><div><h2 id="crowd-h">زحمة أيامك</h2><p>الرقم عدد المحاضرات، ${days[0]?.mins > days[0]?.todo ? 'والأخضر خلّصته، ' : ''}والخط المنقّط طاقتك: ${capWords(book.prefs)}</p></div></div>
       <${LoadBars} days=${days.slice(0, end)} today=${today} picked=${picked} pick=${goTo} /></section>

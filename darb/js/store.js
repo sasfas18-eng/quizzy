@@ -16,7 +16,7 @@ const write = (k, v) => { try { localStorage.setItem(k, v); return true; } catch
 
 // Every record always lives in the same document, whichever device writes it.
 export function shardOf(kind, id) {
-  if (kind === 'subjects' || kind === 'skips') return kind;
+  if (kind === 'subjects' || kind === 'skips' || kind === 'classes') return kind;
   let h = 0;
   for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
   return `${kind}-${h % SHARDS}`;

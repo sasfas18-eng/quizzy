@@ -4,8 +4,9 @@ import { Btn, Empty, Icon, IconBtn, STATE_WORD, Segment, Tag, Woven, useApp, use
 import { Crest, Gate, Khuzama, Mark, Oasis, Perched, TREES, Tree } from './art.js';
 import { SLEEP, WALK, calmMotion, reward, skip, useLife } from './motion.js';
 import { add, dayMonth, dayName, daysCount, diff, duration, hijri, hourWords, longDate, relDay, stationsCount, to } from './dates.js';
-import { prayerWalls, prayers } from './prayers.js';
-import { nextAhead, parseTitles, partOf, state, subjectOf, timeline, titleOf } from './actions.js';
+import { prayers } from './prayers.js';
+import { ClassStrip } from './timetable.js';
+import { nextAhead, parseTitles, partOf, state, subjectOf, timeline, titleOf, wallsOn } from './actions.js';
 import { filesFor, live, subjectsOf, taskId, tasksOf, tasksOn } from './model.js';
 import { MODES, isOn, leftOf, minutesOn, running, spentOn } from './timer.js';
 import { SOUNDS } from './audio.js';
@@ -53,7 +54,7 @@ export function DayStations({ date, head = true }) {
   const open = tasks.filter((t) => !t.done); const done = tasks.filter((t) => t.done);
   const info = look.all[diff(today, date)] || null;
   const exams = subjectsOf(book).filter((s) => s.exam === date);
-  const times = book.prefs.times && date >= today ? new Map(timeline(open, book.prefs, date === today ? Math.ceil(app.minute / 5) * 5 : null, prayerWalls(book.prefs.city, date)).map((x) => [x.t.id, x.at])) : null;
+  const times = book.prefs.times && date >= today ? new Map(timeline(open, book.prefs, date === today ? Math.ceil(app.minute / 5) * 5 : null, wallsOn(book, date)).map((x) => [x.t.id, x.at])) : null;
   if (times) open.sort((a, b) => (times.get(a.id) ?? 9999) - (times.get(b.id) ?? 9999));
   // With times shown, the prayers stand between the stations they part.
   const timed = times ? open.filter((t) => times.get(t.id) !== null && times.get(t.id) !== undefined) : [];
@@ -66,7 +67,7 @@ export function DayStations({ date, head = true }) {
     ${head && html`<div class="sec-head"><div><h2 id="day-h">${date === today ? 'محطات اليوم' : `محطات ${relDay(date, today)}`}</h2>
         <p>${tasks.length ? html`${done.length ? `خلصت ${done.length} من ${tasks.length}، ${duration(got)} من ${duration(total)}` : `${stationsCount(tasks.length)}، ${duration(total)}`}${info && info.mins && open.length ? html` <span class=${`state ${state(info.ratio)}`}>${STATE_WORD[state(info.ratio)]}</span>` : ''}` : date === today ? longDate(date) : dayMonth(date)}</p></div>
       <div class="sec-acts"><${IconBtn} icon="clock" label=${book.prefs.times ? 'أخفِ الأوقات' : 'أظهر وقت كل محطة'} aria-pressed=${book.prefs.times} onClick=${() => app.run([], { prefs: { times: !book.prefs.times } })} /><${Btn} kind="soft add" icon="plus" aria-label="أضف مهمة" onClick=${() => app.open('task', { date })}>أضف مهمة</${Btn}></div></div>
-      ${tasks.length > 0 && html`<${Woven} value=${got} max=${total} label="إنجاز اليوم" />`}`}
+      ${tasks.length > 0 && html`<${Woven} value=${got} max=${total} label="إنجاز اليوم" />`}<${ClassStrip} date=${date} />`}
     ${late.length > 0 && html`<div class=${`late ${missed ? '' : 'own'}`}><div class="late-head"><h3>${missed ? 'فاتتك من قبل' : 'باقية من قبل'}</h3><${Btn} kind="soft" icon=${missed ? 'split' : 'calendar-days'} onClick=${app.catchUp}>${missed ? 'وزّعها على أيامي' : 'انقلها لليوم'}</${Btn}></div>
       <p>إذا خلصت شيئًا منها ونسيت تأشّره، أشّره الآن${missed ? ' قبل التوزيع' : ''}.</p>
       <ul class="stations">${late.slice(0, 12).map((t) => html`<${Station} key=${t.id} t=${t} late />`)}</ul>${late.length > 12 && html`<p>و${late.length - 12} غيرها.</p>`}</div>`}

@@ -4,17 +4,17 @@ import { add, diff, dow, iso, num, valid, minuteOfDay } from './dates.js';
 import { makePlan, capacityOf, DEFAULTS, PACE, PACES } from './planner.js';
 import { CITIES } from './prayers.js';
 
-export const KINDS = ['subjects', 'tasks', 'sessions', 'cards', 'skips', 'files'];
+export const KINDS = ['subjects', 'tasks', 'sessions', 'cards', 'skips', 'files', 'classes', 'missed'];
 export const TONES = 8;
 export const PREFS = {
   name: 'سعد', focus: 25, short: 5, long: 15, goal: 120, tree: 0, chime: true, autoBreak: false,
   cap: [...DEFAULTS.cap], off: [], examDay: 0.5, pace: 'light', split: 90, spaced: true,
   buffer: 1, final: 60, dayStart: 17 * 60, dayEnd: 23 * 60 + 30, pause: 10, times: false, ring: true,
-  mode: 'auto', scene: 'lake', autoCatch: false, newDay: 240, city: '', paper: false, motion: true, u: 0,
+  mode: 'auto', scene: 'lake', autoCatch: false, newDay: 240, city: '', paper: false, motion: true, absent: 25, weeks: 15, u: 0,
 };
 export const emptyBook = () => ({
   v: 1, prefs: { ...PREFS, cap: [...PREFS.cap], off: [] }, timer: null,
-  subjects: {}, tasks: {}, sessions: {}, cards: {}, skips: {}, files: {},
+  subjects: {}, tasks: {}, sessions: {}, cards: {}, skips: {}, files: {}, classes: {}, missed: {},
 });
 export const uid = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID().slice(0, 13) : Math.random().toString(36).slice(2, 12) + Date.now().toString(36));
 // A task of the student: the ids sort by time, so the tasks of a day stand as they were added.
@@ -27,6 +27,9 @@ export function live(map) {
   if (!list) { list = Object.values(map).filter((r) => !r.x); cacheOf.set(map, list); }
   return list;
 }
+// Two ways of writing one name.
+const plainName = (s) => clean(s, 80).toLowerCase().replace(/[\u064b-\u0652\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+export const sameName = (a, b) => !!plainName(a) && plainName(a) === plainName(b);
 export const byExam = (a, b) => (a.exam || '9').localeCompare(b.exam || '9') || a.name.localeCompare(b.name, 'ar');
 export const tasksOf = (book) => live(book.tasks);
 export const subjectsOf = (book) => live(book.subjects).filter((s) => !s.gone).sort(byExam);
@@ -75,9 +78,23 @@ export function lostFiles(book) {
   return live(book.files).filter((f) => !keys.has(f.of));
 }
 
+// ---- the student's classes -------------------------------------------------------------------------
+// «دوامي»: the same hours every week. Those of one weekday, in order.
+export const classesOf = (book, d) => live(book.classes).filter((c) => c.days.includes(d)).sort((a, b) => a.from - b.from || a.to - b.to || a.name.localeCompare(b.name, 'ar'));
+// The minutes between `a` and `b` that classes take; two at once count once.
+export function inClass(list, a, b) {
+  let m = 0; let at = a;
+  for (const c of [...list].sort((x, y) => x.from - y.from)) { const from = Math.max(c.from, at); const to = Math.min(c.to, b); if (to > from) { m += to - from; at = to; } }
+  return m;
+}
+// What is left of a day at this minute, before the student sleeps.
+export const leftOn = (book, date, minute) => Math.max(0, book.prefs.dayEnd - minute - inClass(classesOf(book, dow(date)), minute, book.prefs.dayEnd));
+// No weekday has more time for study than its classes leave between the hours the student studies.
+const capsOf = (book) => { const p = book.prefs; return live(book.classes).length ? p.cap.map((c, d) => Math.max(0, Math.min(c, p.dayEnd - p.dayStart - inClass(classesOf(book, d), p.dayStart, p.dayEnd)))) : p.cap; };
+
 export function plannerPrefs(book) {
   const p = book.prefs;
-  return { cap: p.cap, off: p.off, except: skipsOf(book), examDay: p.examDay, pace: p.pace, split: p.split, spaced: p.spaced };
+  return { cap: capsOf(book), off: p.off, except: skipsOf(book), examDay: p.examDay, pace: p.pace, split: p.split, spaced: p.spaced };
 }
 
 // A subject has one exam after another. What was finished, or left, by its last exam is behind the student.
@@ -135,7 +152,7 @@ export function plannerInput(book, today, minute = minuteOfDay()) {
   for (const [id, last] of after) subjects.push({ id: id + NEXT, exam: add(last, 8), buffer: 0, final: 0, soft: true });
   return {
     today, subjects, free, units, fixed, did, learned: [...learned.values()], reviewed,
-    left: Math.max(0, p.dayEnd - minute), prefs: plannerPrefs(book),
+    left: leftOn(book, today, minute), prefs: plannerPrefs(book),
   };
 }
 
@@ -225,7 +242,7 @@ export function forecast(book, today, n = 7, minute = null) {
     if (t.kind === 'lec') { todo[i].add(t.lec || t.id); d.todoLecMins += t.mins; }
   }
   days.forEach((d, i) => { const room = d.cap || REST_ROOM; d.lecs = lecs[i].size; d.todoLecs = todo[i].size; d.ratio = d.todo / room; d.full = d.mins / room; });
-  if (minute !== null && days.length) days[0].leftNow = Math.max(0, book.prefs.dayEnd - minute);
+  if (minute !== null && days.length) days[0].leftNow = leftOn(book, today, minute);
   return days;
 }
 
@@ -348,6 +365,13 @@ export function cleanRecord(kind, id, r) {
   if (!r || typeof r !== 'object') return null;
   const base = { id, u: int(r.u, 0, 9e15, 0), x: r.x ? 1 : 0 };
   if (kind === 'skips') return valid(id) ? base : null;
+  if (kind === 'classes') {
+    const days = [...new Set((Array.isArray(r.days) ? r.days : []).filter((d) => Number.isInteger(d) && d >= 0 && d < 7))].sort(); const from = int(r.from, 0, 1439, 480);
+    if (!r.x && (!days.length || !str(r.name, 80).trim())) return null;
+    return { ...base, name: str(r.name, 80), tone: int(r.tone, 0, TONES - 1, 0), days, from, to: Math.max(from + 5, int(r.to, 5, 1440, from + 60)), place: str(r.place, 60), made: int(r.made, 0, 9e15, 0) };
+  }
+  // A class the student was not at; or, without a day, `n` of a course from before they began to count here.
+  if (kind === 'missed') return !r.x && !str(r.name, 80).trim() ? null : { ...base, name: str(r.name, 80), date: valid(r.date) ? r.date : '', mins: int(r.mins, 5, 1440, 60), n: int(r.n, 0, 200, 1) };
   if (kind === 'subjects') {
     return { ...base, name: str(r.name, 80) || 'مادة', tone: int(r.tone, 0, TONES - 1, 0), exam: valid(r.exam) ? r.exam : '', examAt: r.examAt === null || r.examAt === undefined ? null : int(r.examAt, 0, 1439, null), kindOf: str(r.kindOf, 30), buffer: r.buffer === undefined || r.buffer === null ? null : int(r.buffer, 0, 5, 1), final: r.final === undefined || r.final === null ? null : int(r.final, 0, 300, 60), gone: r.gone ? 1 : 0, since: valid(r.since) ? r.since : '', setAt: int(r.setAt, 0, 9e15, 0), rate: PACES.includes(+r.rate) ? +r.rate : PACE, by: valid(r.by) ? r.by : '', made: int(r.made, 0, 9e15, 0) };
   }
@@ -378,7 +402,7 @@ export function cleanPrefs(p) {
   const o = { ...PREFS };
   if (!p || typeof p !== 'object') return { ...o, cap: [...o.cap], off: [] };
   o.name = str(p.name, 30) || o.name;
-  for (const [k, lo, hi] of [['focus', 1, 180], ['short', 1, 60], ['long', 1, 60], ['goal', 5, 900], ['tree', 0, 20], ['split', 25, 240], ['buffer', 0, 5], ['final', 0, 300], ['dayStart', 0, 1439], ['dayEnd', 1, 1800], ['newDay', 0, 360], ['pause', 0, 60], ['u', 0, 9e15]]) o[k] = int(p[k], lo, hi, o[k]);
+  for (const [k, lo, hi] of [['focus', 1, 180], ['short', 1, 60], ['long', 1, 60], ['goal', 5, 900], ['tree', 0, 20], ['split', 25, 240], ['buffer', 0, 5], ['final', 0, 300], ['dayStart', 0, 1439], ['dayEnd', 1, 1800], ['newDay', 0, 360], ['pause', 0, 60], ['absent', 5, 60], ['weeks', 1, 40], ['u', 0, 9e15]]) o[k] = int(p[k], lo, hi, o[k]);
   for (const k of ['chime', 'autoBreak', 'spaced', 'times', 'ring', 'autoCatch', 'paper', 'motion']) if (typeof p[k] === 'boolean') o[k] = p[k];
   o.cap = Array.isArray(p.cap) && p.cap.length === 7 ? p.cap.map((c, i) => int(c, 0, 1200, PREFS.cap[i])) : [...PREFS.cap];
   o.off = Array.isArray(p.off) ? [...new Set(p.off.map((d) => int(d, 0, 6, 0)))].slice(0, 6) : [];

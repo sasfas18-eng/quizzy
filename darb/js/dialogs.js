@@ -17,10 +17,10 @@ import { MOST, filesCount, nameFiles, sift, typeOf } from './lecfiles.js';
 import { shelf, toss } from './shelf.js';
 import { sessionFrom } from './widget.js';
 import { sentence } from './say.js';
+import { aiTrouble, useEye } from './eye.js';
+import { Classes } from './timetable.js';
+import { lecturesDue } from './classes.js';
 
-// What to tell the student when Claude could not answer.
-const aiTrouble = (e) => (['not_granted', 'sampling_disabled', 'not_declared', 'capability_disabled', 'capability_removed', 'images_unavailable'].includes(e?.code) ? 'Claude غير متاح في هذه الصفحة. اكتبها بنفسك.'
-  : e?.code === 'rate_limited' ? 'وصلت حد الاستخدام الآن. جرّب بعد شوي.' : e?.code === 'image_rejected' ? 'ما قدرت أفتح هذه الصورة. جرّب صورة ثانية.' : 'ما ضبطت هذه المرة. جرّب مرة ثانية، أو اكتبها بنفسك.');
 const pagesShot = (n) => count(n, 'صفحة مصوّرة وحدة', 'صفحتين مصوّرتين', 'صفحات مصوّرة', 'صفحة مصوّرة');
 const subjectsCount = (n) => count(n, 'مادة', 'مادتين', 'مواد', 'مادة');
 const timesCount = (n) => count(n, 'مرة وحدة', 'مرتين', 'مرات', 'مرة');
@@ -33,13 +33,6 @@ function Verdict({ res, before, today, extra }) {
   return html`<div class=${`verdict ${lost ? 'crunch' : st}`} role="status"><b>${lost ? 'ما فيه مكان' : STATE_WORD[st]}</b><div>
     <p>${lost ? `${lectures(lost)} ما لقيت لها يومًا قبل الاختبار.` : top ? `أثقل يوم ${relDay(top.date, today)}: ${top.todoLecs ? `${lectures(top.todoLecs)}${A.others(top)}، ` : ''}${duration(top.todo)}.` : 'ما فيه شي يتوزع.'}${before && top && before.todo !== top.todo ? ` كان ${duration(before.todo)}.` : ''}</p>
     ${names.length > 0 && html`<p>شلت يوم المراجعة الفاضي قبل ${names.join(' و')} عشان يخف الضغط.</p>`}${extra}</div></div>`;
-}
-
-// Claude, where the page may ask it to read a photo.
-function useEye(wanted = true) {
-  const [eye, setEye] = useState(null);
-  useEffect(() => { let on = true; if (wanted) helper().then(async (h) => { const l = h && (await h.limits().catch(() => null)); if (on && l?.images) setEye(() => h); }); return () => { on = false; }; }, []);
-  return eye;
 }
 
 // ---- add or change subjects ----------------------------------------------------------------------
@@ -140,14 +133,17 @@ function WeekPlan({ book, today, until }) {
   })}</ol>`;
 }
 
-function Builder({ edit = null }) {
+function Builder({ edit = null, fill = false }) {
   const app = useApp(); const { book, today, minute, kept } = app; const tone = A.freshTone(book);
   const old = edit ? book.subjects[edit] : null; const was = old ? null : kept.builder;
   // Two forms of the same drafts: a few lectures of several subjects for this week, or whole subjects, with an exam or without.
-  const [mode, setMode] = useState(() => (old ? 'whole' : was?.mode || (A.plansWeeks(book) ? 'week' : 'whole'))); const week = mode === 'week';
+  const [mode, setMode] = useState(() => (old ? 'whole' : was?.mode || (fill || A.plansWeeks(book) ? 'week' : 'whole'))); const week = mode === 'week';
   const [drafts, setDrafts] = useState(() => (old ? [A.draftOf(book, old, today)] : week ? A.weekRows(book, was?.drafts) : was?.drafts || [A.blankDraft(tone)]));
   const [till, setTill] = useState(() => ({ by: was?.till?.by > today ? was.till.by : A.nextEnd(book, today), mins: was?.till?.mins || A.usualMins(book) }));
   const rest = useRef(was?.rest || []); // the rows of subjects the student has, while the other form is open
+  const given = week ? lecturesDue(book, today, till.by) : 0; // the lectures of the student's classes that are not in the book
+  const fillIn = () => setDrafts((l) => A.classRowsOf(book, l, today, till.by));
+  const setBy = (by) => { setTill({ ...till, by }); setDrafts((l) => A.classRowsOf(book, l, today, by, true)); };
   const [line, setLine] = useState(was?.line || ''); const heard = useRef(was?.heard || { subjects: [] });
   const here = useRef(); here.current = { mode, drafts }; // a photo is read for a while, and the student goes on typing
   const [prefs, setPrefs] = useState(null); const [tried, setTried] = useState(false);
@@ -159,13 +155,14 @@ function Builder({ edit = null }) {
     if (to === mode) return;
     const typed = drafts.filter((d) => !d.id && (d.name.trim() || d.titles.trim())); if (week) rest.current = drafts.filter((d) => d.id);
     setDrafts(to === 'week' ? A.weekRows(book, [...rest.current, ...typed.map((d) => ({ ...d, how: 'week', count: d.touched || d.titles ? d.count : A.WEEK_COUNT }))])
-      : typed.length ? typed.map((d) => ({ ...d, how: d.exam ? 'exam' : '', mins: till.mins, count: d.touched || d.titles ? d.count : 10 })) : [A.blankDraft(tone)]);
+      : typed.length ? typed.map((d) => ({ ...d, how: d.exam ? 'exam' : '', froms: null, mins: till.mins, count: d.touched || d.titles ? d.count : 10 })) : [A.blankDraft(tone)]);
     setMode(to); setTried(false);
   };
+  useEffect(() => { if (fill && !old) { turn('week'); fillIn(); } }, []); // asked to spread the lectures of the student's classes
   const merge = (got) => {
     const { mode: form, drafts: l } = here.current; setPaste(null);
     if (form === 'week' && !got.some((d) => d.exam)) { setDrafts(A.fillRows(book, l, got)); return; }
-    const typed = form === 'whole' ? l.filter((d) => d.name || d.exam) : l.filter((d) => !d.id && A.isTyped(d)).map((d) => ({ ...d, how: '', mins: till.mins }));
+    const typed = form === 'whole' ? l.filter((d) => d.name || d.exam) : l.filter((d) => !d.id && A.isTyped(d)).map((d) => ({ ...d, how: '', froms: null, mins: till.mins }));
     setDrafts([...typed, ...A.inFreshTones(book, typed, got)]); if (form === 'week') { rest.current = l.filter((d) => d.id); setMode('whole'); } // with an exam it is a whole subject
   };
   const say = (text, live) => {
@@ -221,13 +218,13 @@ function Builder({ edit = null }) {
     foot=${html`${days && html`<p class=${`foot-say ${foot[0]}`}><b>${foot[1]}</b> ${foot[2]}</p>`}<${Btn} kind="go lg" icon=${old ? 'check' : 'route'} onClick=${save}>${old ? 'احفظ ووزّع' : week ? 'وزّعها لي' : 'اعتمد الدرب'}</${Btn}>${old && html`<${Btn} kind="danger" icon="trash-2" onClick=${() => { const c = A.dropSubject(book, old.id); const r = A.replan(book, today, minute, { also: c }); app.run(r.changes, { label: `حذف ${old.name}`, text: `حذفت ${old.name} ومحاضراتها` }); app.close(); }}>احذف المادة</${Btn}>`}`}>
     <div class="builder"><div class="build-form">
       ${!old && html`<${Segment} label="وش أوزّع لك؟" value=${mode} set=${turn} options=${[['week', 'هالأسبوع'], ['whole', 'مادة كاملة أو اختبار']]} />`}
-      ${week && html`<${Say} value=${line} say=${say} exam=${heard.current.exam} take=${withExams} /><div class="week-lines"><div class="week-cap" aria-hidden="true"><span>المادة</span><span>${drafts.some((d) => d.id) ? 'محاضرات جديدة' : 'كم محاضرة؟'}</span></div>${drafts.map((d) => { const i = rows.indexOf(d); const m = made[i];
+      ${week && html`<${Say} value=${line} say=${say} exam=${heard.current.exam} take=${withExams} />${given > 0 && !drafts.some((d) => d.froms) && html`<${Btn} kind="soft wide" icon="calendar-days" onClick=${fillIn}>عبّها من دوامي: ${lectures(given)}</${Btn}>`}${drafts.some((d) => d.froms?.length && d.count) && html`<p class="muted from-classes"><${Icon} name="calendar-days" size=${18} />من دوامك، وكل محاضرة تبدأ من يوم ما تنعطى.</p>`}<div class="week-lines"><div class="week-cap" aria-hidden="true"><span>المادة</span><span>${drafts.some((d) => d.id) ? 'محاضرات جديدة' : 'كم محاضرة؟'}</span></div>${drafts.map((d) => { const i = rows.indexOf(d); const m = made[i];
           return html`<${WeekLine} key=${d.key} d=${d} only=${drafts.length === 1} next=${nextRow} set=${(n) => setDrafts((l) => l.map((x) => (x.key === d.key ? n : x)))} drop=${() => setDrafts((l) => l.filter((x) => x.key !== d.key))}
             wrong=${tried && (i >= 0 ? problems[i] : !rows.length && d === drafts[0] && (d.id ? 'زد عدد المحاضرات الجديدة، أو أضف مادة ثانية.' : 'اكتب اسم المادة.'))}
             hint=${m && m.id && !d.id && !problems[i] ? `${m.name} عندك من قبل. ${m.how === 'exam' ? 'أضيفها لها، وأوزّعها قبل اختبارها.' : m.how === 'free' ? 'أضيفها في آخرها، وتمشي على راحتك.' : 'أضيفها لها.'}` : ''} />`; })}</div>
         <${Btn} kind="soft wide" icon="plus" onClick=${addRow}>مادة ثانية</${Btn}>
-        <div class="draft-grid week-set"><${Until} id="w-by" value=${till.by} set=${(by) => setTill({ ...till, by })} today=${today} /><div class="field"><span class="lbl">وقت المحاضرة</span><${Stepper} label="دقائق المحاضرة" value=${till.mins} set=${(mins) => setTill({ ...till, mins })} min=${5} max=${600} step=${5} unit="د" /></div></div>`}
-      ${!old && (!week || eye) && html`<div class="paste">${week || paste === null ? html`<div class="acts">${!week && html`<${Btn} kind="soft" icon="copy" onClick=${() => setPaste('')}>عندي جدول، بألصقه</${Btn}>`}${eye && html`<${Btn} kind="soft" icon="image" disabled=${reading} onClick=${() => photo.current.click()}>${reading ? 'أقرأ الصورة' : 'صورة الجدول'}</${Btn}><input ref=${photo} type="file" accept="image/*" class="sr" tabindex="-1" aria-label="صورة الجدول" onChange=${look} />`}</div>${eye && html`<small class="muted">Claude يقرأ الصورة ويعبّي المواد، وأنت تراجعها. تُحسب من استخدامك.</small>`}${trouble && html`<p class="err" role="alert">${trouble}</p>`}` : html`<${Field} id="paste" label="الصق موادك" hint="كل مادة بسطر: الكيمياء 14 محاضرة. وإذا لها اختبار اكتب تاريخه: الإحصاء 10/1 12 محاضرة"><textarea id="paste" rows="4" value=${paste} onInput=${(e) => setPaste(e.target.value)}></textarea></${Field}>
+        <div class="draft-grid week-set"><${Until} id="w-by" value=${till.by} set=${setBy} today=${today} /><div class="field"><span class="lbl">وقت المحاضرة</span><${Stepper} label="دقائق المحاضرة" value=${till.mins} set=${(mins) => setTill({ ...till, mins })} min=${5} max=${600} step=${5} unit="د" /></div></div>`}
+      ${!old && html`<div class="paste">${week || paste === null ? html`<div class="acts">${week && !M.live(book.classes).length && html`<${Btn} kind="soft" icon="calendar-days" onClick=${() => app.open('classes', {}, ['builder', { fill: true }])}>عندي دوام ثابت</${Btn}>`}${!week && html`<${Btn} kind="soft" icon="copy" onClick=${() => setPaste('')}>عندي جدول، بألصقه</${Btn}>`}${eye && html`<${Btn} kind="soft" icon="image" disabled=${reading} onClick=${() => photo.current.click()}>${reading ? 'أقرأ الصورة' : 'صورة الجدول'}</${Btn}><input ref=${photo} type="file" accept="image/*" class="sr" tabindex="-1" aria-label="صورة الجدول" onChange=${look} />`}</div>${eye && html`<small class="muted">Claude يقرأ الصورة ويعبّي المواد، وأنت تراجعها. تُحسب من استخدامك.</small>`}${trouble && html`<p class="err" role="alert">${trouble}</p>`}` : html`<${Field} id="paste" label="الصق موادك" hint="كل مادة بسطر: الكيمياء 14 محاضرة. وإذا لها اختبار اكتب تاريخه: الإحصاء 10/1 12 محاضرة"><textarea id="paste" rows="4" value=${paste} onInput=${(e) => setPaste(e.target.value)}></textarea></${Field}>
         <div class="acts"><${Btn} kind="pri" disabled=${!pasted.length} onClick=${() => merge(pasted)}>${pasted.length ? `أضف ${subjectsCount(pasted.length)}` : 'أضفها'}</${Btn}><${Btn} kind="quiet" onClick=${() => setPaste(null)}>رجوع</${Btn}></div>`}</div>`}
       ${!week && drafts.map((d, i) => html`<${Draft} key=${d.key} d=${d} today=${today} only=${drafts.length === 1} wrong=${tried && problems[i]} ends=${res && !problems[i] && !A.isDated(d) ? M.lastDay(res.book, d.id || `s${d.key}`) : ''} set=${(n) => setDrafts((l) => l.map((x) => (x.key === d.key ? n : x)))} drop=${() => setDrafts((l) => l.filter((x) => x.key !== d.key))} />`)}
       ${!old && !week && html`<${Btn} kind="soft wide" icon="plus" onClick=${() => setDrafts([...drafts, A.blankDraft(A.freshTone(book, drafts))])}>مادة ثانية</${Btn}>`}
@@ -235,7 +232,7 @@ function Builder({ edit = null }) {
       ${showCap && html`<${CapEditor} cap=${p.cap} off=${p.off} set=${setPrefs} idp="b" />`}
     </div>
     <div class="build-view" aria-live=${week ? 'off' : 'polite'}>${res ? html`<${Verdict} res=${res} today=${today} extra=${more} />${week ? html`<${WeekPlan} book=${res.book} today=${today} until=${till.by} />
-        ${late.length > 0 && html`<div class="over-say"><p>أيامك ما تكفيها كلها: ${lectures(new Set(late.map((t) => t.lec)).size)} تكمل بعد ${relDay(till.by, today)}.</p><div class="chips"><button type="button" class="chip" onClick=${() => setTill({ ...till, by: lateEnd })}>مدّدها إلى ${relDay(lateEnd, today)}</button></div></div>`}`
+        ${late.length > 0 && html`<div class="over-say"><p>أيامك ما تكفيها كلها: ${lectures(new Set(late.map((t) => t.lec)).size)} تكمل بعد ${relDay(till.by, today)}.</p><div class="chips"><button type="button" class="chip" onClick=${() => setBy(lateEnd)}>مدّدها إلى ${relDay(lateEnd, today)}</button></div></div>`}`
         : html`<${LoadBars} days=${days} today=${today} tall=${170} /><p class="muted">الرقم على كل عمود عدد محاضراته، والخط المنقّط طاقتك.</p>`}`
       : html`<div class="build-wait"><${Hoopoe} size=${110} /><p>${week ? 'اكتب أول مادة، ويطلع لك توزيع أيامك هنا مباشرة.' : 'اكتب اسم المادة وعدد محاضراتها، ويطلع لك التوزيع هنا مباشرة.'}</p></div>`}</div></div>
   </${Dialog}>`;
@@ -579,4 +576,4 @@ function Settings({ at = null }) {
       ${sure ? html`<div class="verdict crunch"><b>متأكد؟</b><div><p>تنحذف موادك ومهامك وغابتك وبطاقاتك من كل أجهزتك.${papers.length ? ` ومعها ${filesCount(papers.length)} لمحاضراتك، وهذه ما ترجع بالتراجع.` : ''}</p><div class="acts"><${Btn} kind="danger" onClick=${wipe}>احذف كل شي</${Btn}><${Btn} kind="soft" onClick=${() => setSure(false)}>لا، خلّها</${Btn}></div></div></div>` : html`<${Btn} kind="quiet danger" icon="trash-2" onClick=${() => setSure(true)}>احذف كل بياناتي</${Btn}>`}</section>
   </${Dialog}>`;
 }
-export const DIALOGS = { builder: Builder, days: Days, rescue: Rescue, preview: Preview, copy: Copy, week: Week, subject: Subject, task: Task, finished: Finished, logged: Logged, card: Card, notes: Notes, settings: Settings, match: Match };
+export const DIALOGS = { builder: Builder, days: Days, rescue: Rescue, preview: Preview, copy: Copy, week: Week, subject: Subject, task: Task, finished: Finished, logged: Logged, card: Card, notes: Notes, settings: Settings, match: Match, classes: Classes };

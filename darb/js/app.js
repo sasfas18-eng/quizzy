@@ -202,7 +202,7 @@ function Root() {
     },
   };
   app.act = ([what, , id]) => ({
-    task: () => open('task', { date: today }), build: () => open('builder'), example: app.example, next: () => open('builder', { edit: id }), rescue: () => open('rescue'), adjust: () => open('days'), catch: app.catchUp, ahead: app.ahead,
+    task: () => open('task', { date: today }), build: () => open('builder'), week: () => open('builder', { fill: true }), example: app.example, next: () => open('builder', { edit: id }), rescue: () => open('rescue'), adjust: () => open('days'), catch: app.catchUp, ahead: app.ahead,
     preview: () => open('preview'), cards: () => app.go('cards'), notes: () => open('notes', { subj: id }),
   }[what]?.());
 
