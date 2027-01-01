@@ -1,0 +1,138 @@
+// A week said in one sentence: «فيزياء 4 محاضرات ورياضيات 3 إلى الخميس». Plain rules and no network, so it follows every key.
+// What comes out is only a suggestion: it fills the rows of the week, and the student sees them before anything is laid on a day.
+import { add, diff, dow, westernDigits } from './dates.js';
+import { clean } from './model.js';
+
+const flat = (s) => s.toLowerCase().replace(/[\u064b-\u0652\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/[ىئ]/g, 'ي').replace(/ؤ/g, 'و');
+const words = (s) => new Set(s.split(' ').map(flat));
+const loose = (p) => p.replace(/ا/g, '[اأإآٱ]').replace(/ه/g, '[هة]').replace(/ي/g, '[يىئ]'); // a pattern in flat letters, for text as it is typed
+const rx = (p) => new RegExp(`(^|\\s)${loose(p)}(?=\\s|$|[،,؛;.\\n])`, 'gi');
+
+const NUMBERS = new Map(); [
+  [1, 'واحد واحدة وحدة one'], [2, 'اثنين اثنان ثنين ثنتين اثنتين ثنتان اتنين two'], [3, 'ثلاث ثلاثة ثلاثت تلات تلاتة three'], [4, 'أربع أربعة أربعت four'], [5, 'خمس خمسة خمست five'],
+  [6, 'ست ستة ستت six'], [7, 'سبع سبعة سبعت seven'], [8, 'ثمان ثمانية ثماني ثمن ثمنية ثمنت تمانية eight'], [9, 'تسع تسعة تسعت nine'], [10, 'عشر عشرة عشرت ten'], [11, 'احدعش احدعشر حدعش حداعش eleven'],
+  [12, 'اثنعش اثناعش اثنعشر اثناعشر ثنعش اطنعش twelve'], [13, 'ثلاثطعش ثلطعش ثلثطعش ثلاثطعشر'], [14, 'أربعطعش أربعتعش أربعطعشر'], [15, 'خمسطعش خمستعش خمسطعشر'], [16, 'ستطعش سطعش ستطعشر'], [17, 'سبعطعش سبعتعش سبعطعشر'],
+  [18, 'ثمنطعش ثمنتعش ثمانطعش ثمنطعشر'], [19, 'تسعطعش تسعتعش تسعطعشر'], [20, 'عشرين عشرون twenty'], [30, 'ثلاثين ثلاثون thirty'], [40, 'أربعين أربعون forty'], [50, 'خمسين خمسون'], [60, 'ستين ستون'],
+].forEach(([n, l]) => words(l).forEach((w) => NUMBERS.set(w, n)));
+const ONE = words('محاضرة محاظرة درس شابتر شبتر جابتر فصل ملف lecture lec lesson chapter ch');
+const MANY = words('محاضرات محاظرات دروس شباتر شابترات شبترات جباتر فصول ملفات ساعات محاضراتها محاضراته محاضراتي lectures lecs lessons chapters');
+const PAIR = words('محاضرتين محاضرتان محاظرتين درسين درسان شابترين شبترين فصلين فصلان ملفين');
+const FILL = words('عندي عندنا لي علي عليا باقي باقيلي بقي بقالي ابي ابغى ابغا ابا ودي اريد لازم بذاكر أذاكر ذاكر نذاكر مذاكرة أخلص بخلص خلص أنجز أنهي أكمل وزع وزعها وزعلي حط حطلي بس يعني مثلا تقريبا حوالي هالأسبوع الأسبوع أسبوع للأسبوع هذا هذي هذه الجاي الجاية القادم القادمة الحين اليوم كم فقط منها فيها فيه لها له عددها عدد تبع حق حقت حقي أقدر أوزع توزع توزعها وزعهم قسمها رتبها أبيك متراكم مادة مادتين موادي صعبة سهلة طويلة قصيرة جديدة باقية متأخرة متراكمة فاتتني فاتني نزلت مسجلة الأحد الاثنين الثلاثاء الأربعاء الخميس الجمعة السبت اختبار اختبارها امتحان امتحانها كويز ميد فاينل this week i have need to study my the');
+const LINK = words('من في ف مع عن إلى خلال لين لحد لغاية حتى قبل of in for');
+const NEXT = words('ثم بعدين بعدها كمان برضو أيضا and then plus');
+const EACH = [words('وحدة واحدة مادة'), words('كلهم كلها كلهن each')];
+// Names that begin with the letter that also means «and», some that are one subject though it stands in them, and subjects that stand alone.
+const WAW = words('وراثة وراثيات وراثية وبائيات وبائية وظائف وظيفي وظيفية وسائط وسائل وثائق وحدات وحدة وقاية وقائي وقائية وطنية وعي وقف وصايا وصف وصفي وصفية وزن ورق ورقية ورش ورشة واقع ويب وورد ولادة وجه وعائية وريد');
+const COUPLES = new Set(['نساء ولادة', 'أنف أذن', 'أذن حنجرة', 'قراءة كتابة', 'إحصاء احتمالات', 'صحة سلامة', 'تفاضل تكامل'].map(flat));
+const ALONE = words('فيزياء فيزيا كيمياء كيميا رياضيات أحياء إنجليزي انجليزية عربي تاريخ جغرافيا حاسب برمجة اقتصاد محاسبة إدارة تسويق قانون إحصاء تفاضل تشريح فسيولوجي فسيولوجيا أدوية أمراض مناعة وراثة أنسجة أجنة باطنة جراحة أطفال تفسير فقه حديث نحو توحيد');
+const MOST = 100; const COURSE = 60; // more than this, without the word «lectures», is a course's number
+
+const DAY = ['الاحد', '(?:الاثنين|الثنين)', '(?:الثلاثاء|الثلاثا|الثلوث)', '(?:الاربعاء|الاربعا|الربوع)', 'الخميس', 'الجمعه', 'السبت'];
+const UNTIL = '(?:و?(?:الي|لين|لحد|لغايه|حتي|بحد|قبل|اخرها|اخر موعد)|ل)';
+const TIME = '(?:(\\d{1,3})\\s*(?:دقيقه|دقايق|د|mins?|minutes?)|(نص ساعه|نصف ساعه|ساعه الا ربع|ساعه وربع|ساعه ونص|ساعه ونصف|ساعتين|ساعه))';
+const HOURS = new Map([['نص ساعه', 30], ['نصف ساعه', 30], ['ساعه الا ربع', 45], ['ساعه', 60], ['ساعه وربع', 75], ['ساعه ونص', 90], ['ساعه ونصف', 90], ['ساعتين', 120]]);
+const LECTURE = '(?:محاضره|وحده|واحده|درس|lecture)';
+const numberOf = (w) => (/^\d+$/.test(w) ? +w : NUMBERS.get(flat(w)) || 0);
+
+// The day after today that the words name, and the words less that.
+function untilOf(text, today) {
+  let by = ''; const saturday = add(today, 6 - dow(today));
+  const take = (p, f) => { text = text.replace(rx(p), (m, pre, ...g) => { by = f(m, g) || by; return ' '; }); };
+  DAY.forEach((d, i) => take(`${UNTIL}\\s*(?:يوم\\s+)?(?:نهايه\\s+)?${d}`, (m) => { const at = add(today, ((i - dow(today) + 7) % 7) || 7); return /قبل/.test(m) ? add(at, -1) : at; }));
+  take(`${UNTIL}\\s*بعد\\s+بكر(?:ه|ا)`, () => add(today, 2)); take(`${UNTIL}\\s*بكر(?:ه|ا)`, () => add(today, 1));
+  take(`(?:${UNTIL}\\s*)?(?:نهايه|اخر)\\s+(?:الاسبوع|هالاسبوع)`, () => saturday);
+  take('(?:الاسبوع|للاسبوع)\\s+(?:الجاي|القادم|الثاني)', () => add(saturday, 7));
+  take('(?:خلال|علي|في|ب)\\s*(?:(\\d{1,2}|[\\u0621-\\u064a]+)\\s+)?(ايام|يوم|يومين|اسبوع|اسبوعين)', (m, [n, unit]) => { const u = flat(unit); const k = n ? numberOf(n) : 1; return k ? add(today, (u === 'يومين' ? 2 : u === 'اسبوعين' ? 14 : u === 'اسبوع' ? 7 * k : k) - 1) : ''; });
+  return [by && diff(today, by) < 1 ? add(today, 1) : by && diff(today, by) > 60 ? add(today, 60) : by, text];
+}
+// How long each lecture is.
+function minutesOf(text) {
+  let mins = 0;
+  const take = (p) => { text = text.replace(rx(p), (m, pre, n, w) => { mins = n ? +n : HOURS.get(flat(w || '').replace(/\s+/g, ' ')) || mins; return ' '; }); };
+  take(`و?(?:(?:كل|مده|وقت|طول|each)\\s+(?:ال)?|ال)${LECTURE}\\s+(?:(?:مدتها|تاخذ|حوالي|تقريبا)\\s+)*${TIME}(?:\\s+تقريبا)?`);
+  take(`و?${TIME}\\s+(?:لكل|كل|لل|ل|per)\\s*${LECTURE}`); take(`و?(?:مدتها\\s+)?${TIME}`);
+  return [mins && Math.min(600, Math.max(5, mins)), text];
+}
+
+const same = (a, b) => { const bare = (s) => flat(clean(s, 80)).split(' ').map((w) => w.replace(/^ال(?=..)/, '')).join(' '); return !!a && !!b && bare(a) === bare(b); };
+// Every word that is no subject. The word under the student's finger is held back while it may still become one of them.
+const PLAIN = [...NUMBERS.keys(), ...ONE, ...MANY, ...PAIR, ...FILL, ...LINK, ...NEXT, ...EACH[1], ...words('كل لكل وحدة واحدة إلى لين لحد حتى قبل خلال على بكرة نهاية آخر دقيقة دقايق ساعة ساعتين نص نصف أيام يوم يومين أسبوعين مدة مدتها المحاضرة المحاضرات مواد')];
+const isOpen = (k) => [k, k.replace(/^و(?=.)/, '')].some((h) => h.length < 2 || PLAIN.some((w) => w.length > h.length && w.startsWith(h)));
+const isUnit = (k) => { const w = k.replace(/^ال/, ''); return MANY.has(w) || PAIR.has(w) || ONE.has(w === 'محاضره' ? w : k); }; // «الفصل الأول» belongs to a name
+
+// The words as counts, parts of names, and what stands between them.
+function read(text, names) {
+  const out = []; let and = false; const first = names.map((n) => flat(n).split(' ')[0]);
+  const put = (x) => { out.push({ ...x, and }); and = false; };
+  for (const line of text.split(/[\n،,؛;•|+&]+|\.(?=\s|$)/)) {
+    const list = line.replace(/([\u0621-\u064a])(?=\d)/g, '$1 ').replace(/(\d)(?=[\u0621-\u064a])/g, '$1 ').split(/[\s:=×*()«»"“”]+|(?:^|\s)[-–—x](?=\s)/i).filter(Boolean);
+    for (let i = 0; i < list.length; i++) {
+      let w = list[i]; let k = flat(w);
+      if (k === 'و') { and = true; continue; }
+      if (/^و../.test(k) && !NUMBERS.has(k)) { // «و» is a word of its own here, unless the name begins with it
+        const rest = k.slice(1); const known = NUMBERS.has(rest) || isUnit(rest) || FILL.has(rest) || LINK.has(rest) || NEXT.has(rest) || rest === 'كل' || rest === 'لكل' || EACH[1].has(rest);
+        if (known || (!first.includes(k) && (first.includes(rest) || (!WAW.has(k) && (out.length > 0 || /^وال/.test(k)))))) { and = true; w = w.slice(1); k = rest; }
+      }
+      const after = flat(list[i + 1] || '');
+      if (NEXT.has(k)) { out.push({ end: true }); and = false; } else if ((k === 'كل' || k === 'لكل') && EACH[0].has(after)) { put({ each: true }); i++; } else if (EACH[1].has(k)) put({ each: true });
+      else if (k === 'وحده' && !isUnit(flat(list[i - 1] || '')) && after && !/^و/.test(after) && !isUnit(after)) put({ w }); // «وحدة العناية» is a name
+      else if (/^\d{1,4}$/.test(k) || NUMBERS.has(k)) put({ n: /^\d/.test(k) ? +k : NUMBERS.get(k), w });
+      else if (isUnit(k)) { const u = k.replace(/^ال/, ''); if (PAIR.has(u)) put({ n: 2, w, unit: true }); else if (u === k || !ONE.has(u)) put({ unit: ONE.has(u) ? 1 : 2 }); } else if (k === 'مواد' ? !/^ال/.test(after) : FILL.has(k)) continue;
+      else if (k === 'كل' || k === 'لكل') { if (isUnit(after)) i++; }
+      else put(LINK.has(k) ? { w, link: true } : { w });
+    }
+    out.push({ end: true }); and = false;
+  }
+  // «خمسة عشر»، «خمسة وعشرين»، «4 محاضرات»، «محاضرات 4» and «محاضرة وحدة» are one count each.
+  const l = [];
+  for (const x of out) {
+    const p = l[l.length - 1];
+    if (x.n && p?.n && !p.unit && p.n < 10 && !/^\d/.test(x.w) && (x.and ? x.n >= 20 && !/^\d/.test(p.w) : x.n === 10)) p.n += x.n;
+    else if (x.unit && !x.n) { if (p?.n && !p.unit && !x.and) p.unit = true; else if (x.unit === 1) l.push({ n: 1, unit: true, lone: true, and: x.and }); else l.push({ many: true, and: x.and }); } else if (x.n && !x.and && (p?.many || p?.lone)) l[l.length - 1] = { n: x.n, unit: true, and: p.and };
+    else l.push(x);
+  }
+  return l.filter((x) => !x.many);
+}
+
+// Names joined by «and»: one subject («الإحصاء والاحتمالات»), or one after another.
+function apart(groups, names) {
+  const text = (l) => l.map((g) => g.join(' ')).join(' و'); const mine = (g) => names.some((n) => same(n, g.join(' '))); const one = (g) => mine(g) || ALONE.has(flat(g.join(' ')).replace(/^ال/, ''));
+  if (groups.length < 2 || names.some((n) => same(n, text(groups)))) return [text(groups)];
+  const out = [[groups[0]]];
+  for (let i = 1; i < groups.length; i++) {
+    const a = groups[i - 1]; const b = groups[i]; const end = flat(a[a.length - 1]); const start = flat(b[0]);
+    const couple = COUPLES.has(`${end.replace(/^ال/, '')} ${start.replace(/^ال/, '')}`);
+    if (!(mine(a) && mine(b)) && (couple || (groups.length === 2 && /^ال/.test(end) && /^ال/.test(start) && !(one(a) && one(b))))) out[out.length - 1].push(b); else out.push([b]);
+  }
+  return out.map(text);
+}
+
+// `names` are the subjects the student has, and `live` says that the last word may not be whole yet.
+// {subjects: [{name, count}], by, mins, exam}: a count or a day that was not said is 0 or ''.
+export function sentence(typed, { today, names = [], live = false }) {
+  let text = westernDigits(typed).replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069\u0640]/g, '').replace(/\u00a0/g, ' ').replace(rx('ان ?شاء? ?الله'), ' ').replace(/(^|\n)[^\n:،,]*مواد[^\n:،,]*:/g, '$1').replace(/(^|\s)([\u0621-\u064a]+|\d+)\s+مواد(?=\s|$)/g, (m, a, n) => (numberOf(n) ? ' ' : m)); // «3 مواد»
+  const exam = /(^|\s)و?(ال)?([اأإ]ختبار|[اأإ]متحان|كويز|ميد|فاينل)/.test(text) || /\d\s*\/\s*\d/.test(text); text = text.replace(/\d{1,4}\s*\/\s*\d{1,2}(\s*\/\s*\d{2,4})?/g, ' ');
+  let by; let mins; [by, text] = untilOf(text, today); [mins, text] = minutesOf(text);
+  const last = live && text.match(/(?:^|[^\u0621-\u064aa-z\d])([\u0621-\u064aa-z]+)$/i); if (last && isOpen(flat(last[1]))) text = text.slice(0, -last[1].length);
+  const tail = text.match(new RegExp(`(^|\\s)${loose('(?:خلال|لين|لحد|لغايه|حتي|الي|قبل|علي|في)')}\\s+(\\d+|[\\u0621-\\u064a]+)\\s*$`, 'i')); if (tail && numberOf(tail[2])) text = text.slice(0, tail.index); // «خلال 5»: its «أيام» is still to come
+  const list = read(text, names); const got = []; let each = 0;
+  let groups = []; let wait = 0;
+  const done = (n) => { if (groups.length) for (const name of apart(groups, names)) got.push({ name, count: n }); groups = []; wait = 0; };
+  list.forEach((x, i) => {
+    const next = list[i + 1];
+    if (x.end) { if (!groups.length && wait && got.length && !got[got.length - 1].count) got[got.length - 1].count = wait; done(wait); } else if (x.each) { const near = [next, list[i - 1]].find((y) => y?.n); if (near) { each = near.n; if (near === list[i - 1] && wait === near.n) wait = 0; if (near === next) next.used = true; } } else if (x.n && !x.used) {
+      const course = groups.length && !x.unit && !x.and && (x.n > COURSE || (next?.n && !next.and) || (wait && !(next?.w && !next.and && !next.n))); // «رياضيات 2»
+      if (course) groups[groups.length - 1].push(x.w); else if (!groups.length) wait = x.n; else if (wait) { done(wait); wait = x.n; } else done(x.n);
+    } else if (x.link) { if (groups.length && !x.and && next?.w && !next.n) groups[groups.length - 1].push(x.w); else if (x.and && next) next.and = true; } else if (x.w && !x.n) {
+      let { w } = x; if (!groups.length || x.and) { if (/^لل../.test(w)) w = `ال${w.slice(2)}`; else if (wait && /^بال../.test(w)) w = w.slice(1); }
+      if (!groups.length || x.and) groups.push([w]); else groups[groups.length - 1].push(w);
+    }
+  });
+  const subjects = [];
+  for (const g of got) {
+    const name = names.find((n) => same(n, g.name)) || clean(g.name, 80); if (!name) continue;
+    const count = Math.min(MOST, g.count || each); const old = subjects.find((s) => same(s.name, name));
+    if (old) old.count = Math.min(MOST, old.count + count); else subjects.push({ name, count });
+  }
+  return { subjects: subjects.slice(0, 20), by, mins, exam };
+}

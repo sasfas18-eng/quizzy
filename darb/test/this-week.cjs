@@ -39,7 +39,7 @@ const [,, url, out, W, H, dark] = process.argv;
   await button(q, 'وزّعها لي').click(); await closed(q); ok(await until(() => lecs(was.id).length === 6) && subjects().length === 3 && lecs(was.id).slice(3).map((t) => t.title).join() === 'القلب,الرئة,الكلية', 'they went to the subject he has', lecs(was.id).map((t) => t.title || t.n + 1).join());
 
   // ---- pasted
-  await button(q, 'أضف مادة').first().click(); await button(q, 'عندي جدول، بألصقه').click(); await q.fill('#paste', 'مواد هالأسبوع:\nالتشريح 2\nالكيمياء الحيوية ٣ محاضرات'); await button(q, 'أضف مادتين').click(); ok(await q.locator('.week-line').count() === 4 && await lineOf(q, 'التشريح').locator('.how-many input').inputValue() === '2' && await lineOf(q, 'الكيمياء الحيوية').locator('.how-many input').inputValue() === '3', 'pasted lines find their subjects, and a new one is added', (await said(q)).slice(0, 300)); await fits(q, 't7-pasted');
+  await button(q, 'أضف مادة').first().click(); await q.fill('#w-say', 'مواد هالأسبوع:\nالتشريح 2\nالكيمياء الحيوية ٣ محاضرات'); ok(await q.locator('.week-line').count() === 4 && await lineOf(q, 'التشريح').locator('.how-many input').inputValue() === '2' && await lineOf(q, 'الكيمياء الحيوية').locator('.how-many input').inputValue() === '3', 'pasted lines find their subjects, and a new one is added', (await said(q)).slice(0, 300)); await fits(q, 't7-pasted');
   await button(q, 'وزّعها لي').click(); await closed(q); ok(await until(() => subjects().length === 4 && lecs(named('التشريح').id).length === 6 && lecs(named('الكيمياء الحيوية').id).length === 3), 'and there they are');
 
   // ---- a photo of the timetable, read while the student goes on typing

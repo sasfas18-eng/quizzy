@@ -14,9 +14,8 @@ let fails = 0; const ok = (c, what) => { console.log(`${c ? 'ok ' : 'NOT OK'} ${
   await p.clock.install({ time: new Date(`${day(0)}T18:10:00`) });
   await p.goto(url); await p.waitForSelector('.hero h1'); await wide('empty');
   await p.locator('.hero').getByRole('button', { name: 'أضف مادة' }).click();
-  await p.getByRole('button', { name: 'عندي جدول، بألصقه' }).click();
-  await p.fill('#paste', `التشريح ${day(9)} 9:00 14 محاضرة\nالفسيولوجيا ${day(13)} 12 محاضرة 50 دقيقة\nعلم الأدوية ${day(17)} ١٦ محاضرة`);
-  await p.getByRole('button', { name: /أضف 3/ }).click();
+  // a timetable of exams, pasted into the week's sentence: these are whole subjects
+  await p.locator('#w-say').evaluate((el, text) => { const d = new DataTransfer(); d.setData('text', text); el.focus(); el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }, `التشريح ${day(9)} 9:00 14 محاضرة\nالفسيولوجيا ${day(13)} 12 محاضرة 50 دقيقة\nعلم الأدوية ${day(17)} ١٦ محاضرة`);
   ok(await p.locator('.draft').count() === 3, 'three subjects read from the pasted timetable');
   await p.waitForTimeout(200); await shot('1-builder'); await wide('builder');
   await p.getByRole('button', { name: 'اعتمد الدرب' }).click();

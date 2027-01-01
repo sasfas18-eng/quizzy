@@ -322,6 +322,23 @@ export function fillRows(book, rows, got) {
   }
   return out;
 }
+// The rows follow the sentence while it is typed. Only what changed in it since the last key changes in them, so what the student
+// sets by hand meanwhile stays: `said` marks a row that is the sentence's own.
+export function sayRows(book, rows, was, got) {
+  const at = (l, name) => l.findIndex((x) => sameName(x.name, name)); const out = rows.filter((r) => r.id || isTyped(r)); const empty = rows.filter((r) => !r.id && !isTyped(r)); const spare = [];
+  for (const b of was.filter((x) => at(got, x.name) < 0)) {
+    const i = at(out, b.name); if (i < 0) continue;
+    if (!out[i].id) { if (out[i].said) spare.push(out[i].key); } else if (out[i].count === (b.count || WEEK_COUNT)) out[i] = { ...out[i], count: 0 };
+  }
+  for (const g of got) {
+    const b = was[at(was, g.name)]; if (b && b.count === g.count) continue;
+    const i = at(out, g.name); const count = g.count || WEEK_COUNT;
+    if (i >= 0) { if (g.count || b || !out[i].count) out[i] = { ...out[i], count, touched: true }; continue; }
+    const j = out.findIndex((r) => r.key === spare[0]); if (j >= 0) { spare.shift(); out[j] = { ...out[j], name: g.name, count }; } else out.push({ ...(empty.shift() || anotherRow(book, out)), name: g.name, count, said: true, touched: true });
+  }
+  return weekRows(book, [...out.filter((r) => !spare.includes(r.key)), ...empty].map((r) => ({ ...r })));
+}
+export const knownNames = (book, rows) => [...own(book).map((s) => s.name), ...rows.filter((r) => !r.id && !r.said && r.name.trim()).map((r) => r.name)];
 // What a row becomes: a new subject, or more lectures of one the student has. Before an exam they are laid as the others are, and
 // a whole subject that is under way keeps its pace.
 export function weekDraft(book, r, { by: until, mins }, today) {
