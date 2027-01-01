@@ -56,6 +56,8 @@ export const tasksOn = (book, date) => tasksOf(book).filter((t) => dayOf(t) === 
 
 // ---- a task and the day it is handed in ------------------------------------------------------------
 // Its parts are the student's own tasks that share a `job`: see js/jobs.js. Those that are done come first, in the order they were done.
+// It may be counted: in pages, slides, questions, problems or exercises (one, two, 3 to 10; and the minutes one takes, as a first guess).
+export const UNITS = { p: ['صفحة', 'صفحتين', 'صفحات', 3], s: ['سلايد', 'سلايدين', 'سلايدات', 2], q: ['سؤال', 'سؤالين', 'أسئلة', 4], m: ['مسألة', 'مسألتين', 'مسائل', 8], e: ['تمرين', 'تمرينين', 'تمارين', 8] };
 const jobCache = new WeakMap();
 const partOrder = (a, b) => !!b.done - !!a.done || (a.done ? a.done - b.done : 0) || taskOrder(a, b);
 export function jobsOf(book) {
@@ -65,8 +67,9 @@ export function jobsOf(book) {
     for (const t of tasksOf(book)) if (t.job) (all.get(t.job) || all.set(t.job, []).get(t.job)).push(t);
     for (const [id, parts] of all) {
       parts.sort(partOrder); const open = parts.filter((t) => !t.done);
-      const { title, subj, due, note } = (open.length ? open : parts).reduce((a, t) => ((t.u || 0) > (a.u || 0) ? t : a)); // the last word on it
-      m.set(id, { id, title, subj, due, note, parts, open, left: open.reduce((n, t) => n + t.mins, 0) });
+      const { title, subj, due, note, unit = '', start = 1 } = (open.length ? open : parts).reduce((a, t) => ((t.u || 0) > (a.u || 0) ? t : a)); // the last word on it
+      const sum = (l, k) => l.reduce((n, t) => n + (t[k] || 0), 0);
+      m.set(id, { id, title, subj, due, note, parts, open, left: sum(open, 'mins'), unit, start, amt: sum(parts, 'amt'), rest: sum(open, 'amt') }); // `amt` pages in all, and `rest` of them still to do
     }
     jobCache.set(book.tasks, m);
   }
@@ -236,6 +239,7 @@ export function planChanges(book, plan, today, only = null) {
   });
 }
 
+// Where a list changes one record twice, its last word holds: here and in the store.
 export const withChanges = (book, changes) => {
   const next = { ...book };
   for (const [kind, rec] of changes) {
@@ -393,6 +397,8 @@ export function merge(a, b) {
 const int = (v, lo, hi, d) => (Number.isFinite(+v) && v !== null && v !== '' ? Math.min(hi, Math.max(lo, Math.round(+v))) : d);
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
 const levelIn = (r, t) => { const lv = int(r.lv, 0, 3, 0); return lv ? { lv, lvOn: valid(r.lvOn) ? r.lvOn : t.doneOn || t.date } : {}; };
+// How many pages a part holds, the number the whole task begins with, and for one that is done, its own numbers: «1-15,41-45».
+const countIn = (r, t) => { const unit = typeof r.unit === 'string' && r.unit.length === 1 ? r.unit : ''; const amt = r.amt ? int(r.amt, 0, 5000, 0) : 0; return UNITS[unit] && amt ? { unit, amt, start: int(r.start, 1, 1e5, 1), ...(t.done && /^\d+-\d+(,\d+-\d+)*$/.test(str(r.nos, 200)) ? { nos: r.nos } : {}) } : {}; };
 export function cleanRecord(kind, id, r) {
   if (!r || typeof r !== 'object') return null;
   const base = { id, u: int(r.u, 0, 9e15, 0), x: r.x ? 1 : 0 };
@@ -411,7 +417,7 @@ export function cleanRecord(kind, id, r) {
     if (!valid(r.date)) return null;
     const t = { ...base, kind: ['lec', 'rev', 'fin', 'own'].includes(r.kind) ? r.kind : 'own', subj: str(r.subj, 90), title: str(r.title, 180), date: r.date, mins: int(r.mins, 1, 600, 30), done: r.done ? int(r.done, 0, 9e15, 1) : 0, doneOn: valid(r.doneOn) ? r.doneOn : r.done ? r.date : null, note: str(r.note, 4000), at: r.at === null || r.at === undefined ? null : int(r.at, 0, 1439, null) };
     if (t.kind === 'lec') Object.assign(t, { lec: str(r.lec, 90) || id, n: int(r.n, 0, 1e5, 0), o: int(r.o, 0, 6000, 0), t: r.t ? int(r.t, 1, 6000, null) : null, from: valid(r.from) ? r.from : null, ...(r.again ? { again: 1 } : {}), ...levelIn(r, t) });
-    if (t.kind === 'own' && str(r.job, 90) && valid(r.due)) Object.assign(t, { job: str(r.job, 90), due: r.due }); // a part of what is handed in on a day
+    if (t.kind === 'own' && str(r.job, 90) && valid(r.due)) Object.assign(t, { job: str(r.job, 90), due: r.due }, countIn(r, t)); // a part of what is handed in on a day
     else if (t.kind === 'own' && /^[wd]./.test(r.rep || '')) t.rep = str(r.rep, 40); // one of a series: weekly or daily
     if (t.kind === 'own' && r.src) t.src = str(r.src, 90); // the lecture or task it goes back to
     if (t.kind === 'rev') t.refs = Array.isArray(r.refs) ? r.refs.slice(0, 60).filter((x) => x && typeof x.lec === 'string').map((x) => ({ lec: x.lec.slice(0, 90), stage: int(x.stage, 0, 9, 0) })) : [];

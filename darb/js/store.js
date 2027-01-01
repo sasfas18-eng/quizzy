@@ -6,7 +6,7 @@ import { cleanLink } from './widget.js';
 
 const KEY = 'darb:1';
 const LAST = 'darb:last';
-const SOME = ['again', 'lv', 'lvOn', 'rep', 'src', 'was', 'pos', 'job', 'due']; // what only some tasks have
+const SOME = ['again', 'lv', 'lvOn', 'rep', 'src', 'was', 'pos', 'job', 'due', 'unit', 'amt', 'start', 'nos']; // what only some tasks have
 const SHARDS = 16; // documents per kind, so that none comes near the 256 KB a document may hold
 const SIDE = 4; // documents that go up side by side
 const OUTBOX = 'outbox-'; // documents into which a change that touches more than that goes first, whole: see `park`

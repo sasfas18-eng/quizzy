@@ -4,6 +4,7 @@
 import { add, hourWords, lectures, plainSpaces, studyNow } from './dates.js';
 import * as M from './model.js';
 import { partOf, reviewed, subjectOf, titleOf } from './actions.js';
+import { itsNumbers } from './jobs.js';
 import { isOn } from './timer.js';
 
 const ROOM = 20; const DAYS = 10; // what the widget keeps
@@ -26,6 +27,7 @@ const cut = (s, most) => {
 function nameOf(book, t) {
   if (t.kind === 'fin') return 'مراجعة ختامية';
   if (t.kind === 'rev') { const ns = reviewed(book, t); return !ns.length ? 'مراجعة سريعة' : ns.length > 4 ? `مراجعة ${lectures(ns.length)}` : `مراجعة ${ns.join('، ')}`; }
+  const nos = itsNumbers(book, t); if (nos) return `${cut(t.title || 'مهمة', Math.max(14, 38 - nos.length))} (${nos})`; // «قراءة 60 صفحة (صفحة 1 إلى 20)»
   const part = /\d+/.exec(partOf(book, t)); if (t.kind !== 'lec') return `${cut(t.title || 'مهمة', part ? 31 : 40)}${part ? ` (جزء ${part[0]})` : ''}`;
   return `${t.title && t.title.length <= 24 ? t.title : `محاضرة ${t.n + 1}`}${part ? ` (جزء ${part[0]})` : ''}`;
 }

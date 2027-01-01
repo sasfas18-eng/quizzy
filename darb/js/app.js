@@ -5,7 +5,7 @@ import { Hoopoe, Mark } from './art.js';
 import { createStore } from './store.js';
 import { duration, relDay } from './dates.js';
 import { aboutLecture, catchUp, dropTask, glance, momentOf, nextAhead, outlook, peakOf, rate, rateWords, replan, slide, subjectOf, takeAhead, titleOf, toggleLecture, toggleTask, horizon } from './actions.js';
-import { doneWords, dropRest, leftWords, nameOf } from './jobs.js';
+import { amount, doneWords, finishAll, leftWords, nameOf } from './jobs.js';
 import { HUSH, KINDS, LEVELS, clean, forecast, jobOf, withChanges } from './model.js';
 import { KEEP_FROM, MODES, dayNow, isOn, isOver, leftOf, newTimer, nextBreak, pause, resume, running, sessionOf } from './timer.js';
 import { chime, playSound, setVolume, stopSound, wake } from './audio.js';
@@ -38,7 +38,7 @@ function bookOn(today) {
   return stand;
 }
 
-const UNDO = 'تراجع'; const WHOLE = 'خلّصتها كلها';
+const UNDO = 'تراجع'; const WHOLE = 'خلّصتها كلها'; const STOPPED = 'وقفت بمكان ثاني';
 const SYNC = {
   device: ['smartphone', 'محفوظ على هذا الجهاز'], temporary: ['triangle-alert', 'المتصفح يمنع الحفظ'], connecting: ['refresh-cw', 'يتصل بحسابك'], saving: ['refresh-cw', 'يحفظ'],
   synced: ['cloud-check', 'محفوظ في حسابك'], offline: ['cloud-off', 'بدون اتصال، محفوظ على الجهاز'], full: ['triangle-alert', 'مساحة الحفظ ممتلئة'],
@@ -85,7 +85,7 @@ function Root() {
     const id = Math.random(); const acts = !act ? [] : Array.isArray(act[0]) ? act : [act];
     // One message at a time: an older «تراجع» would take back the newer change. Only another kind of offer may wait, and a
     // question no longer than the tap it came with.
-    const now = Date.now(); const stays = (t) => (t.acts.length > 1 ? acts.length < 2 && now - t.at < 100 : t.acts.length && t.acts[0][0] !== UNDO && t.acts[0][0] !== WHOLE);
+    const now = Date.now(); const stays = (t) => (t.acts.length > 1 ? acts.length < 2 && now - t.at < 100 : t.acts.length && ![UNDO, WHOLE, STOPPED].includes(t.acts[0][0]));
     setToasts((l) => [...l.filter(stays).slice(-1), { id, text, acts, at: now }]);
     setTimeout(() => drop(id), ms);
   }, []);
@@ -186,25 +186,26 @@ function Root() {
     return { prefs: { hush: book.prefs.hush + 1 } };
   };
 
-  // A part of a task with the day it is handed in is done: what is left of it, or how early all of it was.
+  // A part of a task with the day it is handed in is done: what is left of it, or how early all of it was. Whoever stopped at another
+  // page than the last one of this part says so in its window.
   const handed = (id) => {
-    const now = bookOn(today).book; const job = jobOf(now, now.tasks[id]); if (!job) return;
-    if (job.open.length) toast(leftWords(job, today), [WHOLE, () => app.whole(id)]); else toast(doneWords(job, today), null, 5000);
+    const now = bookOn(today).book; const t = now.tasks[id]; const job = jobOf(now, t); if (!job) return; const stopped = t.amt ? [[STOPPED, () => app.open('task', { id, stopped: true })]] : [];
+    if (job.open.length) toast(leftWords(job, today), [[WHOLE, () => app.whole(id)], ...stopped]); else toast(doneWords(job, today), stopped.length ? stopped : null, stopped.length ? 7000 : 5000);
   };
 
   const app = {
     store, toasts, drop, shelve, handed, read: (id, task = '') => setReading({ id, task, key: Math.random() }), book, today, minute, look, route, focus, sound, chosen, kept, waiting,
     go: (r) => { location.hash = r; }, open, close, toast, write, run, undo, choose, start, toggle, finish, hear, setFocus,
     stop: () => finish(true),
-    tick: (id) => {
-      const t = book.tasks[id]; if (!t) return;
-      write(toggleTask(book, id, today), t.done ? {} : ask(aboutLecture(book, t)));
+    tick: (id, also = []) => { // `also` is what was written in its window before that
+      const on = withChanges(book, also); const t = on.tasks[id]; if (!t) return;
+      write([...also, ...toggleTask(on, id, today)], t.done ? {} : ask(aboutLecture(book, t)));
       if (!t.done && isOn(timer) && timer.task === id) finish(true);
-      if (t.job) { if (!t.done) handed(id); else setToasts((l) => l.filter((x) => x.acts[0]?.[0] !== WHOLE)); }
+      if (t.job) { if (!t.done) handed(id); else setToasts((l) => l.filter((x) => ![WHOLE, STOPPED].includes(x.acts[0]?.[0]))); }
     },
-    whole: (id) => { // all of it is done: it took less than was thought, so the rest of its parts go
-      const now = bookOn(today).book; const t = now.tasks[id]; const job = jobOf(now, t); if (!job) return;
-      run([...(t.done ? [] : toggleTask(now, id, today)), ...dropRest(job, id)], { label: `إنهاء ${nameOf(job)}`, text: doneWords(job, today) });
+    whole: (id, also = []) => { // all of it is done: it took less than was thought, so the rest of its parts go
+      const now = withChanges(bookOn(today).book, also); const job = jobOf(now, now.tasks[id]); if (!job) return;
+      run([...also, ...finishAll(now, id, today)], { label: `إنهاء ${nameOf(job)}`, text: doneWords(job, today) });
       if (isOn(store.book.timer) && job.open.some((x) => x.id === store.book.timer.task)) finish(true);
     },
     tickLecture: (l) => { if (l.parts.length === 1) app.tick(l.parts[0].id); else { write(toggleLecture(book, l, today), l.done ? {} : ask(l.parts[0])); if (!l.done && isOn(timer) && l.parts.some((t) => t.id === timer.task)) finish(true); } },
@@ -213,7 +214,10 @@ function Root() {
       const r = rate(now, t, lv, today, minute); const title = t.title ? `«${clean(t.title, 40)}»` : titleOf(now, t);
       write(r.changes, { prefs: { hush: 0 } }, `مستواك في ${title}`); toast(rateWords(lv, r.next, today), [UNDO, undo]);
     },
-    remove: (id) => { const t = book.tasks[id]; const job = jobOf(book, t); const what = job?.open.length > 1 ? `جزء من ${nameOf(job)}` : t && titleOf(book, t); if (t) run(dropTask(book, id), { label: `حذف ${what}`, text: `حذفت ${what}` }); },
+    remove: (id) => {
+      const t = book.tasks[id]; if (!t) return; const job = jobOf(book, t); const what = job?.open.length > 1 ? `جزء من ${nameOf(job)}` : titleOf(book, t);
+      run(dropTask(book, id), { label: `حذف ${what}`, text: `حذفت ${what}${t.amt && job.open.some((x) => x.id !== id) ? `، ووزّعت ${amount(t.amt, job.unit)} على الباقي` : ''}` });
+    },
     catchUp: () => {
       const r = catchUp(book, today, minute);
       const top = peakOf(forecast(r.book, today, Math.max(7, horizon(r.book, today))));

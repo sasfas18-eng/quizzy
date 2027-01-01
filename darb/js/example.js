@@ -37,7 +37,7 @@ export function exampleChanges(today, now) {
       });
     });
   }
-  const own = { kind: 'own', subj: 'demo:stat', title: 'حل واجب الإحصاء', mins: 30, note: '', done: 0, doneOn: null, job: 'demo:own', due: add(today, 3) }; // handed in three days from now, in two parts
+  const own = { kind: 'own', subj: 'demo:stat', title: 'حل 20 سؤال إحصاء', mins: 30, note: '', done: 0, doneOn: null, job: 'demo:own', due: add(today, 3), unit: 'q', start: 1, amt: 10 }; // handed in three days from now: ten questions today, ten in two days
   out.push(['tasks', { ...own, id: 'demo:own', date: today }], ['tasks', { ...own, id: 'demo:own:2', date: add(today, 2) }]);
   CARDS.forEach(([subj, q, a, wait, level], i) => out.push(['cards', { id: `demo:card:${i}`, q, a, subj, task: '', due: now + wait * day - 6e4, level, seen: level ? now - 2 * day : 0 }]));
   return out.map(([k, r]) => [k, cleanRecord(k, r.id, r)]);

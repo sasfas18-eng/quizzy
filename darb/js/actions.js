@@ -3,7 +3,7 @@ import { DAYS, add, by, clock, dayMonth, dayName, daysCount, diff, dow, duration
 import { prayerWalls } from './prayers.js';
 import { classDays, courses, lecturesDue, weekWord } from './classes.js';
 import { PACE, capacityOf, cushions, makePlan, safeStart, state, stateOf } from './planner.js';
-import { jobChanges, nameOf, offShut, partsCount, slideJobs } from './jobs.js';
+import { eachDay, giveUp, itsNumbers, jobChanges, keptNumbers, nameOf, offShut, partsCount, slideJobs } from './jobs.js';
 import { isExample } from './example.js';
 import * as M from './model.js';
 
@@ -30,7 +30,7 @@ function lectureNumber(book, lec) {
 const partsCache = new WeakMap();
 const partWords = (l, t) => (l.length > 1 ? `الجزء\u00a0${l.findIndex((x) => x.id === t.id) + 1} من ${l.length}` : '');
 export function partOf(book, t) {
-  const job = M.jobOf(book, t); if (job) return partWords(job.parts, t);
+  const job = M.jobOf(book, t); if (job) return itsNumbers(book, t) || partWords(job.parts, t);
   if (t.kind !== 'lec' || !t.t || t.t <= t.mins) return '';
   let m = partsCache.get(book.tasks);
   if (!m) {
@@ -46,8 +46,8 @@ export function partOf(book, t) {
 export function toggleTask(book, id, today, now = Date.now()) {
   const t = book.tasks[id];
   if (!t) return [];
-  if (t.done) return [['tasks', { ...t, done: 0, doneOn: null, date: t.date < today && t.doneOn === today ? today : t.date }]];
-  return [['tasks', { ...t, done: now, doneOn: today }]];
+  if (t.done) { const { nos, ...open } = t; return [['tasks', { ...open, done: 0, doneOn: null, date: t.date < today && t.doneOn === today ? today : t.date }]]; }
+  return [['tasks', { ...t, done: now, doneOn: today, ...keptNumbers(book, t) }]];
 }
 // A lecture with all its parts: the open ones are done together, and a finished lecture opens again whole.
 export const toggleLecture = (book, l, today, now = Date.now()) => l.parts.filter((t) => !!t.done === l.done).flatMap((t) => toggleTask(book, t.id, today, now));
@@ -128,7 +128,7 @@ export function dropTask(book, id) {
   if (!t) return [];
   // A lecture goes with all its parts.
   if (t.kind === 'lec') return M.tasksOf(book).filter((x) => x.kind === 'lec' && (x.lec || x.id) === (t.lec || t.id)).map((x) => ['tasks', { ...x, x: 1 }]);
-  return [['tasks', { ...t, x: 1 }]];
+  return t.job ? giveUp(book, t) : [['tasks', { ...t, x: 1 }]];
 }
 // A task that comes again, every study day or on the same day every week. Each time is a task of its own.
 export function repeatDates(first, every, times, off = []) {
@@ -150,7 +150,7 @@ export function editSeries(book, t, to) {
 export function layJob(book, f, parts, today, minute, how = {}) {
   const r = replan(book, today, minute, { also: jobChanges(book, f, parts, how) }); const days = [...new Set(parts.map((p) => p.date))]; const on = new Set(days);
   const heavy = M.forecast(r.book, today, Math.max(1, diff(today, f.due) + 1)).find((d) => on.has(d.date) && state(d.ratio) === 'crunch');
-  const text = `${days.length > 1 ? `وزّعتها على ${daysCount(days.length)}` : `${how.job || how.first ? 'صارت' : 'أضفتها'} ${to(relDay(days[0], today))}`}، وتسليمها ${relDay(f.due, today)}`;
+  const each = eachDay(parts, f.unit); const text = `${days.length > 1 ? `وزّعتها على ${daysCount(days.length)}${each ? `، ${each}` : ''}` : `${how.job || how.first ? 'صارت' : 'أضفتها'} ${to(relDay(days[0], today))}`}، وتسليمها ${relDay(f.due, today)}`;
   return { changes: r.changes, book: r.book, text: `${text}${heavy ? `. بس ${relDay(heavy.date, today)} صار فوق طاقتك` : r.moved ? '. ووزّعت محاضراتك حولها' : ''}` };
 }
 // What can be taken before its day: the next lecture, or else the next task that is bound to no hour and comes only once.

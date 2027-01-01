@@ -167,16 +167,17 @@ export function capWords(prefs) {
 }
 
 // Choose a day while seeing how full each one is.
-// One day to choose; or, with `parts` (day -> minutes), the days a task is spread over, each pressed and with its own part.
-export function DayStrip({ days, today, value, set, add = 0, label = 'اختر اليوم', id, parts = null }) {
+// One day to choose; or, with `parts` (day -> minutes), the days a task is spread over, each pressed and with its own part: its time, or
+// what `say` calls it.
+export function DayStrip({ days, today, value, set, add = 0, label = 'اختر اليوم', id, parts = null, say = null }) {
   const ref = useRef();
   useEffect(() => { ref.current?.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'center' }); }, []);
   return html`<div class="strip" role="group" aria-label=${label} ref=${ref} id=${id}>${days.map((d) => {
-    const part = parts?.get(d.date) || 0; const mine = parts ? part > 0 : d.date === value; const load = d.todo + part;
+    const part = parts?.get(d.date) || 0; const size = part && (say ? say(d.date) : duration(part)); const mine = parts ? part > 0 : d.date === value; const load = d.todo + part;
     const r = d.cap ? (load + (mine ? 0 : add)) / d.cap : 9;
     const st = d.cap ? state(r) : 'off'; const none = isOver(d) ? 'خالص' : 'فاضي'; const day = relDay(d.date, today).split(' ')[0];
-    return html`<button key=${d.date} type="button" class=${st} aria-pressed=${mine} onClick=${() => set(d.date)} aria-label=${`${day} ${dayMonth(d.date)} ${part ? `${duration(part)} منها` : d.off ? 'راحة' : d.todo ? `${duration(d.todo)}، ${d.todoLecs ? lectures(d.todoLecs) : tasksCount(d.open)}، ${STATE_WORD[st] || ''}` : none}`}>
-      <b>${day}</b> <small>${dayMonth(d.date)}</small> <i><u style=${{ height: `${Math.min(100, (d.cap ? load / d.cap : 0) * 100)}%` }}></u></i><small>${part ? duration(part) : d.off ? 'راحة' : d.todo ? duration(d.todo) : none}</small></button>`;
+    return html`<button key=${d.date} type="button" class=${st} aria-pressed=${mine} onClick=${() => set(d.date)} aria-label=${`${day} ${dayMonth(d.date)} ${part ? `${size} منها` : d.off ? 'راحة' : d.todo ? `${duration(d.todo)}، ${d.todoLecs ? lectures(d.todoLecs) : tasksCount(d.open)}، ${STATE_WORD[st] || ''}` : none}`}>
+      <b>${day}</b> <small>${dayMonth(d.date)}</small> <i><u style=${{ height: `${Math.min(100, (d.cap ? load / d.cap : 0) * 100)}%` }}></u></i><small>${part ? size : d.off ? 'راحة' : d.todo ? duration(d.todo) : none}</small></button>`;
   })}</div>`;
 }
 

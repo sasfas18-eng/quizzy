@@ -1,6 +1,7 @@
 // A week said in one sentence: «فيزياء 4 محاضرات ورياضيات 3 إلى الخميس». Plain rules and no network, so it follows every key.
 // What comes out is only a suggestion: it fills the rows of the week, and the student sees them before anything is laid on a day.
 import { MONTHS, add, diff, dow, valid, westernDigits } from './dates.js';
+import { amount, numbersWords } from './jobs.js';
 import { clean } from './model.js';
 
 const flat = (s) => s.toLowerCase().replace(/[\u064b-\u0652\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/[ىئ]/g, 'ي').replace(/ؤ/g, 'و');
@@ -29,8 +30,8 @@ const MOST = 100; const COURSE = 60; // more than this, without the word «lectu
 
 const DAY = ['الاحد', '(?:الاثنين|الثنين)', '(?:الثلاثاء|الثلاثا|الثلوث)', '(?:الاربعاء|الاربعا|الربوع)', 'الخميس', 'الجمعه', 'السبت'];
 const UNTIL = '(?:و?(?:الي|لين|لحد|لغايه|حتي|بحد|قبل|اخرها|اخر موعد)|ل)';
-const TIME = '(?:(\\d{1,3})\\s*(?:دقيقه|دقايق|د|mins?|minutes?)|(نص ساعه|نصف ساعه|ساعه الا ربع|ساعه وربع|ساعه ونص|ساعه ونصف|ساعتين|ساعه))';
-const HOURS = new Map([['نص ساعه', 30], ['نصف ساعه', 30], ['ساعه الا ربع', 45], ['ساعه', 60], ['ساعه وربع', 75], ['ساعه ونص', 90], ['ساعه ونصف', 90], ['ساعتين', 120]]);
+const TIME = '(?:(\\d{1,3})\\s*(?:دقيقه|دقايق|د|mins?|minutes?)|(دقيقتين|نص ساعه|نصف ساعه|ساعه الا ربع|ساعه وربع|ساعه ونص|ساعه ونصف|ساعتين|ساعه))';
+const HOURS = new Map([['دقيقتين', 2], ['نص ساعه', 30], ['نصف ساعه', 30], ['ساعه الا ربع', 45], ['ساعه', 60], ['ساعه وربع', 75], ['ساعه ونص', 90], ['ساعه ونصف', 90], ['ساعتين', 120]]);
 const LECTURE = '(?:محاضره|وحده|واحده|درس|lecture)';
 const numberOf = (w) => (/^\d+$/.test(w) ? +w : NUMBERS.get(flat(w)) || 0);
 
@@ -45,13 +46,17 @@ function untilOf(text, today) {
   take('(?:خلال|علي|في|ب)\\s*(?:(\\d{1,2}|[\\u0621-\\u064a]+)\\s+)?(ايام|يوم|يومين|اسبوع|اسبوعين)', (m, [n, unit]) => { const u = flat(unit); const k = n ? numberOf(n) : 1; return k ? add(today, (u === 'يومين' ? 2 : u === 'اسبوعين' ? 14 : u === 'اسبوع' ? 7 * k : k) - 1) : ''; });
   return [by && diff(today, by) < 1 ? add(today, 1) : by && diff(today, by) > 60 ? add(today, 60) : by, text];
 }
-// How long each lecture is.
-function minutesOf(text) {
+// How long each of them is, and the words less that: «كل محاضرة 45 دقيقة»، «3 دقايق للصفحة».
+function eachIn(text, one, more = []) {
   let mins = 0;
   const take = (p) => { text = text.replace(rx(p), (m, pre, n, w) => { mins = n ? +n : HOURS.get(flat(w || '').replace(/\s+/g, ' ')) || mins; return ' '; }); };
-  take(`و?(?:(?:كل|مده|وقت|طول|each)\\s+(?:ال)?|ال)${LECTURE}\\s+(?:(?:مدتها|تاخذ|حوالي|تقريبا)\\s+)*${TIME}(?:\\s+تقريبا)?`);
-  take(`و?${TIME}\\s+(?:لكل|كل|لل|ل|per)\\s*${LECTURE}`); take(`و?(?:مدتها\\s+)?${TIME}`);
-  return [mins && Math.min(600, Math.max(5, mins)), text];
+  take(`و?(?:(?:كل|مده|وقت|طول|each)\\s+(?:ال)?|ال)${one}\\s+(?:(?:مدت(?:ه|ها)|[يت]اخذ|يبيل(?:ه|ها)|حوالي|تقريبا)\\s+)*${TIME}(?:\\s+تقريبا)?`);
+  take(`و?${TIME}\\s+(?:لكل|كل|لل|ل|per)\\s*${one}`); more.forEach(take);
+  return [mins, text];
+}
+function minutesOf(text) {
+  const [mins, rest] = eachIn(text, LECTURE, [`و?(?:مدتها\\s+)?${TIME}`]);
+  return [mins && Math.min(600, Math.max(5, mins)), rest];
 }
 
 const bare = (s) => flat(clean(s)).split(' ').map((w) => w.replace(/^ال(?=..)/, '')).join(' ');
@@ -157,7 +162,7 @@ function daysNamed(today) {
     [`(\\d{1,2})\\s*(${MONTHS.map(flat).join('|')}|(?:${MONTHS_EN.join('|')})[a-z]*)(?:\\s+(\\d{4}))?`, (d, m, y) => on(d, month(m), y)],
     ...DAY.map((d, i) => [`(?:يوم\\s+)?${d}${COMING}`, () => week(i)]), ...ENGLISH.map((d, i) => [`(?:next\\s+)?${d}(?:day)?`, () => week(i)]),
     ['بعد\\s+(?:بكره|بكرا|باكر|غدا?)', () => add(today, 2)], ['بكره|بكرا|باكر|غدا?|tomorrow', () => add(today, 1)], ['اليوم|الليله|today|tonight', () => today],
-    ['بعد\\s+(?:(\\d{1,2}|[\\u0621-\\u064a]+)\\s+)?(ايام|يومين|يوم|اسبوعين|اسبوع|اسابيع)', (n, unit) => { const u = flat(unit); const k = n ? numberOf(n) : 1; return k ? add(today, u === 'يومين' ? 2 : u === 'اسبوعين' ? 14 : /^اس/.test(u) ? 7 * k : k) : ''; }],
+    ['بعد\\s+(?:(\\d{1,2}|[\\u0621-\\u064a]+)\\s+)?(ايام|يومين|يوم|اسبوعين|اسبوع|اسابيع|شهرين|شهر)', (n, unit) => { const u = flat(unit); const k = n ? numberOf(n) : 1; return k ? add(today, u === 'يومين' ? 2 : u === 'اسبوعين' ? 14 : u === 'شهرين' ? 60 : u === 'شهر' ? 30 * k : /^اس/.test(u) ? 7 * k : k) : ''; }],
     ['(?:نهايه|اخر)\\s+(?:الاسبوع|هالاسبوع)', () => add(today, dow(today) < 4 ? 4 - dow(today) : dow(today) < 6 ? 6 - dow(today) : 5)], // the last day of classes, or of the weekend
     [`الاسبوع\\s+(?:الجاي|القادم|المقبل|الثاني)`, () => add(today, 7 - dow(today))], // its first day, to be on the safe side
   ];
@@ -176,9 +181,40 @@ function lengthIn(text) {
   const bar = !mins && text.match(/\|\s*(\d{1,4})\s*$/); if (bar) { mins = +bar[1]; text = text.slice(0, bar.index); }
   return [mins, text];
 }
-// {title, due, mins}: mins is 0 when it was not said. Nothing for a text that names no day to hand it in.
+// What a task is counted in, as it is written: one or more of them, two, and the short form that stands only before the numbers.
+const COUNTED = [['p', 'صفحه|صفحات|pages?|pgs?', 'صفحتين', '|ص|pp?\\.?'], ['s', 'سلايد(?:ات|ز)?|شريحه|شرايح|slides?', 'سلايدين|شريحتين', ''], ['q', 'سؤال|سوال|اسيله|questions?', 'سؤالين|سوالين', ''], ['m', 'مساله|مسايل|problems?', 'مسالتين', ''], ['e', 'تمرين|تمارين|exercises?', 'تمرينين', '']];
+const HUNDREDS = new Map([['ميه', 100], ['مايه', 100], ['ميتين', 200], ['مايتين', 200], ...['ثلاث', 'اربع', 'خمس', 'ست', 'سبع', 'ثمان', 'تسع'].flatMap((w, i) => ['ميه', ' ميه', 'مايه', ' مايه'].map((h) => [w + h, (i + 3) * 100]))]);
+const WORD = `(?:${[...NUMBERS.keys(), ...HUNDREDS.keys()].filter((w) => /[\u0621-\u064a]/.test(w)).sort((a, b) => b.length - a.length).join('|')})`;
+const worth = (s) => (/^\d+$/.test(s) ? +s : s.split(/\s+و/).reduce((n, w) => n + (HUNDREDS.get(flat(w).replace(/\s+/g, ' ')) || numberOf(w)), 0));
+const around = (p) => new RegExp(`((?:^|[\\s(«"،,:])(?:[وبل]|ال)?)(${loose(p)})(?=$|[\\s)»"،,؛;:.])`, 'gi');
+// For each kind: the numbers it goes from and to («من صفحة 30 إلى 90»، «ص 30-90»، «الأسئلة من 1 إلى 20»), and how many there are
+// («60 صفحة»، «خمسة وعشرين سؤال»). «واجب 3 صفحة 45» and «10 صفحات كل يوم» do not say how many.
+const SAID = COUNTED.map(([unit, some, two, short]) => [unit,
+  around(`(?:من\\s+)?(?:ال)?(?:${some}${short})\\s*(?:رقم\\s+)?(?:من\\s+)?(\\d{1,5})\\s*(?:[-–—]|الي|لين|لحد|لغايه|حتي|ل|to|till|until)\\s*(?:ال)?(?:(?:${some}${short})\\s*)?(\\d{1,5})`),
+  around(`(?:(\\d{1,4}|${WORD}(?:\\s+و${WORD})?)\\s*(?:${some})|${two})(?!\\s*\\d)(?!\\s+(?:كل\\s+يوم|يوميا|باليوم|في\\s+اليوم|a\\s+day|per\\s+day))`)]);
+function rangeIn(text) {
+  for (const [unit, range] of SAID) for (const [, pre, words, a, b] of text.matchAll(range)) if (+a > 0 && +b > +a && +b - +a < 5000) return { unit, amt: +b - +a + 1, start: +a, words, at: text.indexOf(pre + words) + pre.length, range: true };
+  return null;
+}
+const countsIn = (text) => SAID.flatMap(([unit, , many]) => [...text.matchAll(many)].map((m) => ({ unit, amt: m[3] ? worth(m[3]) : 2, start: 1, words: m[2], at: m.index + m[1].length })));
+// How many there are to do: {unit, amt, start, words}, with the words as they were written and where they stand. Nothing if the text does
+// not say it, or speaks of two different things.
+export function amountIn(text) {
+  const range = rangeIn(text); const rest = countsIn(range ? text.slice(0, range.at) + text.slice(range.at + range.words.length) : text);
+  return range ? (rest.length ? null : range) : rest.length === 1 && rest[0].amt > 1 ? rest[0] : null;
+}
+// The name of a task when its numbers change: what it says of the old ones follows, and anything else in it is the student's own.
+export function retitled(title, was, next) {
+  if (['unit', 'amt', 'start'].every((k) => was?.[k] === next?.[k])) return title; const said = was?.unit && next?.unit ? amountIn(title) : null; if (!said || said.unit !== was.unit || said.amt !== was.amt || (said.range && said.start !== was.start)) return title;
+  const words = said.range ? numbersWords(next, [[next.start, next.start + next.amt - 1]]) : amount(next.amt, next.unit); const from = said.range && /^من\s/.test(said.words) ? 'من ' : '';
+  return clean(`${title.slice(0, said.at)}${from}${words.replace(/\u00a0/g, ' ')}${title.slice(said.at + said.words.length)}`);
+}
+// {title, due, mins}: mins is 0 when it was not said. Nothing for a text that names no day to hand it in. If it says how many pages or
+// questions there are, {unit, amt, start} too.
+const HELD = '\ue000'; // stands for «صفحة 5-12» while the day is looked for, which would be read as one
 export function deadline(typed, today) {
-  let text = westernDigits(typed).replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069\u0640]/g, '').replace(/\u00a0/g, ' ').replace(/سل\u0651م/g, 'سلم'); let due = '';
+  let text = westernDigits(typed).replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069\u0640\ue000]/g, '').replace(/\u00a0/g, ' ').replace(/سل\u0651م/g, 'سلم'); let due = '';
+  const range = rangeIn(text); if (range) text = text.slice(0, range.at) + HELD + text.slice(range.at + range.words.length);
   text = text.replace(rx(`من\\s+(?:يوم\\s+)?(?:${DAY.join('|')}|اليوم|بكره)(?=\\s+(?:الي|لين|لحد|حتي)\\s)`), ' '); // «من الأحد إلى الخميس» ends on Thursday
   const take = (p, f) => { if (!due) text = text.replace(rx(p), (m, pre, ...g) => { const day = due ? '' : f(...g); if (!day || day < today) return m; due = day; return ' '; }); };
   const named = daysNamed(today); const near = (p) => `(?:(?:${ASK}|${TILL})\\s*:?\\s*(?:(?:هو|في|ب|يوم|on|by|نهايه|is)\\s+)*)(?:${p})`;
@@ -187,9 +223,10 @@ export function deadline(typed, today) {
   take('(?:لبكره|لبكرا)', () => add(today, 1));
   if (!due && rx(ASK).test(text)) for (const [p, f] of named) take(`(?:(?:في|ب|يوم|on)\\s+)*(?:${p})`, f);
   if (!due) return null;
-  let mins; [mins, text] = lengthIn(text);
-  const title = clean(text.replace(rx(ASK), ' ')).replace(/^[\s,،:؛.\-–—|]+|[\s,،:؛.\-–—|]+$/g, '').replace(/(?:^|\s)(?:و|في|يوم)$/, '').replace(/^(?:و|في|يوم)\s+/, '').trim();
-  return { title: title || 'واجب', due, mins };
+  let each = 0; [each, text] = eachIn(text, `(?:${COUNTED.map(([, some]) => some).join('|')})`); let mins; [mins, text] = lengthIn(text);
+  const much = amountIn(text.replace(HELD, range?.words || '')); if (much && each && !mins) mins = each * much.amt;
+  const title = clean(text.replace(rx(ASK), ' ').replace(HELD, range?.words || ' ')).replace(/^[\s,،:؛.\-–—|]+|[\s,،:؛.\-–—|]+$/g, '').replace(/(?:^|\s)(?:و|في|يوم)$/, '').replace(/^(?:و|في|يوم)\s+/, '').trim();
+  return { title: title || 'واجب', due, mins, ...(much ? { unit: much.unit, amt: much.amt, start: much.start } : {}) };
 }
 // The subject a task is about, by the subject's name in it: «واجب الإحصاء». The longest, where one name holds another.
 export const subjectIn = (subjects, title) => {
