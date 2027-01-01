@@ -3,7 +3,7 @@
 const account = require('./account.cjs');
 const [,, url, out, W, H, dark] = process.argv;
 (async () => {
-  const { NOW, docs, ok, items, until, device, toasts, fits, end } = await account({ url, out, W, H, dark });
+  const { NOW, docs, ok, items, until, device, toasts, fits, end } = await account({ url, out, W, H, dark, sunday: true });
   const DAY = 864e5; const HOUR = 36e5; const iso = (n) => new Date(+NOW + n * DAY).toISOString().slice(0, 10); const flat = (s) => s.replace(/[\u00a0\s]+/g, ' ');
   const hero = async (p) => flat(await p.locator('.hero').innerText()); const main = async (p) => flat(await p.locator('#main').innerText()); const go = async (p, h, wait) => { await p.evaluate((x) => { location.hash = x; }, h); await p.waitForSelector(wait); };
   const button = (p, name) => p.getByRole('button', { name, exact: true }); const stone = (p) => p.locator('.day-list .station:not(.done) .stone').first(); const lecs = (s) => items('tasks').filter((t) => t.kind === 'lec' && !t.x && (!s || t.subj === s)).sort((a, b) => a.n - b.n);

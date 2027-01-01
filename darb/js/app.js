@@ -81,8 +81,10 @@ function Root() {
   const drop = useCallback((id) => setToasts((l) => l.filter((t) => t.id !== id)), []);
   const toast = useCallback((text, act = null, ms = 7000) => { // `act` is one button, or a list of them
     const id = Math.random(); const acts = !act ? [] : Array.isArray(act[0]) ? act : [act];
-    // One message at a time: an older «تراجع» would take back the newer change. Only another kind of offer may wait.
-    setToasts((l) => [...l.filter((t) => t.acts.length && t.acts[0][0] !== UNDO && !(acts.length > 1 && t.acts.length > 1)).slice(-1), { id, text, acts, at: Date.now() }]);
+    // One message at a time: an older «تراجع» would take back the newer change. Only another kind of offer may wait, and a
+    // question no longer than the tap it came with.
+    const now = Date.now(); const stays = (t) => (t.acts.length > 1 ? acts.length < 2 && now - t.at < 100 : t.acts.length && t.acts[0][0] !== UNDO);
+    setToasts((l) => [...l.filter(stays).slice(-1), { id, text, acts, at: now }]);
     setTimeout(() => drop(id), ms);
   }, []);
   const undo = () => { const what = store.takeBack(); if (what) toast(`تراجعت عن: ${what}`, null, 3500); };

@@ -14,10 +14,12 @@ const later = (p, ms) => p.evaluate((d) => { const now = Date.now; Date.now = ()
 const feather = (p, i) => p.locator('.feather').nth(i).locator('.hit').click({ force: true });
 const stone = (p) => p.locator('.station:not(.done) .stone').first();
 let browser;
+// The days of the week are not alike, so it is always a Sunday here, at the hour it really is.
+const sunday = (days) => { const D = Date; const shift = days * 864e5; globalThis.Date = class extends D { constructor(...a) { if (a.length) super(...a); else super(D.now() + shift); } static now() { return D.now() + shift; } }; };
 const open = async (more = {}, before = null) => {
   const c = await browser.newContext({ viewport: { width: +w, height: +h }, colorScheme: dark === '1' ? 'dark' : 'light', hasTouch: true, ...more });
   const p = await c.newPage(); p.errors = []; p.on('pageerror', (e) => p.errors.push(e.message)); p.on('console', (m) => m.type() === 'error' && p.errors.push(m.text()));
-  if (before) await p.addInitScript(before);
+  await p.addInitScript(sunday, (7 - new Date().getDay()) % 7); if (before) await p.addInitScript(before);
   await p.goto(url); await p.waitForSelector('.hero h1'); await p.getByRole('button', { name: 'شوف مثال' }).click(); await p.waitForSelector('.station'); return p;
 };
 const road = async (p) => { await p.evaluate(() => { location.hash = 'path'; }); await p.waitForSelector('.road'); };

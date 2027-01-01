@@ -7,14 +7,15 @@ const shim = () => {
     onSnapshot(next) { let last = -1; const tick = async () => { const v = await window.__db('version'); if (v !== last) { last = v; const all = await window.__db('all', path); next({ metadata: { fromCache: false }, docs: all.map(([id, d]) => ({ id, exists: true, data: () => d })) }); } }; tick(); const t = setInterval(tick, 60); return () => clearInterval(t); } });
   const kinds = { db: { collection: col }, user: { id: async () => 'u_test' } }; window.claude = { use: async (n) => (n === 'sample' ? (await window.__read() ? { limits: async () => ({ images: { maxCount: 4 } }), json: async (q, o) => window.__read(String(q), !!o?.images) } : null) : kinds[n] || null) };
 };
-module.exports = async ({ url, out, W = 820, H = 1180, dark = '0' }) => {
+// `sunday` is for a journey that counts on a day's own time: the days of the week are not alike.
+module.exports = async ({ url, out, W = 820, H = 1180, dark = '0', sunday = false }) => {
   const docs = new Map(); let ver = 0; const state = { slow: 0, writes: 0, left: 0, fails: 0 }; const errs = []; const b = await chromium.launch();
   const call = async (op, path, id, body) => {
     if (state.slow && op === 'all') await new Promise((r) => setTimeout(r, state.slow));
     if (op === 'version') return ver; if (op === 'all') return [...docs].map(([k, v]) => [k, v]);
     const data = JSON.parse(body); state.writes++; if (id === 'widget') state.left++; if (op === 'update') { if (!docs.has(id)) return { error: 'invalid_argument' }; deep(docs.get(id), data); } else docs.set(id, data); ver++; return { ok: 1 };
   };
-  const NOW = new Date(new Date().toISOString().slice(0, 10) + 'T16:10:00Z');
+  const NOW = new Date(new Date(Date.now() + (sunday ? (7 - new Date().getUTCDay()) % 7 : 0) * 864e5).toISOString().slice(0, 10) + 'T16:10:00Z');
   const ok = (c, what, more = '') => { console.log(`${c ? 'ok ' : 'NOT OK'} ${what}${c ? '' : ` ${more}`}`); if (!c) state.fails++; };
   return {
     b, docs, state, NOW, ok, min36: (back) => Math.round((+NOW - back * 6e4) / 6e4).toString(36),
