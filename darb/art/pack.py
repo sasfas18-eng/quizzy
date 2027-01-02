@@ -83,6 +83,8 @@ if all(os.path.exists(f + '.png') for f in T):
     S = Image.new('RGBA', (3 * 256, 256))
     for i, f in enumerate(T): S.alpha_composite(Image.open(f + '.png').convert('RGBA').resize((256, 256), Image.LANCZOS), (i * 256, 0))
     bleed(S).save(OUT + 'places.webp', quality=88, alpha_quality=92, method=6, exact=True); sizes['places'] = os.path.getsize(OUT + 'places.webp')
+T = f'{RAW}/night/fanous.png'  # the lantern of Ramadan
+if os.path.exists(T): bleed(Image.open(T).convert('RGBA').resize((200, 400), Image.LANCZOS)).save(DARB + '/img/fanous.webp', quality=88, alpha_quality=92, method=6, exact=True); sizes['fanous'] = os.path.getsize(DARB + '/img/fanous.webp')
 json.dump(kept, open(KEPT, 'w'))
 with open(DARB + '/js/sprites.js', 'w') as f:
     f.write('// Made by art/pack.py: where each picture lies in its sheet (img/farm), as left, top, width, height, and the foot it stands on.\n// In the sheets that begin with «grow-» the last four say where it stands on the view, in ten-thousandths.\nexport const SHEETS = {\n')

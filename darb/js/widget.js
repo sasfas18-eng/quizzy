@@ -1,11 +1,12 @@
 // The iPad's widget is an artifact of its own: the timer and the schedule on the Home Screen. It cannot read the
 // student's account, so the page leaves a short schedule there, and a daily task carries it over. The widget's links
 // come back here: its running clock, a lecture to open, or a finished session to keep. Its own code is in widget/.
-import { add, hourWords, lectures, plainSpaces, studyNow } from './dates.js';
+import { add, hourWords, lectures, plainSpaces } from './dates.js';
 import * as M from './model.js';
 import { partOf, reviewed, subjectOf, titleOf } from './actions.js';
 import { itsNumbers } from './jobs.js';
 import { isOn } from './timer.js';
+import { newDayOn, nowFor } from './ramadan.js';
 
 const ROOM = 20; const DAYS = 10; // what the widget keeps
 const GATES = 4; const LATE = 5; // of these: exams, and missed lectures before the coming ones
@@ -51,7 +52,7 @@ export function feedOf(book, today) {
     for (const t of open) if (t.date === day) { const tone = subjectOf(book, t.subj)?.tone || 0; by.set(tone, (by.get(tone) || 0) + t.mins); }
     return { day, load: [...by].map(([tone, mins]) => `${tone}-${mins}`).join(' ') };
   });
-  return { newDay: book.prefs.newDay, items, days };
+  return { newDay: newDayOn(book.prefs, add(today, 1)), items, days };
 }
 
 // ---- its links ----------------------------------------------------------------------------------
@@ -120,7 +121,7 @@ export function timerOf(book, { id, as, mins, rest, left, until, key }) {
 // A finished one as the page keeps it.
 export function sessionFrom(book, { id, mins, end, part }, task) {
   const t = task ? book.tasks[task] : null; const had = book.sessions[id];
-  return { id, at: end, date: studyNow(book.prefs.newDay, new Date(end - mins * MIN)).today, mins, task: t ? t.id : '', subj: t?.subj || '', title: t ? titleOf(book, t) : '', label: subjectOf(book, t?.subj)?.name || '', tree: had ? had.tree : book.prefs.tree, note: had?.note || '', part };
+  return { id, at: end, date: nowFor(book.prefs, new Date(end - mins * MIN)).today, mins, task: t ? t.id : '', subj: t?.subj || '', title: t ? titleOf(book, t) : '', label: subjectOf(book, t?.subj)?.name || '', tree: had ? had.tree : book.prefs.tree, note: had?.note || '', part };
 }
 
 // ---- the student's own widget ---------------------------------------------------------------------

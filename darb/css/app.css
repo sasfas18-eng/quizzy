@@ -206,7 +206,8 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;bor
 .road-box{position:relative;margin-top:52px}.road{display:grid}
 .road-day{display:grid;grid-template-columns:88px minmax(0,1fr);gap:18px}
 .rail{position:relative;min-height:92px}
-.track{position:absolute;inset:0;width:88px;height:100%;overflow:visible}
+/* each piece goes a little way under the next one: where a day ends between two pixels there would be a gap */
+.track{position:absolute;inset:0;width:88px;height:calc(100% + 1px);overflow:visible}
 .track path{fill:none}.track .bed{stroke:light-dark(#f3dfc4,#3d2f4d);stroke-width:20;stroke-linecap:butt}.track .dash{stroke:light-dark(#d3a873,#8a6b62);stroke-width:2.500;stroke-dasharray:3 9;stroke-linecap:round}
 .node{position:absolute;top:0;width:60px;display:grid;place-items:center;min-height:52px}
 .post{display:grid;place-items:center;width:46px;height:52px;border-radius:23px 23px 8px 8px;font:700 1.12rem var(--head);font-style:normal;background:light-dark(#6a48b5,#7a59c8);color:#fff}
@@ -331,7 +332,25 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;bor
 .draft-more,.weekly{display:grid;gap:14px}.weekly .muted,.late-say{margin-top:-4px}.late-say{color:var(--crunch);font-weight:600}.opened{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:12px 16px;border-radius:var(--r);background:var(--green-soft)}.opened>div{flex:1 1 180px}.sown{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin-top:-2px}.sown p{font-weight:600}.paste{display:grid;gap:8px}
 .more{display:flex;align-items:center;gap:6px;min-height:44px;font-weight:600;color:var(--violet-ink)}.more .i{transition:transform .2s}.more[aria-expanded=true] .i{transform:rotate(180deg)}
 .caps{display:grid;gap:2px}.cap-row{display:flex;align-items:center;justify-content:space-between;padding:3px 0;font-weight:600}.cap-row.rest>span,.cap-row.rest output{color:var(--muted)}
-.skip-add{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px}.skip-add .btn{margin-top:30px;align-self:start}
+/* Ramadan: a piece of its night sky on the page, in both looks, with the lantern hanging in it */
+.fanous{display:block;flex:none;aspect-ratio:1/2;background:url(../img/fanous.webp) 0 0/100% 100% no-repeat;transform-origin:50% 7%}
+.fast-sky{--glow:52px;position:relative;overflow:hidden;overflow:clip;color:#f1eafb;background:radial-gradient(circle 3.2em at calc(100% - var(--glow)) calc(var(--glow)*1.5),#f6a94a59,#f6a94a00),radial-gradient(1.2px 1.2px at 9% 11px,#fff,#fff0),radial-gradient(1.8px 1.8px at 27% 8px,#ffe9c7,#ffe9c700),radial-gradient(1.2px 1.2px at 44% 13px,#fff,#fff0),radial-gradient(1.6px 1.6px at 4% 34px,#d9cdec,#d9cdec00),radial-gradient(1.2px 1.2px at 66% 7px,#fff,#fff0),linear-gradient(#2a1f55,#3b2a6e)}
+.fast-sky p{color:#d9cdf3}.fast-sky b,.fast-sky h2{color:#fff}.fast-sky .more{color:#ffc98f}
+.fast-card{display:grid;grid-template-columns:auto minmax(0,1fr);gap:14px 16px;align-items:center;padding:0 16px 16px;border-radius:26px;--glow:54px}.fast-card>div:not(.fast-ways){padding-top:18px}.fast-card h2{font-size:1.5rem;line-height:1.4}
+.fast-card .fanous{animation:sway 4.6s ease-in-out infinite alternate}
+@keyframes sway{from{transform:rotate(-2.600deg)}to{transform:rotate(2.600deg)}}
+.fast-ways{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.fast-card .fast-ways{grid-column:1/-1}
+.fast-ways button{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 8px;align-items:center;align-content:center;min-height:64px;padding:10px 12px;border-radius:16px;text-align:start;background:var(--field)}.fast-ways .i{color:var(--violet-ink)}.fast-ways b{font-weight:650;line-height:1.4}.fast-ways small{grid-column:1/-1;color:var(--muted);line-height:1.45}
+.fast-ways button[aria-pressed=true]{background:var(--violet);color:var(--on-violet)}.fast-ways [aria-pressed=true] .i,.fast-ways [aria-pressed=true] small{color:inherit}
+.fast-sky .fast-ways button{background:#ffffff1f}.fast-sky .fast-ways .i{color:#ffc98f}.fast-sky .fast-ways small{color:#d9cdf3}
+@media(hover:hover){.fast-ways button:not([aria-pressed=true]):hover{background:var(--violet-soft)}.fast-sky .fast-ways button:hover{background:#ffffff33}}
+.fast-line{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 14px;align-items:start;padding:0 18px 12px;border-radius:20px;--glow:35px}.fast-line>div{padding-top:12px}.fast-line b{font-size:1.12rem;font-weight:700}.fast-line p{line-height:1.6}
+.fast-sky+.day-list,.fast-sky+.fast-line{margin-top:26px}
+.fast-much{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+/* on the road: lanterns along it, and a word where Ramadan begins or an Eid comes */
+.lamp{position:absolute;top:0;inset-inline-end:0;width:30px;height:62px}.lamp.start{inset-inline:0 auto;transform:scaleX(-1)}.lamp svg{display:block;fill:none;stroke:light-dark(#7b5a3a,#a98a66);stroke-width:2.500;stroke-linecap:round}.lamp .fanous{position:absolute;top:5px;left:0}
+.mark-say{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;padding:10px;padding-inline-start:16px;border-radius:16px;background:var(--violet-soft)}.mark-say p{display:flex;flex-wrap:wrap;gap:0 8px;flex:1 1 130px;min-width:0}.mark-say b{font-weight:650}.mark-say span{color:var(--muted)}.mark-say .chip{background:var(--card)}
+.breaks .chip.on{background:var(--green-soft)}.breaks .chip.on .i:first-child{color:var(--green)}.from-to{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:8px;align-items:end}.from-to>div{display:grid;gap:4px;min-width:0}.from-to label{color:var(--muted)}
 .verdict{display:flex;gap:14px;align-items:start;padding:14px 16px;border-radius:18px;background:var(--violet-soft);color:var(--violet-ink)}.verdict>b{font:700 1.2rem/1.5 var(--head);flex:none}.verdict>div{display:grid;gap:8px;color:var(--ink);justify-items:start}
 .verdict.full{background:var(--full-soft);color:var(--full)}.verdict.crunch{background:var(--crunch-soft);color:var(--crunch)}.verdict .chip{background:var(--card)}
 .parts{display:grid;gap:8px;justify-items:start;padding:14px 16px;border-radius:18px;background:var(--violet-soft)}.parts>p{font-weight:600}.parts small{color:var(--muted)}.parts .strip{justify-self:stretch}.parts .strip button{background:var(--card)}.parts .strip button[aria-pressed=true]{background:var(--violet)}.parts .strip [aria-pressed=true] small{color:inherit}.parts>.chip{background:var(--card)}
@@ -370,7 +389,8 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;bor
 .inked .sheet canvas,.inked .sheet img{filter:invert(.9) hue-rotate(180deg)}.inked .sheet:after{display:none}.inked .sheets{background:#0d0818}.inked .sheets-end{color:#efe7fb}
 .sheet-words{position:absolute;inset:0;overflow:clip;line-height:1;text-align:initial;-webkit-text-size-adjust:none;text-size-adjust:none;transform-origin:0 0}
 .sheet-words :is(span,br){position:absolute;color:transparent;white-space:pre;cursor:text;transform-origin:0 0}.sheet-words>:not(.markedContent),.sheet-words .markedContent span:not(.markedContent){z-index:1}.sheet-words span.markedContent{top:0;height:0}.sheet-words ::selection{background:#e8792b59}.sheet .sr{-webkit-user-select:none;user-select:none}
-.sheets-end{position:sticky;left:0;direction:rtl;display:grid;justify-items:center;gap:12px;padding:18px 16px 28px;text-align:center}.sheets-end .acts{justify-content:center}
+/* room under the last buttons for a message, so that it does not cover them */
+.sheets-end{position:sticky;left:0;direction:rtl;display:grid;justify-items:center;gap:12px;padding:18px 16px 92px;text-align:center}.sheets-end .acts{justify-content:center}
 .read-wait{direction:rtl;min-height:100%;display:grid;place-content:center;justify-items:center;gap:12px;padding:24px;text-align:center}.read-wait>.i{color:var(--violet-ink)}.read-wait input{background:var(--card)}
 @media(min-width:640px){.reader[open]{grid-template:"name tools time shut" auto "pages pages pages pages" minmax(0,1fr) "say say say say" 0/minmax(0,1fr) auto auto auto}.read-tools{padding:0 10px;border:0}.read-name{padding-inline-start:20px}.read-shut{margin-inline:6px 10px}}
 @media(max-width:639px){.read-time{padding:0 12px}.read-time span,.read-pick .btn .i{display:none}.read-pick .btn{padding-inline:12px}.read-pick{gap:6px}.read-pick label{gap:5px}.reader .read-pick input,.reader .read-page input{width:50px}}
@@ -403,6 +423,7 @@ body .mini~.toasts{bottom:96px}
   .stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.panel.wide{grid-column:1/-1}
 }
 @media(max-width:759px){
+  .from-to{grid-template-columns:repeat(2,minmax(0,1fr))}.from-to .btn{grid-column:1/-1}
   .hero-in{grid-template-columns:minmax(0,1fr);padding:0 16px;gap:0;min-height:0}
   .words{padding:24px 0 0;max-width:none}.hero h1{font-size:2.05rem}.lead{font-size:1.06rem}
   .crest-box{max-width:460px;margin-inline:auto;width:100%;margin-top:-4px}

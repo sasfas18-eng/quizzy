@@ -159,11 +159,12 @@ export function CapEditor({ cap, off, set, idp = 'cap' }) {
       </div></div>`;
   })}</div>`;
 }
-export function capWords(prefs) {
+// `fast`: Ramadan is among the days it is said of.
+export function capWords(prefs, fast = false) {
   const by = new Map();
   for (const d of [0, 1, 2, 3, 4, 5, 6]) { const m = prefs.off.includes(d) ? 0 : prefs.cap[d]; by.set(m, [...(by.get(m) || []), d]); }
   const list = [...by].sort((a, b) => b[1].length - a[1].length);
-  return list.map(([m, ds], i) => (i === 0 && ds.length > 1 ? `${m ? duration(m) : 'راحة'} في اليوم` : `${ds.map((d) => DAYS[d]).join(' و')} ${m ? duration(m) : 'راحة'}`)).join('، ');
+  return list.map(([m, ds], i) => (i === 0 && ds.length > 1 ? `${m ? duration(m) : 'راحة'} في اليوم` : `${ds.map((d) => DAYS[d]).join(' و')} ${m ? duration(m) : 'راحة'}`)).join('، ') + (fast && prefs.fast && prefs.fastCap ? `، وفي رمضان ${duration(prefs.fastCap)}` : '');
 }
 
 // Choose a day while seeing how full each one is.

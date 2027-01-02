@@ -1,7 +1,8 @@
 // The focus timer. It is a record like any other, so it survives a reload and follows the student to
 // another device. Time is measured against the clock, never by counting ticks.
-import { add, studyNow } from './dates.js';
+import { add } from './dates.js';
 import { live, uid } from './model.js';
+import { nowFor } from './ramadan.js';
 
 export const MODES = { focus: 'تركيز', short: 'استراحة قصيرة', long: 'استراحة طويلة' };
 export const isOn = (t) => !!t && !t.x;
@@ -19,21 +20,21 @@ const began = (t) => t.until - t.left; // when it was started, or went on after 
 // The study day now. A focus session that began before the day changed keeps that day open until it ends,
 // so nobody is told in the middle of a task that they missed it.
 export function dayNow(prefs, t, now = Date.now()) {
-  const n = studyNow(prefs.newDay, new Date(now));
+  const n = nowFor(prefs, new Date(now));
   if (!running(t) || t.mode !== 'focus' || isOver(t, now)) return n;
-  const was = studyNow(prefs.newDay, new Date(began(t))).today;
+  const was = nowFor(prefs, new Date(began(t))).today;
   return was === add(n.today, -1) ? { today: was, minute: n.minute + 1440 } : n;
 }
 
 // The session a focus timer leaves behind. Its id is the timer's, so two devices finishing the same
 // timer record it once. An early stop keeps its minutes as a sapling.
-export function sessionOf(t, now, { title = '', label = '', newDay = 0 } = {}) {
+export function sessionOf(t, now, { title = '', label = '', prefs = { newDay: 0 } } = {}) {
   if (!isOn(t) || t.mode !== 'focus') return null;
   const over = t.until ? t.until <= now : t.left <= 0;
   const end = over && t.until ? t.until : now;
   const mins = over ? t.length : Math.floor((t.length * 6e4 - leftOf(t, now)) / 6e4);
   if (mins < 1) return null;
-  return { id: t.id, at: end, date: studyNow(newDay, new Date(t.until ? began(t) : end)).today, mins, task: t.task, subj: t.subj, title, label, tree: t.tree, note: '', part: over ? 0 : 1 };
+  return { id: t.id, at: end, date: nowFor(prefs, new Date(t.until ? began(t) : end)).today, mins, task: t.task, subj: t.subj, title, label, tree: t.tree, note: '', part: over ? 0 : 1 };
 }
 export const KEEP_FROM = 5; // minutes: a shorter try is not worth a line in the log
 

@@ -41,6 +41,11 @@ test('of the days to come it shows what the plan brings, after all that stands t
   const past = stretch('month', T, 1); const p = daysOf(b, T, past); assert.deepEqual([p.last, p.days, p.now], ['2026-12-31', 30, 30]); assert.equal(daysOf(b, T, stretch('day', T)).days, 0); assert.equal(daysOf(b, T, stretch('week', T)).last, add(T, 5)); assert.equal(say(b, '2026-12-31', past), 'ما زرعت شي إلى هذا اليوم');
 });
 
+test('each tree of today has a lantern at night, and in Ramadan those of its days before keep theirs', () => {
+  const b = put(M.emptyBook(), [sit('s1', '', '2027-02-06'), sit('s2', '', '2027-02-08'), sit('s3', '', '2027-02-15'), sit('s4', '', '2027-03-09')]); const lit = (on) => farmOn(b, on, on, stretch('year', on)).trees.filter((t) => t.lamp).map((t) => t.id);
+  assert.deepEqual(['2027-02-06', '2027-02-07', '2027-02-08', '2027-02-15', '2027-02-16', '2027-03-08', '2027-03-09'].map(lit), [['s1'], [], ['s2'], ['s2', 's3'], ['s2', 's3'], ['s2', 's3'], ['s4']], 'from its first night to its last'); assert.equal(farmOn(b, '2027-02-16', '2027-02-16', stretch('year', '2027-02-16'), 0.5).trees.at(-1).lamp, true);
+});
+
 test('the words of an empty farm', () => {
   const b = M.emptyBook(); assert.equal(say(b), 'الأرض تنتظر أول جلسة'); assert.equal(say(b, add(T, 3)), 'ما عليك شي إلى هذا اليوم'); assert.equal(farm(b).next, 0, 'where the first will stand, its basin is dug'); assert.equal(farm(b).side, 3);
   assert.equal(sayStretch([], month, T), 'كل جلسة تخلّصها تنزرع شجرتها هنا'); assert.equal(sayStretch([], stretch('month', T, 1), T), 'ما زرعت شي في هذه المدة'); const only = put(b, [sit('s', '', T, { part: 1, mins: 12 })]); assert.equal(plainSpaces(sayStretch(planted(only, month), month, T)), '12 د تركيز، وما كملت جلسة'); assert.equal(say(only), 'زرعت شتلة صغيرة، لأن الجلسة وقفت بدري'); const older = put(b, [sit('s', '', add(T, -1), { part: 1, mins: 12 })]); assert.equal(say(older), 'ما زرعت شي اليوم'); assert.equal(say(put(older, [sit('s0', '', add(T, -2))])), 'ما زرعت شي اليوم، وعندك شجرة'); assert.equal(say(put(older, [sit('s0', '', add(T, -2))]), add(T, -1)), 'زرعت شتلة صغيرة، لأن الجلسة وقفت بدري، وعندك شجرة');

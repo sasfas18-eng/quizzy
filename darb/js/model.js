@@ -3,6 +3,7 @@
 import { add, diff, dow, iso, num, range, valid, minuteOfDay } from './dates.js';
 import { makePlan, capacityOf, DEFAULTS, PACE, PACES } from './planner.js';
 import { CITIES } from './prayers.js';
+import { FASTS, hoursOn, usualHours } from './ramadan.js';
 
 export const KINDS = ['subjects', 'tasks', 'sessions', 'cards', 'skips', 'files', 'classes', 'missed'];
 export const TONES = 8;
@@ -14,7 +15,9 @@ export const PREFS = {
   name: 'سعد', focus: 25, short: 5, long: 15, goal: 120, tree: 0, chime: true, autoBreak: false,
   cap: [...DEFAULTS.cap], off: [], examDay: 0.5, pace: 'light', split: 90, spaced: true,
   buffer: 1, final: 60, dayStart: 17 * 60, dayEnd: 23 * 60 + 30, pause: 10, times: false, ring: true,
-  mode: 'auto', scene: 'auto', autoCatch: false, newDay: 240, city: '', paper: false, motion: true, absent: 25, weeks: 15, hush: 0, u: 0,
+  mode: 'auto', scene: 'auto', autoCatch: false, newDay: 240, city: '', paper: false, motion: true, absent: 25, weeks: 15, hush: 0,
+  fast: '', fastCap: 0, // when the student studies in Ramadan, and for how long a day; 0 = as long as usual
+  u: 0,
 };
 export const emptyBook = () => ({
   v: 1, prefs: { ...PREFS, cap: [...PREFS.cap], off: [] }, timer: null,
@@ -125,14 +128,16 @@ export function inClass(list, a, b) {
   return m;
 }
 // What is left of a day at this minute, before the student sleeps.
-export const leftOn = (book, date, minute) => Math.max(0, book.prefs.dayEnd - minute - inClass(classesOf(book, dow(date)), minute, book.prefs.dayEnd));
+export const leftOn = (book, date, minute) => { const [, end] = hoursOn(book.prefs, date); return Math.max(0, end - minute - inClass(classesOf(book, dow(date)), minute, end)); };
 // No weekday has more time for study than its classes leave between the hours the student studies.
-const capsOf = (book) => { const p = book.prefs; return live(book.classes).length ? p.cap.map((c, d) => Math.max(0, Math.min(c, p.dayEnd - p.dayStart - inClass(classesOf(book, d), p.dayStart, p.dayEnd)))) : p.cap; };
+const capsOf = (book, caps, [from, to]) => (live(book.classes).length ? caps.map((c, d) => Math.max(0, Math.min(c, to - from - inClass(classesOf(book, d), from, to)))) : caps);
+// The same for the days of Ramadan, as soon as the student wants them to be others.
+const fastCaps = (book) => { const p = book.prefs; return !p.fast || (p.fast === 'same' && !p.fastCap) ? null : capsOf(book, p.cap.map((c) => p.fastCap || c), usualHours(p)); };
 
 export const isShut = (date, prefs) => capacityOf(date, prefs) === 0; // by plannerPrefs
 export function plannerPrefs(book) {
   const p = book.prefs;
-  return { cap: capsOf(book), off: p.off, except: skipsOf(book), examDay: p.examDay, pace: p.pace, split: p.split, spaced: p.spaced };
+  return { cap: capsOf(book, p.cap, [p.dayStart, p.dayEnd]), fast: fastCaps(book), off: p.off, except: skipsOf(book), examDay: p.examDay, pace: p.pace, split: p.split, spaced: p.spaced };
 }
 
 // A subject has one exam after another. What was finished, or left, by its last exam is behind the student.
@@ -450,7 +455,7 @@ export function cleanPrefs(p) {
   const o = { ...PREFS };
   if (!p || typeof p !== 'object') return { ...o, cap: [...o.cap], off: [] };
   o.name = str(p.name, 30) || o.name;
-  for (const [k, lo, hi] of [['focus', 1, 180], ['short', 1, 60], ['long', 1, 60], ['goal', 5, 900], ['tree', 0, 20], ['split', 25, 240], ['buffer', 0, 5], ['final', 0, 300], ['dayStart', 0, 1439], ['dayEnd', 1, 1800], ['newDay', 0, 360], ['pause', 0, 60], ['absent', 5, 60], ['weeks', 1, 40], ['hush', 0, HUSH], ['u', 0, 9e15]]) o[k] = int(p[k], lo, hi, o[k]);
+  for (const [k, lo, hi] of [['focus', 1, 180], ['short', 1, 60], ['long', 1, 60], ['goal', 5, 900], ['tree', 0, 20], ['split', 25, 240], ['buffer', 0, 5], ['final', 0, 300], ['dayStart', 0, 1439], ['dayEnd', 1, 1800], ['newDay', 0, 360], ['pause', 0, 60], ['absent', 5, 60], ['weeks', 1, 40], ['hush', 0, HUSH], ['fastCap', 0, 720], ['u', 0, 9e15]]) o[k] = int(p[k], lo, hi, o[k]);
   for (const k of ['chime', 'autoBreak', 'spaced', 'times', 'ring', 'autoCatch', 'paper', 'motion']) if (typeof p[k] === 'boolean') o[k] = p[k];
   o.cap = Array.isArray(p.cap) && p.cap.length === 7 ? p.cap.map((c, i) => int(c, 0, 1200, PREFS.cap[i])) : [...PREFS.cap];
   o.off = Array.isArray(p.off) ? [...new Set(p.off.map((d) => int(d, 0, 6, 0)))].slice(0, 6) : [];
@@ -458,6 +463,7 @@ export function cleanPrefs(p) {
   if (['light', 'early'].includes(p.pace)) o.pace = p.pace;
   if (CITIES.some((c) => c[0] === p.city)) o.city = p.city;
   if (['auto', 'day', 'night'].includes(p.mode)) o.mode = p.mode;
+  if (FASTS.includes(p.fast)) o.fast = p.fast;
   if (SCENES.includes(p.scene)) o.scene = p.scene; // the pictures of before the farm read as the hour outside
   return o;
 }

@@ -68,7 +68,7 @@ function Root() {
     const seen = () => { if (!document.hidden) tick(); };
     document.addEventListener('visibilitychange', seen);
     return () => { clearInterval(id); document.removeEventListener('visibilitychange', seen); };
-  }, [book.prefs.newDay, book.timer?.until]);
+  }, [book.prefs.newDay, book.prefs.fast, book.prefs.city, book.timer?.until]);
   const [asked, setAsked] = useState(() => askedBy(location.hash.slice(1))); // by a link of the iPad's widget
   useEffect(() => {
     const on = () => { setRoute(readRoute()); scrollTo(0, 0); const a = askedBy(location.hash.slice(1)); if (a) setAsked(a); };
@@ -123,7 +123,7 @@ function Root() {
     const now = Date.now(); const t = store.book.timer;
     if (!isOn(t)) return;
     const task = store.book.tasks[t.task];
-    const ses = sessionOf(t, now, { title: task ? titleOf(store.book, task) : t.title, label: subjectOf(store.book, t.subj)?.name || '', newDay: store.book.prefs.newDay });
+    const ses = sessionOf(t, now, { title: task ? titleOf(store.book, task) : t.title, label: subjectOf(store.book, t.subj)?.name || '', prefs: store.book.prefs });
     const keep = ses && (!ses.part || ses.mins >= KEEP_FROM);
     const b = nextBreak(keep ? { ...store.book, sessions: { ...store.book.sessions, [ses.id]: ses } } : store.book, today);
     const auto = !early && t.mode === 'focus' && store.book.prefs.autoBreak && now - t.until < 6e4;
@@ -137,7 +137,7 @@ function Root() {
   // A new clock takes the place of the one that is on. What was studied by then is kept.
   const settle = (at) => {
     const old = store.book.timer; if (!isOn(old) || old.mode !== 'focus') return;
-    const ses = sessionOf(old, at, { title: store.book.tasks[old.task] ? titleOf(store.book, store.book.tasks[old.task]) : '', label: subjectOf(store.book, old.subj)?.name || '', newDay: store.book.prefs.newDay });
+    const ses = sessionOf(old, at, { title: store.book.tasks[old.task] ? titleOf(store.book, store.book.tasks[old.task]) : '', label: subjectOf(store.book, old.subj)?.name || '', prefs: store.book.prefs });
     if (ses && ses.mins >= KEEP_FROM) { store.apply([['sessions', ses]]); toast(`انحفظت ${duration(ses.mins)} من الجلسة السابقة`, null, 4000); }
   };
   const start = (mode, task = null) => {
@@ -228,11 +228,12 @@ function Root() {
     ahead: () => { const t = nextAhead(book, today); if (t) run(takeAhead(t, today), { label: 'تقديم محطة', text: `جبت لك ${titleOf(book, t)}` }); },
     example: () => { run(replan(book, today, minute, { also: exampleChanges(today, Date.now()) }).changes, { label: 'المثال', text: 'هذا مثال لطالب بنص الترم. جرّب براحتك.' }); },
     clear: () => { if (isOn(timer) && timer.subj.startsWith('demo:')) store.apply([], { timer: null }); run(clearExample(book), { label: 'مسح المثال', text: 'مسحت المثال' }); open('builder'); },
-    restDay: (date, on) => {
-      const also = [['skips', { id: date, x: on ? 0 : 1 }]];
+    restDay: (date, on) => app.restDays([date], on),
+    restDays: (dates, on, name = relDay(dates[0], today)) => {
+      const also = dates.map((id) => ['skips', { id, x: on ? 0 : 1 }]);
       const r = replan(book, today, minute, { also });
       const top = peakOf(forecast(r.book, today, Math.max(7, horizon(r.book, today))));
-      run(r.changes, { label: on ? `راحة ${relDay(date, today)}` : `فتح ${relDay(date, today)}`, text: `${on ? `${relDay(date, today)} صار راحة` : `رجع ${relDay(date, today)} للمذاكرة`}${top ? `. أثقل يوم: ${duration(top.todo)}` : ''}` });
+      run(r.changes, { label: on ? `راحة ${name}` : `فتح ${name}`, text: `${on ? `${name} صار ${dates.length > 1 ? 'إجازة' : 'راحة'}` : `رجع ${name} للمذاكرة`}${top ? `. أثقل يوم: ${duration(top.todo)}` : ''}` });
     },
   };
   app.act = ([what, , id]) => ({

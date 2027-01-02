@@ -39,6 +39,21 @@ export function hijri(s) {
     return hijriWords.resolvedOptions().calendar === 'islamic-umalqura' ? hijriWords.format(new Date(num(s) * DAY)).replace(' ', NB) : '';
   } catch { return ''; }
 }
+// The same day in numbers, {y, m, d}, or nothing where the calendar is not known. Each is worked out once.
+let hijriParts; const hijris = new Map();
+export function hijriOf(s) {
+  if (!hijris.has(s)) {
+    let is = null;
+    try {
+      hijriParts = hijriParts || new Intl.DateTimeFormat('en-u-ca-islamic-umalqura-nu-latn', { year: 'numeric', month: 'numeric', day: 'numeric', timeZone: 'UTC' });
+      if (hijriParts.resolvedOptions().calendar === 'islamic-umalqura') { const p = Object.fromEntries(hijriParts.formatToParts(new Date(num(s) * DAY)).map((x) => [x.type, +x.value])); if (p.year && p.month && p.day) is = { y: p.year, m: p.month, d: p.day }; }
+    } catch { /* then the page knows of no Hijri day */ }
+    hijris.set(s, is);
+  }
+  return hijris.get(s);
+}
+// Which day of Ramadan it is, or 0.
+export const fastDay = (s) => { const h = hijriOf(s); return h && h.m === 9 ? h.d : 0; };
 
 // Arabic counting: 1 / 2 / 3-10 / 11+. `one` and `two` carry the noun alone.
 export function count(n, one, two, few, many = one) {

@@ -4,7 +4,7 @@ import { Btn, CapEditor, DayStrip, Dialog, Field, Icon, IconBtn, Level, LoadBars
 import { Hoopoe, TREES, Tree } from './art.js';
 import { Planted } from './view.js';
 import { planted, stretch, whole } from './orchard.js';
-import { DAYS, add, clock, count, daysCount, diff, duration, hourWords, lectures, longDate, parseClock, relDay, stationsCount, studyNow, to, valid, cardsCount, sessionsCount, tasksCount, treesCount } from './dates.js';
+import { DAYS, add, clock, count, daysCount, diff, duration, hourWords, lectures, longDate, parseClock, relDay, stationsCount, to, valid, cardsCount, sessionsCount, tasksCount, treesCount } from './dates.js';
 import * as A from './actions.js';
 import * as M from './model.js';
 import { remedies } from './planner.js';
@@ -12,6 +12,8 @@ import { isOn, spentOn } from './timer.js';
 import { helper, readFile, readyToSave, saveFile, saved } from './files.js';
 import { clearExample, hasExample } from './example.js';
 import { CITIES } from './prayers.js';
+import { nowFor } from './ramadan.js';
+import { Breaks, FastPart, gapOf } from './fasting.js';
 import { WeekCard, picture, weekOf } from './share.js';
 import { KeepWords, Match, Papers, PickFiles, ShelfRoom } from './papers.js';
 import { MOST, dirOf, filesCount, nameFiles, sift, typeOf } from './lecfiles.js';
@@ -241,20 +243,22 @@ function Builder({ edit = null, fill = false }) {
 }
 
 // ---- days and capacity --------------------------------------------------------------------------
-function Days() {
+function Days({ at = '' }) {
   const app = useApp(); const { book, today, minute } = app;
-  const [f, setF] = useState(() => { const { cap, off, buffer, pace, spaced, examDay, dayStart, dayEnd, pause, split, city } = book.prefs; return { cap, off, buffer, pace, spaced, examDay, dayStart, dayEnd, pause, split, city }; });
-  const [skips, setSkips] = useState(() => M.skipsOf(book).filter((d) => d >= today).sort()); const [day, setDay] = useState('');
-  const was = M.skipsOf(book);
-  const also = [...skips.filter((d) => !was.includes(d)).map((d) => ['skips', { id: d, x: 0 }]), ...was.filter((d) => d >= today && !skips.includes(d)).map((d) => ['skips', { id: d, x: 1 }])];
-  const [res, now] = useLater(() => A.replan(book, today, minute, { also, prefs: f, keep: f.pace === book.prefs.pace }), [f, skips]);
+  const [f, setF] = useState(() => { const { cap, off, buffer, pace, spaced, examDay, dayStart, dayEnd, pause, split, city, fast, fastCap } = book.prefs; return { cap, off, buffer, pace, spaced, examDay, dayStart, dayEnd, pause, split, city, fast, fastCap }; });
+  const [skips, setSkips] = useState(() => M.skipsOf(book).filter((d) => d >= today).sort()); const [gap, setGap] = useState(['', '']);
+  // Dates that stand in the fields count as well: whoever fills them in and saves has said enough.
+  const shut = new Set([...skips, ...gapOf(gap, today).days]); const was = new Set(M.skipsOf(book));
+  const also = [...[...shut].filter((d) => !was.has(d)).map((d) => ['skips', { id: d, x: 0 }]), ...[...was].filter((d) => d >= today && !shut.has(d)).map((d) => ['skips', { id: d, x: 1 }])];
+  const [res, now] = useLater(() => A.replan(book, today, minute, { also, prefs: f, keep: f.pace === book.prefs.pace }), [f, skips, gap]);
+  useEffect(() => { const el = at && document.getElementById({ city: 'city', fast: 'fast-part', breaks: 'breaks-part' }[at]); if (el) { el.scrollIntoView({ block: 'center' }); el.focus?.({ preventScroll: true }); } }, []);
   const n = Math.max(span(res.book, today), span(book, today)); const days = M.forecast(res.book, today, n); const before = M.forecast(book, today, n);
   const up = (o) => setF({ ...f, ...o }); const any = M.tasksOf(book).some((t) => t.kind === 'lec' && !t.done); const exams = M.subjectsOf(book).some((s) => s.exam > today); // some choices only matter with one ahead
   return html`<${Dialog} size="wide" title="أيامي وطاقتي" sub="كم تقدر تذاكر في كل يوم؟ أي تعديل يوزّع المحاضرات من جديد" onClose=${app.close}
     foot=${html`<${Btn} kind="go lg" icon="check" onClick=${() => { app.run(now().changes, { prefs: f, label: 'تعديل الأيام', text: any ? 'حفظت أيامك ووزّعت المحاضرات عليها' : 'حفظت أيامك' }); app.close(); }}>احفظ</${Btn}>`}>
     <div class="builder"><div class="build-form"><${CapEditor} cap=${f.cap} off=${f.off} set=${up} />
-      <div class="skip-add"><${Field} id="skip" label="يوم ما تقدر تذاكر فيه" hint="سفر، مناسبة، عيد"><input id="skip" type="date" min=${today} value=${day} onInput=${(e) => setDay(e.target.value)} /></${Field}><${Btn} kind="soft" icon="plus" disabled=${!valid(day) || day < today || skips.includes(day)} onClick=${() => { setSkips([...skips, day].sort()); setDay(''); }}>أضفه</${Btn}></div>
-      ${skips.length > 0 && html`<div class="chips">${skips.map((d) => html`<button key=${d} type="button" class="chip" aria-label=${`شيل ${longDate(d)}`} onClick=${() => setSkips(skips.filter((x) => x !== d))}>${longDate(d)}<${Icon} name="x" size=${15} /></button>`)}</div>`}
+      <${Breaks} skips=${skips} set=${setSkips} gap=${gap} setGap=${setGap} today=${today} />
+      <${FastPart} f=${f} set=${up} book=${book} today=${today} />
       ${exams && html`<div class="field"><span class="lbl">كيف أوزّع المواد اللي لها اختبار؟</span><${Segment} label="طريقة التوزيع" value=${f.pace} set=${(pace) => up({ pace })} options=${[['light', 'أخف يوم ممكن'], ['early', 'أخلص بدري']]} /></div>
       <div class="field"><span class="lbl">أيام فاضية للمراجعة قبل كل اختبار</span><${Stepper} label="أيام المراجعة قبل الاختبار" value=${f.buffer} set=${(buffer) => up({ buffer })} min=${0} max=${5} /></div>`}
       <${Switch} id="spaced" label="مراجعات قصيرة تلقائية" hint="بعد يومين وبعد أسبوع من كل محاضرة، في الوقت الفاضي فقط" on=${f.spaced} set=${(spaced) => up({ spaced })} />
@@ -552,7 +556,7 @@ function Logged({ sessions }) {
   const [on, setOn] = useState(() => sessions.map((s) => s.task || 'free')); const [ticks, setTicks] = useState([]); const [note, setNote] = useState(() => (one && old(sessions[0])?.note) || '');
   const list = [...new Map([...sessions.map((s) => book.tasks[s.task]), ...app.look.late, ...M.tasksOn(book, today).filter((t) => !t.done)].filter((t) => t && !t.x).map((t) => [t.id, book.tasks[t.id]])).values()];
   const name = (t) => { const s = A.subjectOf(book, t.subj); return `${s ? `${s.name}: ` : ''}${A.titleOf(book, t)}`; };
-  const when = (s) => { const d = studyNow(book.prefs.newDay, new Date(s.end)); return `${duration(s.mins)}، خلصت ${relDay(d.today, today)} ${hourWords(d.minute)}`; };
+  const when = (s) => { const d = nowFor(book.prefs, new Date(s.end)); return `${duration(s.mins)}، خلصت ${relDay(d.today, today)} ${hourWords(d.minute)}`; };
   const keep = sessions.map((s, i) => ({ s, task: on[i] })).filter((x) => x.task !== 'no'); const mins = keep.reduce((m, { s }) => m + s.mins, 0);
   const lecs = list.filter((t) => !t.done && keep.some((x) => x.task === t.id));
   const save = () => {

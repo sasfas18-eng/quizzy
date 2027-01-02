@@ -162,6 +162,8 @@ export const Rover = ({ box, size = 46, asleep = false }) => html`<div class="ro
 const Place = ({ n, size }) => html`<i class="place" aria-hidden="true" style=${{ width: `${size}px`, backgroundPosition: `${n * 50}% 0` }}></i>`;
 export const Gate = ({ size = 64, open = false }) => html`<${Place} n=${open ? 1 : 0} size=${size} />`;
 export const Oasis = ({ size = 56 }) => html`<${Place} n=${2} size=${size} />`;
+// The lantern of Ramadan. It hangs by its ring and is twice as tall as wide.
+export const Fanous = ({ size = 40 }) => html`<i class="fanous" aria-hidden="true" style=${{ width: `${size}px` }}></i>`;
 
 // ---- trees --------------------------------------------------------------------------------------
 // Eight that grow in the Kingdom, and where each is at home. The pictures are made in 3D: art/ holds how.

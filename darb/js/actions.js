@@ -1,6 +1,7 @@
 // What the student can do, as changes to the book, and what the hoopoe has to say. No page code here.
 import { DAYS, add, by, clock, dayMonth, dayName, daysCount, diff, dow, duration, hourWords, lectures, plainSpaces, relDay, tasksCount, to, valid, westernDigits } from './dates.js';
 import { prayerWalls } from './prayers.js';
+import { cityOn, prefsOn } from './ramadan.js';
 import { classDays, courses, lecturesDue, weekWord } from './classes.js';
 import { PACE, capacityOf, cushions, makePlan, safeStart, state, stateOf } from './planner.js';
 import { eachDay, giveUp, itsNumbers, jobChanges, keptNumbers, nameOf, offShut, partsCount, slideJobs } from './jobs.js';
@@ -409,8 +410,8 @@ export function parseCards(text) {
 // ---- planning -----------------------------------------------------------------------------------
 // Is there a day that has more time than it had?
 function opened(book, base, today) {
-  const was = M.plannerPrefs(book); const is = M.plannerPrefs(base); const time = (p, d) => (p.off.includes(d) ? 0 : p.cap[d]);
-  return [0, 1, 2, 3, 4, 5, 6].some((d) => time(is, d) > time(was, d)) || was.except.some((d) => d >= today && !is.except.includes(d));
+  const was = M.plannerPrefs(book); const is = M.plannerPrefs(base); const time = (p, d, caps) => (p.off.includes(d) ? 0 : caps[d]); const fast = (p) => p.fast || p.cap;
+  return [0, 1, 2, 3, 4, 5, 6].some((d) => time(is, d, is.cap) > time(was, d, was.cap) || time(is, d, fast(is)) > time(was, d, fast(was))) || was.except.some((d) => d >= today && !is.except.includes(d));
 }
 // The new schedule and every record it changes. `also` are changes to make first (new subjects, days off), and `fresh` is a
 // subject whose lectures forget the days they had.
@@ -480,7 +481,7 @@ export function rescues(book, today, minute) {
     while (lo < hi) { const mid = (lo + hi) >> 1; const r = run(steps[mid]); if (enough(r)) { hi = mid; best = { step: steps[mid], res: r }; } else lo = mid + 1; }
     return best;
   };
-  const more = (extra) => ({ cap: p.cap.map((c) => Math.min(720, c + extra)), off: p.off });
+  const more = (extra) => ({ cap: p.cap.map((c) => Math.min(720, c + extra)), off: p.off, ...(p.fastCap ? { fastCap: Math.min(720, p.fastCap + extra) } : {}) });
   const loose = new Set(now.input.free.map((s) => s.id)); // lectures that can wait are not what makes it tight
   const mins = now.input.units.filter((u) => !loose.has(u.subj)).map((u) => u.t || u.mins).sort((a, b) => a - b); const usual = mins[mins.length >> 1] || 45;
   const lengths = []; for (let m = Math.ceil(usual / 5) * 5 - 5; m >= Math.max(15, usual * 0.45); m -= 5) lengths.push(m);
@@ -527,7 +528,7 @@ export function outlook(book, today, minute) {
   const next = catchUp(book, today, minute);
   const wait = input.units.length ? safeStart(input) : null;
   const value = { of: book, at, ...glance(book, today, minute), input, next, wait, nextPeak: peakOf(M.forecast(next.book, today, Math.max(7, horizon(next.book, today)))), room: cushions(input, next.plan), news: null };
-  value.news = news(book, today, value);
+  value.news = news(book, today, value, minute);
   memo.value = value;
   return value;
 }
@@ -550,13 +551,16 @@ export function lead(book, today, id = null) {
   return e.lecs ? `سابق ${by(lectures(e.lecs))}` : e.own ? `سابق ${by(tasksCount(e.own))}` : '';
 }
 
+const SAT = 120; // how long an exam lasts, near enough
 // One piece of news: the most useful thing to know right now.
-function news(book, today, o) {
+function news(book, today, o, minute) {
   const subjects = M.subjectsOf(book);
   const planned = subjects.filter((s) => s.exam);
   const todayTasks = M.tasksOn(book, today);
   const open = todayTasks.filter((t) => !t.done);
-  const examToday = planned.filter((s) => s.exam === today);
+  // Two hours after it began an exam is behind the student, and its gate is crossed the same day.
+  const sat = (s) => s.exam === today && s.examAt !== null && s.examAt !== undefined && minute >= s.examAt + SAT;
+  const examToday = planned.filter((s) => s.exam === today && !sat(s));
   const examNext = planned.filter((s) => s.exam === add(today, 1));
   const names = (l) => l.map((s) => s.name).join(' و');
 
@@ -598,7 +602,7 @@ function news(book, today, o) {
   }
   if (examNext.length) return { id: 'eve', mood: 'full', title: `بكرة اختبار ${names(examNext)}`, text: open.length ? `باقي لك اليوم ${duration(open.reduce((m, t) => m + t.mins, 0))}. خلّصها ونم بدري.` : 'خلّصت اللي عليك. نم بدري وموفّق.', act: M.live(book.cards).some((c) => examNext.some((s) => s.id === c.subj)) ? ['cards', 'مرّ على البطاقات'] : ['notes', 'ملاحظاتي', examNext[0].id] };
   const dueNext = handIn(add(today, 1), 'dueNext', 'خلّصها اليوم وارتاح.'); if (dueNext) return dueNext;
-  const crossed = subjects.find((s) => s.exam && diff(s.exam, today) === 1);
+  const crossed = subjects.find((s) => s.exam && (diff(s.exam, today) === 1 || sat(s)));
   if (crossed) return { id: 'crossed', mood: 'done', title: `عبرت بوابة ${crossed.name}`, text: 'إذا لها اختبار ثاني، حدّد موعده وأوزّع لك محاضراته الجديدة. أو كمّلها على راحتك.', act: ['next', 'كمّل المادة', crossed.id] };
   // A task of the student that was not done on its day is still there to be done, and no harm in that.
   if (o.late.length) return { id: 'left', mood: 'calm', title: `باقي لك ${tasksCount(o.late.length)} من ${o.late.every((t) => t.date === add(today, -1)) ? 'أمس' : 'قبل'}`, text: 'أنقلها لليوم وتكمل من هنا.', act: ['catch', 'انقلها لليوم'] };
@@ -649,18 +653,18 @@ export function calendarFile(book, today, times, now = new Date()) {
     for (const when of alarms) lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${esc(title)}`, `TRIGGER:${when}`, 'END:VALARM');
     lines.push('END:VEVENT');
   };
-  for (const s of M.subjectsOf(book)) if (s.exam >= today) event(`exam:${s.id}`, s.exam, s.examAt, 120, `اختبار ${s.name}`, '', s.examAt === null ? ['-P6DT7H', '-PT7H'] : ['-P7D', '-P1D']); // without a time: at 5 in the afternoon, not at midnight
+  for (const s of M.subjectsOf(book)) if (s.exam >= today) event(`exam:${s.id}`, s.exam, s.examAt, SAT, `اختبار ${s.name}`, '', s.examAt === null ? ['-P6DT7H', '-PT7H'] : ['-P7D', '-P1D']); // without a time: at 5 in the afternoon, not at midnight
   for (const j of M.jobsOf(book).values()) if (j.open.length && j.due >= today) { const s = subjectOf(book, j.subj); event(`due:${j.id}`, j.due, null, 0, `تسليم ${j.title || 'مهمة'}${s && !j.title.includes(s.name) ? ` (${s.name})` : ''}`, j.note, ['-P1DT7H', '-PT7H']); } // at 5 in the afternoon, two days before and the day before
   const dates = [...new Set(M.tasksOf(book).filter((t) => !t.done && t.date >= today).map((t) => t.date))].sort();
   for (const d of dates) {
-    const plan = timeline(M.tasksOn(book, d).filter((t) => !t.done), book.prefs, null, wallsOn(book, d));
+    const its = prefsOn(book.prefs, d); const plan = timeline(M.tasksOn(book, d).filter((t) => !t.done), its, null, wallsOn(book, d));
     // The page cannot ring, but the phone's calendar can: before the day's first station, and before any station
     // whose time the student set.
     const list = plan.map(({ t, at }) => ({ t, at: (times ? at : t.at) ?? null })); const timed = list.filter((x) => x.at !== null).sort((a, b) => a.at - b.at);
     const first = times ? timed[0] || list[0] : list.find((x) => x.at === null) || timed[0];
     for (const x of list) {
       const { t, at } = x; const s = subjectOf(book, t.subj);
-      const alarm = book.prefs.ring && (x === first || t.at !== null) ? [at === null ? `PT${Math.max(0, book.prefs.dayStart - 10)}M` : '-PT10M'] : [];
+      const alarm = book.prefs.ring && (x === first || t.at !== null) ? [at === null ? `PT${Math.max(0, its.dayStart - 10)}M` : '-PT10M'] : [];
       const part = t.job ? partOf(book, t) : '';
       event(t.id, d, at, t.mins, `${s ? `${s.name}: ` : ''}${titleOf(book, t)}${part ? ` (${part})` : ''}`, t.note, alarm);
     }
@@ -669,7 +673,7 @@ export function calendarFile(book, today, times, now = new Date()) {
 }
 
 // The prayers of a day, and the student's classes with the pause before and after them.
-export const wallsOn = (book, date) => [...prayerWalls(book.prefs.city, date), ...M.classesOf(book, dow(date)).map((c) => [c.from - book.prefs.pause, c.to + book.prefs.pause])];
+export const wallsOn = (book, date) => [...prayerWalls(cityOn(book.prefs, date), date), ...M.classesOf(book, dow(date)).map((c) => [c.from - book.prefs.pause, c.to + book.prefs.pause])];
 // Clock times for a day's tasks: fixed ones stay, and the others fill the evening around them and around the
 // `walls` (prayers and classes), each in one piece. A task too long for a gap lets a shorter one take it.
 export function timeline(tasks, prefs, from = null, walls = []) {

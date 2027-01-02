@@ -9,7 +9,7 @@
 //             days, today counts with what was done in it. To the student (`weight`) only what is still to be done counts
 //   free      a subject without an exam: {id, rate, by}. rate = its lectures in every two study days, one of PACES; by = the
 //             last day of the week they are for, if they are for one
-import { num, fromNum, dow } from './dates.js';
+import { num, fromNum, dow, fastDay } from './dates.js';
 
 export const CALM = 0.9; // up to here a day is fine; from here to 1 it is full; above it, full
 export const LIMIT = 1.05; // a few minutes over the day's time is not a crunch yet; more than this is
@@ -30,6 +30,7 @@ export const DEFAULTS = {
   cap: [180, 180, 180, 180, 120, 120, 180], // minutes per weekday, Sunday first
   off: [], // weekdays never used
   except: [], // single dates never used
+  fast: null, // minutes per weekday in Ramadan, where they are others
   examDay: 0.5, // an exam takes this much out of its own day
   pace: 'light', // 'light' = lowest daily load; 'early' = finish sooner at a comfortable load
   split: 90, // a longer lecture is cut into sittings
@@ -43,7 +44,7 @@ export const isOver = (d) => d.tasks > 0 && !d.open;
 export function capacityOf(date, prefs) {
   const p = { ...DEFAULTS, ...prefs };
   if (p.off.includes(dow(date)) || p.except.includes(date)) return 0;
-  return Math.max(0, p.cap[dow(date)] || 0);
+  return Math.max(0, (p.fast && fastDay(date) ? p.fast : p.cap)[dow(date)] || 0);
 }
 
 // A day as the planner sees it.
@@ -400,14 +401,17 @@ function layWeek(days, lines, keep) {
 // the ones after it move with it. Those that are for a week (`by`) have their days before the others.
 function layFree(days, input, prefs) {
   const t0 = num(input.today); const fixed = input.fixed || {};
-  const week = prefs.cap.filter((c, i) => c > 0 && !prefs.off.includes(i)).sort((a, b) => a - b); const widest = week[week.length - 1] || 0;
+  // Of a week, as it usually is or as it is in Ramadan: its widest day, and the longest sitting.
+  const weekOf = (caps) => { const week = caps.filter((c, i) => c > 0 && !prefs.off.includes(i)).sort((a, b) => a - b); return { widest: week[week.length - 1] || 0, sitting: Math.max(25, Math.min(prefs.split, week[week.length >> 1] || prefs.split)) }; };
+  const usual = weekOf(prefs.cap); const fast = prefs.fast ? weekOf(prefs.fast) : usual; const shut = !usual.widest && !fast.widest;
+  const at = (j) => (fast !== usual && fastDay(fromNum(t0 + j)) ? fast : usual);
   const dayAt = (j) => {
     while (days.length <= j) { const date = fromNum(t0 + days.length); days.push(newDay(date, capacityOf(date, prefs), fixed[date])); }
     return days[j];
   };
-  const sitting = Math.max(25, Math.min(prefs.split, week[week.length >> 1] || prefs.split));
   const lines = input.free.map((s) => {
-    let lo = 0;
+    let lo = 0; const end = s.by ? Math.min(WEEKS, num(s.by) - t0) : -1; let { sitting } = usual;
+    for (let j = 0; fast !== usual && j <= end; j++) sitting = Math.min(sitting, at(j).sitting); // a week in Ramadan
     const units = input.units.filter((u) => u.subj === s.id).sort(byOrder).flatMap((u) => {
       lo = Math.max(lo, u.from ? num(u.from) - t0 : 0);
       return splitUnit(u, sitting).map((x) => ({ ...x, lo, had: input.keep && x.day ? num(x.day) - t0 : -1 }));
@@ -416,16 +420,16 @@ function layFree(days, input, prefs) {
     const gain = (s.rate || PACE) / 2; const most = Math.max(1, gain);
     const mine = (input.learned || []).filter((l) => l.subj === s.id); const before = mine.filter((l) => l.date < input.today).reduce((d, l) => (l.date > d ? l.date : d), '');
     const today = mine.filter((l) => l.date === input.today).length; const waited = before ? t0 - num(before) : Infinity;
-    return { subj: s.id, units, slots: [], gain, credit: Math.min(most, gain * waited) - gain, today, last: -1, end: s.by ? Math.min(WEEKS, num(s.by) - t0) : -1 };
+    return { subj: s.id, units, slots: [], gain, credit: Math.min(most, gain * waited) - gain, today, last: -1, end };
   }).sort((a, b) => (b.end >= 0) - (a.end >= 0));
   // On a comfortable day; a sitting that no day can hold in comfort takes an empty one.
-  const room = (d, mins) => !widest || d.load + mins <= d.cap * CALM + EPS || (mins > widest * CALM && (d.load + mins <= d.cap + EPS || (mins > widest && d.cap === widest && !d.load)));
+  const room = (d, mins, { widest }) => shut || d.load + mins <= d.cap * CALM + EPS || (mins > widest * CALM && (d.load + mins <= d.cap + EPS || (mins > widest && d.cap === widest && !d.load)));
   const soon = lines.filter((l) => l.end >= 0); if (soon.length) { dayAt(Math.max(...soon.map((l) => l.end))); layWeek(days, soon, input.keep); }
   // First the lectures that have a day.
   for (const l of lines) {
     for (const u of l.units) {
       const d = u.had >= u.lo && u.had < FAR ? dayAt(u.had) : null;
-      if (!d || (d.cap <= 0 && widest) || !(d.load + u.mins <= d.cap + EPS || room(d, u.mins))) break;
+      if (!d || (d.cap <= 0 && !shut) || !(d.load + u.mins <= d.cap + EPS || room(d, u.mins, at(u.had)))) break;
       d.load += u.mins; l.slots.push(u.had);
     }
     l.last = l.start = Math.max(-1, ...l.slots);
@@ -434,9 +438,11 @@ function layFree(days, input, prefs) {
   const next = (l) => l.units[l.slots.length];
   let open = lines.filter(next);
   for (let j = 0; open.length && j < FAR; j++) {
-    const d = dayAt(j);
-    if (d.cap <= 0 && widest) continue;
+    const d = dayAt(j); const week = at(j);
+    if (d.cap <= 0 && !shut) continue;
     for (const l of open) {
+      // A sitting that is longer than those of Ramadan is cut there, not put off until it is over.
+      const long = next(l); if (week !== usual && long.mins >= fast.sitting + 5) l.units.splice(l.slots.length, 1, ...splitUnit(long, fast.sitting));
       // What is given week by week is studied before the next ones come, even where that takes more than the usual pace.
       let gain = l.gain; const due = []; let after = null;
       for (let i = l.slots.length; i < l.units.length && !after; i++) if (l.units[i].lo <= j) due.push(l.units[i].lec); else after = l.units[i];
@@ -446,7 +452,7 @@ function layFree(days, input, prefs) {
     }
     for (;;) {
       // Whoever has the least on this day goes first, and among those whoever has waited longest.
-      const [l] = open.filter((x) => { const u = next(x); return u && j >= x.start && j >= u.lo && j >= u.had && (u.o || x.credit > 1 - EPS) && room(d, u.mins); }).sort((a, b) => a.here - b.here || a.last - b.last);
+      const [l] = open.filter((x) => { const u = next(x); return u && j >= x.start && j >= u.lo && j >= u.had && (u.o || x.credit > 1 - EPS) && room(d, u.mins, week); }).sort((a, b) => a.here - b.here || a.last - b.last);
       if (!l) break;
       const u = next(l); d.load += u.mins; l.slots.push(j); l.last = j;
       if (!u.o) { l.credit -= 1; l.here++; }

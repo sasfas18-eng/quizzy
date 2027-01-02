@@ -10,5 +10,5 @@ for L in day dusk night; do
   for k in $TREES; do run bake.py -- tree $L $k; done
   run bake.py -- plate $L -; for k in $TREES; do run bake.py -- grow $L $k; done
 done
-run bake.py -- thumb day -; run mask.py; for p in gate gate-open oasis; do run places.py -- $p; done
+run bake.py -- thumb day -; run mask.py; for p in gate gate-open oasis; do run places.py -- $p; done; run fanous.py --
 "$PY" pack.py

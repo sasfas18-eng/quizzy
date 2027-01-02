@@ -25,7 +25,7 @@ test('until 4 am it is still last night', () => {
 test('a session after midnight belongs to the night it was studied in', () => {
   const end = new Date(2026, 11, 27, 1, 0).getTime();
   const t = { id: 'a', mode: 'focus', length: 25, left: 25 * 6e4, until: end, task: '', subj: '', tree: 0 };
-  assert.equal(sessionOf(t, end + 1000, { newDay: 240 }).date, TODAY);
+  assert.equal(sessionOf(t, end + 1000, { prefs: { newDay: 240 } }).date, TODAY);
   assert.equal(sessionOf(t, end + 1000).date, '2026-12-27');
 });
 
@@ -134,6 +134,13 @@ test('the day after an exam the hoopoe asks for the next one', () => {
   assert.deepEqual([news.act[0], news.act[2]], ['next', 's']);
 });
 
+test('two hours after an exam began its gate is crossed, and the other one of that day is still ahead', () => {
+  const sits = (...l) => book(l.map(([id, name, examAt]) => ['subjects', { id, name, exam: TODAY, examAt }]).concat([['subjects', { id: 'z', name: 'الأدوية', exam: add(TODAY, 20) }], ['tasks', { id: 'z:0', lec: 'z:0', kind: 'lec', subj: 'z', n: 0, date: add(TODAY, 1), mins: 45, done: 0 }]])); const at = (b, minute) => A.outlook(b, TODAY, minute).news;
+  const one = sits(['s', 'التشريح', 600]); assert.equal(at(one, 570).id, 'exam'); assert.equal(at(one, 660).id, 'exam', 'while it is on'); assert.equal(at(one, 720).id, 'crossed'); assert.deepEqual([at(one, 720).act[0], at(one, 720).act[2]], ['next', 's']); assert.match(at(one, 720).title, /التشريح/);
+  const two = sits(['s', 'التشريح', 540], ['k', 'الكيمياء', 840]); assert.match(at(two, 500).title, /التشريح و.?الكيمياء|الكيمياء و.?التشريح/); assert.equal(at(two, 700).id, 'exam'); assert.ok(/الكيمياء/.test(at(two, 700).title) && !/التشريح/.test(at(two, 700).title), 'the one that is over is not wished luck for'); assert.equal(at(two, 980).id, 'crossed');
+  const bare = sits(['s', 'التشريح', null]); assert.equal(at(bare, 1300).id, 'exam', 'without an hour it lasts the whole day');
+});
+
 test('a small task on a rest day, or work finished late at night, raises no alarm', () => {
   const lec = (n) => ['tasks', { id: `s:${n}`, lec: `s:${n}`, kind: 'lec', subj: 's', n, date: add(TODAY, n + 1), mins: 45, done: 0 }];
   const b = book([['subjects', { id: 's', name: 'التشريح', exam: add(TODAY, 12) }], lec(0), lec(1), lec(2),
@@ -151,7 +158,7 @@ test('a focus session that runs past 4 am keeps its day open, and is counted for
   assert.deepEqual(dayNow(b.prefs, t, at(3, 55)), { today: '2026-12-26', minute: 1675 });
   assert.deepEqual(dayNow(b.prefs, t, at(4, 5)), { today: '2026-12-26', minute: 1685 }, 'still the same night');
   assert.deepEqual(dayNow(b.prefs, t, at(4, 15)), { today: '2026-12-27', minute: 255 }, 'over: the new day begins');
-  assert.equal(sessionOf(t, at(4, 16), { newDay: 240 }).date, '2026-12-26');
+  assert.equal(sessionOf(t, at(4, 16), { prefs: b.prefs }).date, '2026-12-26');
   assert.deepEqual(dayNow(b.prefs, pause(t, at(3, 58)), at(4, 5)), { today: '2026-12-27', minute: 245 }, 'a paused one holds nothing');
   assert.deepEqual(dayNow(b.prefs, newTimer(b, 'short', at(3, 58)), at(4, 1)), { today: '2026-12-27', minute: 241 }, 'nor does a break');
   assert.deepEqual(dayNow(b.prefs, null, at(4, 1)), { today: '2026-12-27', minute: 241 });

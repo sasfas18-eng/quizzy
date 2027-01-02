@@ -146,13 +146,13 @@ export class Land {
     for (const w of list) { const up = spring(this.grown(w, t)); if (up > 0.05) this.put(g, w.sh, w.t.age * 2 + 1, PX.shade, w.x, w.y, { size: w.size * up, alpha: w.t.later ? dark * 0.35 : dark }); }
     g.globalCompositeOperation = 'source-over';
   }
-  // The trees from the back to the front, each in its own breath of the wind, and at dusk and by night a lantern by those of that day.
+  // The trees from the back to the front, each in its own breath of the wind, and at dusk and by night a lantern by those that have one.
   trees(g, list, t, wind) {
     const lamps = this.light !== 'day'; const B = this.sheets[`house-${this.light}`];
     for (const w of list) {
       const up = spring(this.grown(w, t)); if (up <= 0.02) continue; const palm = w.t.kind === 5 ? 1.5 : 1;
       this.put(g, w.sh, w.t.age * 2, PX.tree, w.x, w.y, { size: w.size * (0.3 + 0.7 * up), up: Math.max(0.05, up), alpha: w.t.later ? 0.42 : 1, lean: wind * palm * (0.013 + 0.011 * Math.sin(t / 900 + w.beat + w.x * 0.14) + 0.005 * Math.sin(t / 331 + w.beat * 3)) });
-      if (w.t.fresh) { if (lamps) { this.put(g, B, BITS.lit, PX.house, w.x + 1.2, w.y - 0.3, { alpha: Math.min(1, up) }); this.glow(g, this.still ? 0 : t, w, Math.min(1, up)); } else if (!this.still) this.glint(g, w, t, up); }
+      if (lamps && w.t.lamp) { this.put(g, B, BITS.lit, PX.house, w.x + 1.2, w.y - 0.3, { alpha: Math.min(1, up) }); this.glow(g, this.still ? 0 : t, w, Math.min(1, up) * (w.t.fresh ? 1 : 0.75)); } else if (!lamps && w.t.fresh && !this.still) this.glint(g, w, t, up);
     }
   }
   grown(w, t) { return w.born ? Math.max(0, Math.min(1, (t - w.born) / GROWS)) : 1; }

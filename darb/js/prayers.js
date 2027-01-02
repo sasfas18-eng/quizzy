@@ -1,7 +1,7 @@
 // Prayer times for the student's city, so that no station is set during one. They follow the Umm al-Qura rule:
 // dawn with the sun 18.5° below the horizon, and night 90 minutes after sunset (120 in Ramadan). Worked out on the
 // device, so they can be a minute or two away from the printed calendar.
-import { add, dow, num } from './dates.js';
+import { add, dow, fastDay, num } from './dates.js';
 
 export const CITIES = [
   ['riyadh', 'الرياض', 24.7136, 46.6753], ['makkah', 'مكة المكرمة', 21.4225, 39.8262], ['madinah', 'المدينة المنورة', 24.4686, 39.6142],
@@ -22,13 +22,6 @@ function sun(days) { // days since noon on 1 January 2000, UTC
   const ra = Math.atan2(cos(e) * sin(l), cos(l)) / rad;
   return { dec: Math.asin(sin(e) * sin(l)) / rad, eq: (turn(q - ra + 180, 360) - 180) / 15 };
 }
-let monthOf;
-function ramadan(date) {
-  try {
-    monthOf = monthOf || new Intl.DateTimeFormat('en-u-ca-islamic-umalqura-nu-latn', { month: 'numeric', timeZone: 'UTC' });
-    return monthOf.resolvedOptions().calendar === 'islamic-umalqura' && monthOf.formatToParts(new Date(num(date) * 864e5)).find((p) => p.type === 'month')?.value === '9';
-  } catch { return false; }
-}
 
 // Tells the hour when the sun stands `high` degrees up over a city, before (-1) or after (1) noon.
 const sunOver = ([, , lat, lng], date) => (about, high, side) => {
@@ -47,10 +40,15 @@ export function prayers(cityId, date) {
   if (!city) return [];
   const [, , lat] = city; const at = sunOver(city, date);
   const sunset = at(18, -0.833, 1);
-  return [['الفجر', at(5, -18.5, -1)], ['الظهر', at(12)], ['العصر', at(15, (dec) => Math.atan(1 / (1 + tan(Math.abs(lat - dec)))) / rad, 1)], ['المغرب', sunset], ['العشاء', sunset + (ramadan(date) ? 2 : 1.5)]]
+  return [['الفجر', at(5, -18.5, -1)], ['الظهر', at(12)], ['العصر', at(15, (dec) => Math.atan(1 / (1 + tan(Math.abs(lat - dec)))) / rad, 1)], ['المغرب', sunset], ['العشاء', sunset + (fastDay(date) ? 2 : 1.5)]]
     .map(([name, h]) => [name === 'الظهر' && dow(date) === 5 ? 'الجمعة' : name, Math.round(h * 60)]);
 }
 const STAY = 30; // from the call to the end of the prayer
-// The stretches of the day's clock to leave empty. Friday noon takes longer.
-export const prayerWalls = (cityId, date) => prayers(cityId, date).map(([name, at]) => (name === 'الجمعة' ? [at - 20, at + 50] : [at, at + STAY]))
-  .concat(prayers(cityId, add(date, 1)).slice(0, 1).map(([, at]) => [at + 1440, at + 1440 + STAY]));
+// The stretches of the day's clock to leave empty, from before the call to after it. Friday noon takes longer, and so do the iftar, the
+// prayers of a night in Ramadan and the meal before its dawn.
+const ROOM = { الجمعة: [20, 50] }; const FAST = { ...ROOM, الفجر: [45, STAY], المغرب: [15, 45], العشاء: [0, 90] };
+export const prayerWalls = (cityId, date) => [[date, 0, 5], [add(date, 1), 1440, 1]].flatMap(([day, on, n]) => {
+  const room = fastDay(day) ? FAST : ROOM; return prayers(cityId, day).slice(0, n).map(([name, at]) => { const [before, after] = room[name] || [0, STAY]; return [on + at - before, on + at + after]; });
+});
+// What they are called between the stations of a day.
+export const callsOn = (cityId, date) => prayers(cityId, date).map(([name, at]) => [(fastDay(date) && { المغرب: 'الفطور والمغرب', العشاء: 'العشاء والتراويح' }[name]) || name, at]);

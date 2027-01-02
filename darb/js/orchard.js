@@ -1,6 +1,6 @@
 // One land for all the work: every session that is finished is a tree on it, planted at once and whatever it was for. A session that was
 // stopped early leaves a small one. Nothing here draws (js/land.js does), and nothing is stored: all of it is read from the book.
-import { MONTHS, add, dayMonth, diff, dow, duration, longDate, treesCount } from './dates.js';
+import { MONTHS, add, dayMonth, diff, dow, duration, fastDay, longDate, treesCount } from './dates.js';
 import { live, tasksOf } from './model.js';
 import { TREES } from './art.js';
 
@@ -34,10 +34,11 @@ const sizeOf = (mins) => Math.min(1.12, 0.86 + mins / 260); // a long session ma
 const kindOf = (id, n, mine) => { const h = hash(id); return h % 4 === 0 ? mine % 8 : (h >>> 3) % TREES.filter((t) => t.at <= n).length; };
 
 // The farm at the end of the day `on` of a stretch. `run` is how far the session that is on has come, 0 to 1: its tree stands there
-// already and grows along with it. Of a day to come it shows the trees of the plan as well, if it is studied with the timer.
+// already and grows along with it. Of a day to come it shows the trees of the plan as well, if it is studied with the timer. At night the
+// trees of that day have a lantern beside them, and in Ramadan all those of its days before too.
 export function farmOn(book, on, today, when, run = null) {
-  const list = planted(book, when); const sessions = list.filter((s) => s.date <= on); const now = on === today; const trees = sessions.map((s) => ({ id: s.id, kind: s.tree % 8, age: age(s), size: s.part ? 1 : sizeOf(s.mins), date: s.date, fresh: s.date === on }));
-  if (now && run !== null) trees.push({ id: 'now', kind: book.prefs.tree % 8, age: run < 0.3 ? 3 : run < 0.7 ? 2 : 0, size: run < 0.3 ? 0.8 + run : run < 0.7 ? 0.6 + run * 0.7 : 0.5 + run * 0.5, date: on, fresh: true });
+  const list = planted(book, when); const sessions = list.filter((s) => s.date <= on); const now = on === today; const fasts = !!fastDay(on); const trees = sessions.map((s) => ({ id: s.id, kind: s.tree % 8, age: age(s), size: s.part ? 1 : sizeOf(s.mins), date: s.date, fresh: s.date === on, lamp: s.date === on || (fasts && !!fastDay(s.date)) }));
+  if (now && run !== null) trees.push({ id: 'now', kind: book.prefs.tree % 8, age: run < 0.3 ? 3 : run < 0.7 ? 2 : 0, size: run < 0.3 ? 0.8 + run : run < 0.7 ? 0.6 + run * 0.7 : 0.5 + run * 0.5, date: on, fresh: true, lamp: true });
   let later = 0;
   if (on > today) {
     let n = whole(live(book.sessions)); const coming = tasksOf(book).filter((t) => !t.done && t.kind !== 'fin' && t.date <= on).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id)); // what is late is caught up with today

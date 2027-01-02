@@ -2,8 +2,9 @@
 import { html, useEffect, useLayoutEffect, useRef, useState } from './vendor/htm-preact.js';
 import { Btn, Empty, Icon, LoadBars, STATE_WORD, Tag, Woven, capWords, loadWords, useApp } from './ui.js';
 import { Gate, Hoopoe, Oasis, Rover } from './art.js';
+import { FastMark, FeastMark, Lantern, feastDays, spanWords } from './fasting.js';
 import { SLEEP, SMALL_LIFE, calmMotion, fan, fly, nod, skip, still, useLife } from './motion.js';
-import { dayMonth, daysCount, diff, duration, hourWords, lectures, longDate, relDay, tasksCount } from './dates.js';
+import { dayMonth, daysCount, diff, duration, fastDay, hourWords, lectures, longDate, relDay, tasksCount } from './dates.js';
 import { lead, manner, partOf, reviewed, stateOf, subjectOf, titleOf } from './actions.js';
 import { farWords, handIn, markOf } from './jobs.js';
 import { lastDay, subjectProgress, subjectsOf, tasksOf, tasksOn } from './model.js';
@@ -23,21 +24,39 @@ function Chip({ t }) {
     <span>${t.kind === 'rev' && s ? html`مراجعة <b>${s.name}</b> ${reviewed(app.book, t).join('، ')}` : t.kind === 'fin' && s ? html`المراجعة الختامية <b>${s.name}</b>` : html`<b>${s && t.kind !== 'own' ? s.name : ''}</b> ${titleOf(app.book, t)}${partOf(app.book, t) ? `، ${partOf(app.book, t)}` : ''}`}</span><small>${duration(t.mins)}</small></button></li>`;
 }
 
-function Day({ d, i, last }) {
-  const app = useApp(); const { today } = app;
+function Day({ d, i, last, feast }) {
+  const app = useApp(); const { today } = app; const n = fastDay(d.date);
   const skip = app.book.skips[d.date]; const skipped = !!skip && !skip.x;
   const tasks = tasksOn(app.book, d.date); const st = stateOf(d); const rest = d.off && !tasks.length;
   return html`<li class=${`road-day ${rest ? 'rest' : st} ${d.exams.length ? 'exam' : ''}`} id=${`d-${d.date}`}>
-    <div class="rail"><${Track} i=${i} last=${last} /><span class="node" style=${{ insetInlineStart: `${88 - BEND[i % 2] - 30}px` }}>${d.exams.length ? html`<${Gate} size=${62} open=${d.date === today} />` : rest ? html`<${Oasis} size=${54} />` : html`<i class=${`post ${st}`}>${+d.date.slice(8)}</i>`}</span></div>
+    <div class="rail"><${Track} i=${i} last=${last} /><span class="node" style=${{ insetInlineStart: `${88 - BEND[i % 2] - 30}px` }}>${d.exams.length ? html`<${Gate} size=${62} open=${d.date === today} />` : rest ? html`<${Oasis} size=${54} />` : html`<i class=${`post ${st}`}>${+d.date.slice(8)}</i>`}</span>${n > 0 && html`<${Lantern} start=${i % 2 === 0} />`}</div>
     <div class="road-body">
       <div class="road-head"><div><div class="road-title"><h3>${d.exams.length ? `اختبار ${d.exams.map((s) => s.name).join(' و')}` : relDay(d.date, today)}</h3>${d.mins > 0 && st !== 'calm' && html`<span class=${`state ${st}`}>${STATE_WORD[st]}</span>`}</div>
-        <p>${[d.exams.length ? longDate(d.date) : diff(today, d.date) < 7 ? dayMonth(d.date) : '', d.exams.length && d.exams[0].examAt !== null ? `الساعة ${hourWords(d.exams[0].examAt)}` : '', d.mins ? loadWords(d) : ''].filter(Boolean).join('، ')}</p></div>
+        <p>${[d.exams.length ? longDate(d.date) : diff(today, d.date) < 7 ? dayMonth(d.date) : '', n ? `${n} رمضان` : feast?.[0], d.exams.length && d.exams[0].examAt !== null ? `الساعة ${hourWords(d.exams[0].examAt)}` : '', d.mins ? loadWords(d) : ''].filter(Boolean).join('، ')}</p></div>
         ${!d.exams.length && (skipped || !d.off) && html`<button type="button" class="rest-btn" aria-label=${`${skipped ? 'افتح' : 'خلّ'} ${relDay(d.date, today)} ${skipped ? 'للمذاكرة' : 'راحة'}`} title=${skipped ? 'افتح اليوم' : 'خلّه راحة'} onClick=${() => app.restDay(d.date, !skipped)}><${Icon} name=${skipped ? 'undo-2' : 'tent-tree'} size=${19} /><span>${skipped ? 'افتح اليوم' : 'خلّه راحة'}</span></button>`}
       </div>
+      ${n > 0 && (n === 1 || i === 0) && html`<${FastMark} date=${d.date} />`}
+      ${feast && feast[1].length > 1 && feast[1].find((x) => x >= today) === d.date && feast[1].some((x) => x >= today && !(app.book.skips[x] && !app.book.skips[x].x)) && html`<${FeastMark} name=${feast[0]} dates=${feast[1].filter((x) => x >= today)} />`}
       ${tasks.length > 0 && html`<ul class="chips-st">${tasks.map((t) => html`<${Chip} key=${t.id} t=${t} />`)}</ul>`}
       ${d.dues.map((j) => html`<p key=${j.id} class="hand-say"><${Icon} name=${markOf([j])} size=${18} /><b>${handIn([j])}</b><span>${farWords(j)}</span></p>`)}
       ${rest && !d.dues.length && html`<p class="rest-say">واحة. ما عليك شي هنا.</p>`}
     </div></li>`;
+}
+
+// A holiday is one place on the road, not a row for each of its days: three or more empty days in a row that the student closed, with the
+// days of rest beside them. Today always has its own row, so that it can be opened again.
+export function stretches(days, book, today) {
+  const out = []; const closed = (d) => !!book.skips[d] && !book.skips[d].x;
+  for (const d of days) { const rest = d.off && d.date !== today && !d.exams.length && !d.dues.length && !tasksOn(book, d.date).length; const old = out[out.length - 1]; if (rest && old?.rest) old.days.push(d); else out.push({ rest, days: [d] }); }
+  return out.flatMap((x) => (x.days.length > 2 && x.days.some((d) => closed(d.date)) ? [x.days] : x.days.map((d) => [d])));
+}
+function Holiday({ days, i, last, feast }) {
+  const app = useApp(); const [a, b] = [days[0].date, days[days.length - 1].date]; const fast = days.some((d) => fastDay(d.date));
+  return html`<li class="road-day rest" id=${`d-${a}`}>
+    <div class="rail"><${Track} i=${i} last=${last} /><span class="node" style=${{ insetInlineStart: `${88 - BEND[i % 2] - 30}px` }}><${Oasis} size=${62} /></span>${fast && html`<${Lantern} start=${i % 2 === 0} />`}</div>
+    <div class="road-body"><div class="road-head"><div><div class="road-title"><h3>${feast ? `إجازة ${feast}` : 'إجازة'}</h3></div><p>${daysCount(days.length)}، ${spanWords(a, b)}</p></div>
+      <button type="button" class="rest-btn" aria-label=${`عدّل ${feast ? `إجازة ${feast}` : 'الإجازة'}`} title="عدّلها" onClick=${() => app.open('days', { at: 'breaks' })}><${Icon} name="pencil" size=${18} /><span>عدّلها</span></button></div>
+      <p class="rest-say">واحة. محاضراتك قبلها وبعدها.</p></div></li>`;
 }
 
 // The hoopoe goes ahead: he sits on the day that needs a look among those on the screen, and flies on as the
@@ -71,7 +90,7 @@ function Scout({ days, wish }) {
     return () => { gone = true; clearTimeout(timer); removeEventListener('scroll', later); room?.disconnect(); };
   }, []);
   // A day picked on the bars is where he goes, as long as it is on the screen.
-  useLayoutEffect(() => { me.current.wish = wish ? `d-${wish}` : ''; }, [wish]);
+  useLayoutEffect(() => { me.current.wish = wish; }, [wish]);
   useLayoutEffect(() => { me.current.settle?.(); const id = setTimeout(() => me.current.go?.(), 400); return () => clearTimeout(id); }, [days]);
   return html`<${Rover} box=${box} size=${SIZE} asleep=${nap} />`;
 }
@@ -89,7 +108,9 @@ export function Path() {
   const days = look.all;
   let end = days.length; while (end > 1 && !days[end - 1].tasks && !days[end - 1].exams.length && !days[end - 1].dues.length) end--;
   const shown = days.slice(0, more ? end : Math.min(end, 21));
-  const goTo = (date) => { pick(date); if (diff(today, date) >= shown.length) setMore(true); setTimeout(() => document.getElementById(`d-${date}`)?.scrollIntoView({ behavior: calmMotion() ? 'auto' : 'smooth', block: 'center' }), 30); };
+  const rowOf = (date, list) => { const row = date && list.find((x) => x.some((d) => d.date === date)); return row ? `d-${row[0].date}` : ''; };
+  const rows = stretches(shown, book, today); const named = feastDays(today, shown.length);
+  const goTo = (date) => { pick(date); if (diff(today, date) >= shown.length) setMore(true); setTimeout(() => document.getElementById(rowOf(date, stretches(days.slice(0, end), book, today)))?.scrollIntoView({ behavior: calmMotion() ? 'auto' : 'smooth', block: 'center' }), 30); };
 
   if (!subjects.length && !todo) {
     return html`<div class="page-head"><h1>الدرب</h1></div><${Empty} art=${html`<${Hoopoe} size=${132} />`} level="h2" title="ما فيه درب للحين" act=${html`<div class="acts"><${Btn} kind="go lg" icon="route" onClick=${() => app.open('builder')}>أضف مادة</${Btn}></div>`}>اكتب مواد هالأسبوع وكم محاضرة من كل وحدة، وأوزّعها على أيامك بحيث ما يصير فيه يوم زنقة. موعد الاختبار اختياري.</${Empty}>`;
@@ -106,9 +127,9 @@ export function Path() {
   return html`<div class="page-head"><div><h1>الدرب</h1><p>${where}${said ? html`، <b class="good">${said}</b>` : ''}</p></div>
       <div class="acts"><${Btn} kind="pri" icon="plus" onClick=${() => app.open('builder')}>أضف مادة</${Btn}><${Btn} kind="soft" icon="sliders-horizontal" onClick=${() => app.open('days')}>أيامي وطاقتي</${Btn}><${Btn} kind="soft" icon="calendar-days" onClick=${() => app.open('classes')}>دوامي</${Btn}><${Btn} kind="soft" icon="refresh-cw" onClick=${() => app.open('preview')}>أعد التوزيع</${Btn}><${Btn} kind="soft" icon="copy" onClick=${() => app.open('copy')}>انسخ الجدول</${Btn}></div></div>
     ${ahead.length + free.length > 0 && html`<ul class="subjects">${[...ahead, ...free].map(card)}</ul>`}
-    <section class="crowd" aria-labelledby="crowd-h"><div class="sec-head"><div><h2 id="crowd-h">زحمة أيامك</h2><p>الرقم عدد المحاضرات، ${days[0]?.mins > days[0]?.todo ? 'والأخضر خلّصته، ' : ''}والخط المنقّط طاقتك: ${capWords(book.prefs)}</p></div></div>
+    <section class="crowd" aria-labelledby="crowd-h"><div class="sec-head"><div><h2 id="crowd-h">زحمة أيامك</h2><p>الرقم عدد المحاضرات، ${days[0]?.mins > days[0]?.todo ? 'والأخضر خلّصته، ' : ''}والخط المنقّط طاقتك: ${capWords(book.prefs, days.slice(0, end).some((d) => fastDay(d.date)))}</p></div></div>
       <${LoadBars} days=${days.slice(0, end)} today=${today} picked=${picked} pick=${goTo} /></section>
-    <div class="road-box"><ol class="road" ref=${list}>${shown.map((d, i) => html`<${Day} key=${d.date} d=${d} i=${i} last=${i === shown.length - 1} />`)}</ol><${Scout} days=${days} wish=${picked} /></div>
+    <div class="road-box"><ol class="road" ref=${list}>${rows.map((row, i) => (row.length > 1 ? html`<${Holiday} key=${row[0].date} days=${row} i=${i} last=${i === rows.length - 1} feast=${row.map((d) => named.get(d.date)).find((x) => x?.[1].length > 1)?.[0]} />` : html`<${Day} key=${row[0].date} d=${row[0]} i=${i} last=${i === rows.length - 1} feast=${named.get(row[0].date)} />`))}</ol><${Scout} days=${days} wish=${rowOf(picked, rows)} /></div>
     ${shown.length < end && html`<div class="acts center"><${Btn} kind="soft" icon="chevron-down" onClick=${() => setMore(true)}>كمّل الدرب (${daysCount(end - shown.length)})</${Btn}></div>`}
     ${over.length > 0 && html`<section class="passed"><h2>${over.every(({ s }) => s.exam) ? 'بوابات عبرتها' : 'مواد خلّصتها'}</h2><ul>${over.map((x) => (x.s.exam ? Row(x, longDate(x.s.exam), () => app.open('builder', { edit: x.s.id })) : Row(x, manner(x.s, today), () => app.open('subject', { id: x.s.id }))))}</ul></section>`}
     ${bare.length > 0 && html`<section class="passed"><h2>مواد بدون محاضرات</h2><ul>${bare.map((x) => Row(x, 'أضف محاضراتها', () => app.open('builder', { edit: x.s.id })))}</ul></section>`}`;

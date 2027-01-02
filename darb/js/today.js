@@ -5,7 +5,9 @@ import { Mark } from './logo.js';
 import { Crest, Gate, Khuzama, Oasis, Perched, TREES, Tree } from './art.js';
 import { SLEEP, WALK, calmMotion, reward, skip, useLife } from './motion.js';
 import { add, dayMonth, dayName, daysCount, diff, duration, hijri, hourWords, longDate, relDay, stationsCount, to } from './dates.js';
-import { prayers } from './prayers.js';
+import { callsOn } from './prayers.js';
+import { FastCard, FastLine } from './fasting.js';
+import { cityOn, prefsOn } from './ramadan.js';
 import { ClassStrip } from './timetable.js';
 import { layJob, nextAhead, parseTitles, partOf, state, subjectOf, timeline, titleOf, wallsOn } from './actions.js';
 import { MOST, amount, daysFor, dueWords, farWords, handIn, markOf, minutesFor, oneTakes, planWords, spread } from './jobs.js';
@@ -71,11 +73,11 @@ export function DayStations({ date, head = true }) {
   const open = tasks.filter((t) => !t.done); const done = tasks.filter((t) => t.done);
   const info = look.all[diff(today, date)] || null;
   const exams = subjectsOf(book).filter((s) => s.exam === date); const dues = info?.dues || [];
-  const times = book.prefs.times && date >= today ? new Map(timeline(open, book.prefs, date === today ? Math.ceil(app.minute / 5) * 5 : null, wallsOn(book, date)).map((x) => [x.t.id, x.at])) : null;
+  const times = book.prefs.times && date >= today ? new Map(timeline(open, prefsOn(book.prefs, date), date === today ? Math.ceil(app.minute / 5) * 5 : null, wallsOn(book, date)).map((x) => [x.t.id, x.at])) : null;
   if (times) open.sort((a, b) => (times.get(a.id) ?? 9999) - (times.get(b.id) ?? 9999));
   // With times shown, the prayers stand between the stations they part.
   const timed = times ? open.filter((t) => times.get(t.id) !== null && times.get(t.id) !== undefined) : [];
-  const calls = timed.length ? prayers(book.prefs.city, date).filter(([, at]) => at >= times.get(timed[0].id) - 40 && at <= times.get(timed[timed.length - 1].id) + timed[timed.length - 1].mins + 10) : [];
+  const calls = timed.length ? callsOn(cityOn(book.prefs, date), date).filter(([, at]) => at >= times.get(timed[0].id) - 40 && at <= times.get(timed[timed.length - 1].id) + timed[timed.length - 1].mins + 10) : [];
   const rows = [...open.map((t) => ({ t, at: times ? times.get(t.id) ?? 9999 : 0 })), ...calls.map(([name, at]) => ({ name, at }))];
   if (calls.length) rows.sort((a, b) => a.at - b.at);
   const total = tasks.reduce((m, t) => m + t.mins, 0); const got = done.reduce((m, t) => m + t.mins, 0);
@@ -223,6 +225,7 @@ export function Today() {
   <div class=${`cols ${isOn(book.timer) ? 'timing' : ''}`}>
     <div class="col-main" ref=${list}>
       ${day !== today && html`<${Btn} kind="soft back" icon="arrow-right" onClick=${() => setDay(today)}>رجوع لليوم</${Btn}>`}
+      ${day === today && html`<${FastCard} />`}<${FastLine} date=${day} />
       <${DayStations} date=${day} />
     </div>
     <aside class="col-side"><${WidgetCard} /><${TimerCard} /></aside>
