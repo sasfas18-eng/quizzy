@@ -150,9 +150,6 @@ export function fly(el, from, to, landed) {
   trip.onfinish = trip.oncancel = () => { beats.forEach((b) => b?.cancel()); el.classList.remove('up'); landed(); };
 }
 
-// A new tree comes out of the ground.
-export const sprout = (tree) => play(tree, by(SOFT, (s) => `scale(${(1 - s * 0.94).toFixed(3)},${(1 - s).toFixed(3)})`), { duration: 1100, delay: 120, fill: 'backwards' });
-
 // ---- a finished station -------------------------------------------------------------------------
 const PLUME = '<svg viewBox="0 0 40 80" width="26" height="52"><path d="M20 78C15 62 5 46 6 26A14 14 0 0 1 34 26C35 46 25 62 20 78Z" fill="#f59b58" stroke="#c9682c"/><path d="M6.500 34Q20 27 33.500 34L34 26A14 14 0 0 0 6 26Z" fill="#fff6ec"/><path class="ink" d="M6.200 28Q20 21 33.800 28L34 26A14 14 0 0 0 6 26Z"/><path d="M20 74V36" stroke="#c9682c" stroke-width="1.600" fill="none"/></svg>';
 export const pop = (el, to = 1.16) => play(el, [{ transform: 'none' }, { transform: 'scale(.86)', offset: 0.2 }, { transform: `scale(${to})`, offset: 0.5 }, { transform: 'scale(.97)', offset: 0.76 }, { transform: 'none' }], { duration: 460, ease: INOUT });

@@ -123,14 +123,6 @@ export function Crest({ days, today, picked, pick, mood = 'calm', news = '', fol
   </svg>`;
 }
 
-// The mark: the same bird, five feathers.
-export const Mark = ({ size = 40 }) => html`<svg class="mark" width=${size} height=${size} viewBox="0 0 48 48" aria-hidden="true">
-  <rect width="48" height="48" rx="14" fill="#5b3e9e" />
-  ${[34, 8, -18, -44, -70].map((a, i) => html`<g key=${i} transform=${`translate(22 28) rotate(${a})`}><g class="lock" style=${`--i:${i}`}><path d="M-1.4-6C-2-12-3.6-15-3.4-19A3.4 3.4 0 0 1 3.4-19C3.6-15 2-12 1.4-6Z" fill="#f7a35f" /><path d="M-3.5-17.6Q0-16.2 3.5-17.6L3.4-19A3.4 3.4 0 0 0-3.4-19Z" fill="#1f1636" /></g></g>`)}
-  <circle cx="23" cy="30" r="8.4" fill="#f7a35f" /><path d="M30.4 27.4C36 27.8 40.8 30.4 44 34.6 39.6 32.4 35 31.8 30.2 32.2Z" fill="#1f1636" />
-  <circle cx="26.4" cy="28.4" r="1.7" fill="#1f1636" /><path d="M9 48C10.6 41.4 15 37.4 18.4 36.4L29 37.2C32 40 33.4 43.8 34 48Z" fill="#f7a35f" /><path d="M9 48C10.6 42.4 13.6 39 16.6 37.4 19.6 40 21 44 21.4 48Z" fill="#1f1636" /><path d="M13 43.4C13.2 45 13.8 46.6 14.6 48H18C16.6 45.8 16 43.4 16 41Z" fill="#fff" />
-</svg>`;
-
 // A small whole bird for empty states and dialogs. The groups are what moves together, as above.
 const TUFTS = [22, 0, -22, -44, -66];
 export const Perched = ({ asleep = false }) => html`<g class="whole">
@@ -165,60 +157,21 @@ export const Flying = () => html`<g class="on-wing">
 export const Rover = ({ box, size = 46, asleep = false }) => html`<div class="rover" ref=${box} aria-hidden="true" style=${{ width: `${size}px`, height: `${size}px` }}>
   <svg class="hoopoe sits" viewBox="0 0 120 120"><${Perched} asleep=${asleep} /></svg><svg class="hoopoe flies" viewBox="0 0 120 120"><${Flying} /></svg></div>`;
 
-// The exam gate: a Najdi mud-brick gateway with stepped crenels and a painted door.
-export const Gate = ({ size = 64, open = false }) => html`<svg class="gate" width=${size} height=${size} viewBox="0 0 80 80" aria-hidden="true">
-  <ellipse cx="40" cy="74" rx="36" ry="4" fill="currentColor" opacity=".12" />
-  <path d="M6 74V24l3-7 3 7 3-7 3 7 3-7 3 7v10h32V24l3-7 3 7 3-7 3 7 3-7 3 7v50Z" fill="#d9a26c" />
-  <path d="M6 74V24h5v50ZM56 34h5v40h-5Z" fill="#c08650" opacity=".55" /><path d="M24 34h32v6H24Z" fill="#c08650" opacity=".5" />
-  <path d="M12 34l3-4 3 4zM12 44l3-4 3 4zM62 34l3-4 3 4zM62 44l3-4 3 4zM30 40l2.500-3.500L35 40zM37.500 40l2.500-3.500 2.500 3.500zM45 40l2.500-3.500L50 40z" fill="#fff4e4" />
-  ${open ? html`<path d="M29 74V54a11 11 0 0 1 22 0v20Z" fill="#2a1f45" /><path d="M29 74V54a11 11 0 0 1 4-8.500V70ZM51 74V54a11 11 0 0 0-4-8.500V70Z" fill="#8a5a34" />`
-    : html`<path d="M29 74V54a11 11 0 0 1 22 0v20Z" fill="#8a5a34" /><path d="M40 43.500V74M29 60h22" stroke="#5f3b20" stroke-width="1.600" /><path d="M34.500 52l2.500 3-2.500 3-2.500-3zM45.500 52l2.500 3-2.500 3-2.500-3zM34.500 64l2.500 3-2.500 3-2.500-3zM45.500 64l2.500 3-2.500 3-2.500-3z" fill="#f28c45" />`}
-</svg>`;
-
-export const Oasis = ({ size = 56 }) => html`<svg class="oasis" width=${size} height=${size} viewBox="0 0 64 64" aria-hidden="true">
-  <ellipse cx="34" cy="54" rx="26" ry="6" fill="#7ec4d8" /><ellipse cx="30" cy="53" rx="12" ry="2" fill="#fff" opacity=".6" />
-  <path d="M22 54C24 42 23 34 20 24l4-1c3 10 4 20 3 31Z" fill="#9a6a3f" /><path d="M22 24C12 16 5 19 2 27 9 23 15 23 22 25ZM22 24C15 28 11 34 11 42 15 35 19 31 23 26ZM22 24C32 15 41 18 45 26 37 22 30 23 22 25ZM22 24C30 27 34 33 35 41 30 35 26 31 21 26ZM22 24C20 14 24 8 32 6 28 12 26 18 23 25Z" fill="#2f8f5b" />
-  <circle cx="21" cy="28" r="2" fill="#d2793a" /><circle cx="25" cy="29" r="2" fill="#d2793a" />
-</svg>`;
+// The places of the road, made in 3D like the farm (art/): an exam's mud-brick gate, shut until its day comes, and the oasis where
+// nothing is left to do.
+const Place = ({ n, size }) => html`<i class="place" aria-hidden="true" style=${{ width: `${size}px`, backgroundPosition: `${n * 50}% 0` }}></i>`;
+export const Gate = ({ size = 64, open = false }) => html`<${Place} n=${open ? 1 : 0} size=${size} />`;
+export const Oasis = ({ size = 56 }) => html`<${Place} n=${2} size=${size} />`;
 
 // ---- trees --------------------------------------------------------------------------------------
-// The first five are the first site's own drawings; the last three grow in Arabia.
+// Eight that grow in the Kingdom, and where each is at home. The pictures are made in 3D: art/ holds how.
 export const TREES = [
-  { name: 'الصنوبر', at: 0 }, { name: 'الكرز', at: 0 }, { name: 'البرتقال', at: 0 },
-  { name: 'البلوط', at: 5 }, { name: 'القيقب', at: 12 },
-  { name: 'النخلة', at: 20 }, { name: 'السدرة', at: 35 }, { name: 'الطلح', at: 50 },
+  { name: 'العرعر', at: 0, home: 'مرتفعات عسير' }, { name: 'اللوز', at: 0, home: 'جبال الطائف' }, { name: 'البرتقال', at: 0, home: 'مزارع نجران' },
+  { name: 'الزيتون', at: 5, home: 'الجوف' }, { name: 'الرمان', at: 12, home: 'وادي بيدة' },
+  { name: 'النخلة', at: 20, home: 'الأحساء' }, { name: 'السدرة', at: 35, home: 'أودية تهامة' }, { name: 'الطلح', at: 50, home: 'شعاب نجد' },
 ];
-const LEAF = [['#176149', '#2e9664', '#82c358'], ['#af5474', '#ec88a7', '#ffcfdb'], ['#276d40', '#62a23e', '#a1ce51'], ['#225d47', '#439064', '#86bc54'], ['#bb5232', '#e9843f', '#ffbc54']];
-const PINE = [[0, 0, 1], [7, -9, 0.83], [14, -17, 0.66]];
-const DOTS = [[21, 37], [36, 27], [49, 18], [52, 38], [25, 50], [65, 45], [17, 27], [40, 14]];
-function crown(kind) {
-  if (kind === 5) {
-    return html`<path fill="#9a6a3f" d="M37 34h8l3 44H34z" /><path d="M36 46h10M36 54h10M35 62h12M35 70h12" stroke="#7a4f2b" stroke-width="2" />
-      <path fill="#1f7a4d" d="M41 34C28 18 12 20 4 34 16 28 28 28 41 36ZM41 34C54 18 70 20 78 34 66 28 54 28 41 36ZM41 34C32 34 20 44 18 58 26 48 34 42 42 38ZM41 34C50 34 62 44 64 58 56 48 48 42 40 38Z" /><path fill="#46a86c" d="M41 34C34 20 34 10 41 2 48 10 48 20 41 34ZM41 35C28 26 18 24 8 26 20 18 34 22 41 33ZM41 35C54 26 64 24 74 26 62 18 48 22 41 33Z" />
-      <path fill="#d2793a" d="M34 38a3 3 0 1 1 5 3 3 3 0 1 1-5-3zM44 38a3 3 0 1 1 5 3 3 3 0 1 1-5-3z" />`;
-  }
-  if (kind === 6) {
-    return html`<path fill="#8b5638" d="M36 50h10l2 26 5 6H29l5-6z" /><path fill="#2c6b42" d="M6 46C2 28 18 12 40 12S80 26 76 46C74 58 60 62 41 60 22 62 8 58 6 46Z" /><path fill="#4f9a55" d="M10 42C8 26 22 14 40 14S74 26 71 42C64 54 52 50 41 52 30 54 16 54 10 42Z" /><path fill="#93c35f" d="M16 32C20 20 32 16 44 18 38 22 34 26 26 27 22 28 18 30 16 32ZM46 28q10-4 16 4-8-2-16-4" />
-      ${[[22, 40], [34, 34], [46, 40], [58, 36], [30, 48], [52, 50], [40, 26]].map(([x, y], i) => html`<circle key=${i} cx=${x} cy=${y} r="2.600" fill="#e2b33c" />`)}`;
-  }
-  if (kind === 7) {
-    return html`<path d="M41 80C42 64 34 56 24 44M41 66C44 56 52 50 60 42M41 80h-5M41 80h6" stroke="#7a5233" stroke-width="5" fill="none" stroke-linecap="round" /><path fill="#3a7a48" d="M2 38C10 26 28 22 42 24S74 26 80 36C70 44 56 42 42 42S12 46 2 38Z" /><path fill="#6fae58" d="M8 35C18 26 30 25 42 26S68 28 74 34C62 38 52 35 42 36S18 40 8 35Z" />
-      ${[[18, 34], [30, 31], [44, 33], [56, 31], [66, 35]].map(([x, y], i) => html`<circle key=${i} cx=${x} cy=${y} r="2.200" fill="#f6d35b" />`)}`;
-  }
-  const [a, b, c] = LEAF[kind] || LEAF[0];
-  if (kind === 0) {
-    return html`<path fill="#8b5638" d="M37 53h8l2 23 5 6H30l5-6z" /><path fill="#b57f48" d="M37 61h4l-2 16-4 2z" />${PINE.map(([x, y, s], i) => html`<g key=${i} transform=${`translate(${x} ${y}) scale(${s})`}>
-      <path fill=${a} d="M41 22q-5 20-34 43-4 6 14 4-1 6 15 1 3 7 12 1 15 5 14-1 18 2 10-7Q52 44 41 22" /><path fill=${b} d="M41 22Q31 44 7 65q10 2 20-7l-2 6q9-2 15-11 2 10 16 12l-4-7q7 5 17 4Q50 44 41 22" /><path fill=${c} d="M41 23Q30 45 13 59q13-3 20-15l-3 7q8-7 11-20z" /></g>`)}`;
-  }
-  return html`<path fill="#8b5638" d="M37 53h8l2 23 5 6H30l5-6z" /><path fill="#b57f48" d="M37 61h4l-2 16-4 2z" />
-    <path fill=${a} d="M20 65Q1 65 6 45q1-7 8-10-3-18 13-19Q38-4 55 13q18 1 16 21 16 14 3 26-7 8-15 6-13 10-21 1-12 6-18-2" /><path fill=${b} d="M13 54Q-1 43 13 33q-1-15 15-19Q37-4 56 11q18 3 13 21 14 11 2 21-9 6-14 1-1 11-14 8L31 54q-10 9-18 0" />
-    <path fill=${c} d="M12 36q-3-17 13-18Q34 0 53 10q12 6 8 12-9-9-17 0-4-7-13 3-9-3-19 11M9 45q-1-7 10-10Q21 43 9 45" /><path fill="#754630" d="M39 68 22 45l15 14 4-22 2 18 15-12-14 19v7z" />
-    ${DOTS.map(([x, y], i) => html`<circle key=${i} cx=${x} cy=${y} r=${kind === 2 ? 4.5 : kind === 1 ? 3 : 2} fill=${kind === 2 ? '#ffac27' : kind === 1 ? '#fff2dd' : c} />`)}`;
-}
-export const Tree = ({ kind = 0, size = 60, sapling = false }) => html`<svg class="tree" viewBox="0 0 82 90" width=${size} height=${size} aria-hidden="true">
-  <ellipse cx="41" cy="82" rx=${sapling ? 14 : 26} ry=${sapling ? 3 : 5} fill="#214b36" opacity=".14" />
-  ${sapling ? html`<path d="M41 82C41 70 41 64 40 56" stroke="#5a8f4a" stroke-width="4" fill="none" stroke-linecap="round" /><path fill="#7fc062" d="M40 62C30 62 24 56 23 47 33 47 39 53 40 62ZM41 58C41 48 47 41 57 40 57 50 51 57 41 58Z" />` : crown(kind)}
-</svg>`;
+// One of them, grown or a sapling: a piece of one picture that holds them all.
+export const Tree = ({ kind = 0, size = 60, sapling = false }) => html`<i class="tree" aria-hidden="true" style=${{ width: `${size}px`, backgroundPosition: `${((kind % 8) * 100) / 7}% ${sapling ? 100 : 0}%` }}></i>`;
 
 // Spring in Najd: dunes and wild lavender behind the hoopoe. The sprigs stand in patches, so that a breeze can pass
 // over them one after another, and carry a few petals along.

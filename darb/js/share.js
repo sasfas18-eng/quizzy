@@ -1,6 +1,7 @@
 // The student's week as a picture to send or keep: the same hoopoe, its crest opened by the hours studied.
 import { html } from './vendor/htm-preact.js';
-import { Mark, bird, crestSpot, feather, reach, tip } from './art.js';
+import { bird, crestSpot, feather, reach, tip } from './art.js';
+import { Mark, Name } from './logo.js';
 import { DAYS_SHORT, add, count, dayMonth, dow, duration, lectures, range, treesCount } from './dates.js';
 import { dayOf, live, tasksOf } from './model.js';
 
@@ -32,7 +33,7 @@ export function WeekCard({ w, name, goal }) {
     <path d=${thread(0, 40, 14)} fill="#5b3e9e" /><path d=${thread(7, 40, 7).replace(/M(\d+)/g, (_, x) => `M${+x * 2 + 7}`)} fill="#f28c45" />
     <text x="1010" y="164" fill="#2a1f45" style=${words.font(800, 66, 'head')}>أسبوع ${name} على الدرب</text>
     <text x="1010" y="226" fill="#5a4c78" style=${words.font(500, 36)}>${between(w.from, w.to)}</text>
-    <g transform="translate(70 84)"><${Mark} size=${104} /></g>
+    <g transform="translate(70 76)"><${Mark} size=${124} ink=${{ way: '#3b2a78', on: '#ee7f35' }} /></g>
     <g transform="translate(20 330) scale(2)">
       ${w.days.map((d, i) => {
         const r = reach((d.mins / most) * 1.2); const at = crestSpot(angle(i), Math.max(212, r + 18)); const n = crestSpot(angle(i), r - 16);
@@ -43,9 +44,10 @@ export function WeekCard({ w, name, goal }) {
       })}
       ${bird('calm')}
     </g>
+    <rect y="1190" width="1080" height="160" fill="#6f4fb6" />
     <rect x="60" y="1092" width="960" height="178" rx="40" fill="#fff" />
     ${stats.map(([v, say], i) => html`<g key=${say}><text x=${860 - 320 * i} y="1178" text-anchor="middle" fill="#2a1f45" style=${words.font(800, 58, 'head')}>${v}</text><text x=${860 - 320 * i} y="1230" text-anchor="middle" fill="#665a80" style=${words.font(500, 30)}>${say}</text></g>`)}
-    <text x="540" y="1322" text-anchor="middle" fill="#fff" style=${words.font(700, 32, 'head')}>درب سعّد</text>
+    <g transform="translate(423 1279)"><${Name} width=${234} height=${60} ink=${{ word: '#fff', on: '#ffb27a' }} /></g>
   </svg>`;
 }
 

@@ -20,7 +20,7 @@ await gear();await p.setInputFiles('input[aria-label="ملف النسخة"]',`${
 ok('counts leave the sample out',/7\sجلسات/.test(said)&&/20\sمهمة/.test(said),said);
 await p.getByRole('button',{name:'انقلها'}).click();await p.waitForTimeout(300);await p.screenshot({path:`${out}/2-today.png`});
 await p.evaluate(()=>{location.hash='path'});await p.waitForSelector('.p-path .subject');const gates=await p.locator('.subject').allInnerTexts();console.log(gates.map(x=>x.replace(/\n+/g,' ')).join(' | '));ok('two subjects with their gates',gates.length===2&&gates.some(x=>/الفيزياء/.test(x)&&/4 من 10/.test(x))&&gates.some(x=>/الأحياء/.test(x)&&/0 من 4/.test(x)));await p.screenshot({path:`${out}/3-road.png`});
-await p.evaluate(()=>{location.hash='forest'});await p.waitForSelector('.p-forest');ok('its trees',/7\sشجرات|7\sأشجار/.test(await p.locator('.p-forest').innerText()),(await p.locator('.page-head').innerText()));
+await p.evaluate(()=>{location.hash='farm'});await p.waitForSelector('.p-farm');ok('its trees',/7\sشجرات|7\sأشجار/.test(await p.locator('.p-farm').innerText()),(await p.locator('.page-head').innerText()));
 await p.evaluate(()=>{location.hash='cards'});await p.waitForSelector('.p-cards');ok('its cards',await p.getByText('وش قانون نيوتن الثاني؟').count()===1);
 await gear();const pr=await p.evaluate(()=>JSON.parse(localStorage.getItem('darb:1')).prefs);ok('its settings',pr.focus===50&&pr.goal===180&&pr.short===10&&pr.autoBreak===true,JSON.stringify(pr));
 // our own backup

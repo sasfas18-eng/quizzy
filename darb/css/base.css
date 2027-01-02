@@ -85,10 +85,12 @@
 .smile{opacity:0}.crest.folded .plume{transform:rotate(var(--fold)) scale(.78)}
 .hoopoe{overflow:visible}.ink{fill:#1f1636;stroke:light-dark(#1f1636,#9583c8);stroke-width:1.3;stroke-linejoin:round}.legs{stroke:light-dark(#4b3a5c,#a894d6);stroke-width:2.4;fill:none;stroke-linecap:round}
 .gaze>*{transition:transform .3s cubic-bezier(.3,1.3,.6,1)}.plume{transition:transform .22s cubic-bezier(.3,1.4,.6,1)}.feather:active .plume{transform:scale(.96)}.bird,.hoopoe{-webkit-tap-highlight-color:transparent}
-@media(hover:hover){.crest:not(.folded) .feather:hover .plume{transform:scale(1.045)}.brand:hover .lock{animation:wave .52s calc(var(--i)*45ms) ease-out}}
-@keyframes wave{35%{transform:rotate(-10deg) scale(1.08)}70%{transform:rotate(3deg)}}
-html[data-still] :is(.plume,.nod,.skull,.gaze>*,.walker,.lock){transition:none!important;animation:none!important}
-.rover{position:absolute;left:0;top:0;z-index:2;pointer-events:none}.rover svg{position:absolute;inset:0;width:100%;height:100%;transform:scaleX(-1)}.rover .flies,.rover.up .sits{visibility:hidden}.rover.up .flies{visibility:visible}.rover.away{visibility:hidden}.planted-one .rover{left:calc(50% + 40px);top:auto;bottom:16px}.planted-one .tree{transform-origin:50% 91%}
+@media(hover:hover){.crest:not(.folded) .feather:hover .plume{transform:scale(1.045)}.brand:hover .frond{animation:wind 1.1s calc(var(--i)*60ms) ease-in-out}}
+/* the logo: js/logo.js. The road draws itself from the foot up, then the fronds open from the middle; a wind goes through them under a pointer. */
+.way{fill:light-dark(#3b2a78,#efe4ff);animation:climb .7s cubic-bezier(.4,0,.3,1) both}.letters{fill:light-dark(#2a1f45,#f1eafb)}.spot,.frond.on{fill:light-dark(#ee7f35,#f7a35f)}.frond{fill:light-dark(#cdbcef,#57478c);transform-origin:50px 41.4px;transition:fill .9s}.mark .frond{animation:unfold .8s calc(.34s + var(--i)*80ms) cubic-bezier(.3,1.45,.5,1) backwards}
+@keyframes climb{from{clip-path:inset(100% 0 0)}to{clip-path:inset(0)}}@keyframes unfold{from{transform:scale(.05)}}@keyframes wind{30%{transform:rotate(4deg)}65%{transform:rotate(-2.5deg)}}
+html[data-still] :is(.plume,.nod,.skull,.gaze>*,.walker,.frond,.way){transition:none!important;animation:none!important}
+.rover{position:absolute;left:0;top:0;z-index:2;pointer-events:none}.rover svg{position:absolute;inset:0;width:100%;height:100%;transform:scaleX(-1)}.rover .flies,.rover.up .sits{visibility:hidden}.rover.up .flies{visibility:visible}.rover.away{visibility:hidden}
 .gift{position:fixed;left:0;top:0;z-index:50;pointer-events:none;width:26px;height:52px;transform-origin:13px 26px}
 .whole{transform-origin:58px 108px}.upper{transform-origin:58px 99px}.face-on{transform-origin:62px 58px}.tuft{transform-origin:66px 40px}.tuft.flat{transform:rotate(var(--fold))}.gaze.small{transform-origin:74px 39px}
 .flap{transform-origin:63px 60px}

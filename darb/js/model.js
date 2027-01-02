@@ -1,18 +1,20 @@
 // The student's book: plain records, each with `u` (when it last changed) and `x: 1` once removed.
 // Two copies of a book can always be merged: the newer record wins. No conflict question is needed.
-import { add, diff, dow, iso, num, valid, minuteOfDay } from './dates.js';
+import { add, diff, dow, iso, num, range, valid, minuteOfDay } from './dates.js';
 import { makePlan, capacityOf, DEFAULTS, PACE, PACES } from './planner.js';
 import { CITIES } from './prayers.js';
 
 export const KINDS = ['subjects', 'tasks', 'sessions', 'cards', 'skips', 'files', 'classes', 'missed'];
 export const TONES = 8;
+// The light on the farm: as it is outside, or always one.
+export const SCENES = ['auto', 'day', 'dusk', 'night'];
 // «كيف هي معك؟» after a lecture: so many in a row without an answer, and the page asks no more.
 export const HUSH = 4;
 export const PREFS = {
   name: 'سعد', focus: 25, short: 5, long: 15, goal: 120, tree: 0, chime: true, autoBreak: false,
   cap: [...DEFAULTS.cap], off: [], examDay: 0.5, pace: 'light', split: 90, spaced: true,
   buffer: 1, final: 60, dayStart: 17 * 60, dayEnd: 23 * 60 + 30, pause: 10, times: false, ring: true,
-  mode: 'auto', scene: 'lake', autoCatch: false, newDay: 240, city: '', paper: false, motion: true, absent: 25, weeks: 15, hush: 0, u: 0,
+  mode: 'auto', scene: 'auto', autoCatch: false, newDay: 240, city: '', paper: false, motion: true, absent: 25, weeks: 15, hush: 0, u: 0,
 };
 export const emptyBook = () => ({
   v: 1, prefs: { ...PREFS, cap: [...PREFS.cap], off: [] }, timer: null,
@@ -52,6 +54,13 @@ export const taskOrder = (a, b) => a.date.localeCompare(b.date) || (a.at ?? 1441
   || a.id.localeCompare(b.id);
 // Finished work belongs to the day it was finished, whatever day it was planned for.
 export const dayOf = (t) => (t.done ? t.doneOn || t.date : t.date);
+// The days of this week, from Sunday, that are finished: something was done on them and nothing is left, or the day of rest has come and
+// nothing stands on it. No answer while the book is empty.
+export function weekDone(book, today) {
+  const list = tasksOf(book); const studied = new Set(live(book.sessions).map((s) => s.date)); if (!list.length && !studied.size) return null;
+  const prefs = plannerPrefs(book); const open = (d) => d > today || capacityOf(d, prefs) > 0;
+  return range(add(today, -dow(today)), 7).map((d) => { const mine = list.filter((t) => dayOf(t) === d); return mine.every((t) => t.done) && (mine.length > 0 || studied.has(d) || !open(d)); });
+}
 export const tasksOn = (book, date) => tasksOf(book).filter((t) => dayOf(t) === date).sort(taskOrder);
 
 // ---- a task and the day it is handed in ------------------------------------------------------------
@@ -449,7 +458,7 @@ export function cleanPrefs(p) {
   if (['light', 'early'].includes(p.pace)) o.pace = p.pace;
   if (CITIES.some((c) => c[0] === p.city)) o.city = p.city;
   if (['auto', 'day', 'night'].includes(p.mode)) o.mode = p.mode;
-  if (['lake', 'night', 'khuzama'].includes(p.scene)) o.scene = p.scene;
+  if (SCENES.includes(p.scene)) o.scene = p.scene; // the pictures of before the farm read as the hour outside
   return o;
 }
 export function cleanBook(raw) {

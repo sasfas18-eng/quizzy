@@ -1,7 +1,8 @@
 // Today: the hoopoe's news, the day's stations, and the focus timer.
 import { html, useEffect, useMemo, useRef, useState } from './vendor/htm-preact.js';
-import { Btn, Empty, Icon, IconBtn, STATE_WORD, Segment, Tag, Woven, useApp, useDark, useHold, useNow } from './ui.js';
-import { Crest, Gate, Khuzama, Mark, Oasis, Perched, TREES, Tree } from './art.js';
+import { Btn, Empty, Icon, IconBtn, STATE_WORD, Segment, Tag, Woven, useApp, useHold, useNow } from './ui.js';
+import { Mark } from './logo.js';
+import { Crest, Gate, Khuzama, Oasis, Perched, TREES, Tree } from './art.js';
 import { SLEEP, WALK, calmMotion, reward, skip, useLife } from './motion.js';
 import { add, dayMonth, dayName, daysCount, diff, duration, hijri, hourWords, longDate, relDay, stationsCount, to } from './dates.js';
 import { prayers } from './prayers.js';
@@ -13,6 +14,7 @@ import { dueOf, filesFor, live, subjectsOf, taskId, tasksOf, tasksOn } from './m
 import { MODES, isOn, leftOf, minutesOn, running, spentOn } from './timer.js';
 import { SOUNDS } from './audio.js';
 import { OpenPapers } from './papers.js';
+import { SessionView } from './view.js';
 import { isBehind, ofWidget } from './widget.js';
 
 export const WAIT = 'لحظة، أجيب دربك';
@@ -95,12 +97,6 @@ export function DayStations({ date, head = true }) {
   </section>`;
 }
 
-const ART = { lake: ['img/grove.webp', 'بحيرة وسط الأشجار وأرنب يقرأ'], night: ['img/night.webp', 'البحيرة نفسها في الليل'] };
-export function useScene() {
-  const { scene } = useApp().book.prefs; const dark = useDark();
-  return ART[scene === 'night' || dark ? 'night' : 'lake'];
-}
-
 // He goes through the session with the student, one small hop after another, as far as the bar under him is woven.
 // In a break he naps.
 const HOPS = 40;
@@ -162,11 +158,11 @@ function SoundPicker() {
 }
 
 export function TimerCard() {
-  const app = useApp(); const { book, today } = app; const scene = useScene();
+  const app = useApp(); const { book, today } = app;
   const total = live(book.sessions).filter((s) => !s.part).length;
   const mins = minutesOn(book, today); const goal = book.prefs.goal;
   return html`<section class="timer-card" aria-label="مؤقت التركيز">
-    <div class="scene-img"><img src=${scene[0]} alt="" width="2172" height="724" decoding="async" />
+    <div class="scene-img"><${SessionView} />
       <${IconBtn} icon="maximize" label="وضع التركيز الكامل" kind="on-img" onClick=${() => app.setFocus(true)} /></div>
     <${TimerFace} />
     <${SoundPicker} />
@@ -188,7 +184,7 @@ function WidgetCard() {
 }
 
 export function FocusView() {
-  const app = useApp(); const scene = useScene(); const box = useRef(); const last = useRef(null);
+  const app = useApp(); const box = useRef(); const last = useRef(null);
   useEffect(() => {
     last.current = document.activeElement; box.current.focus();
     let lock = null; navigator.wakeLock?.request?.('screen').then((l) => { lock = l; }).catch(() => {});
@@ -198,7 +194,7 @@ export function FocusView() {
   }, []);
   useHold();
   return html`<div class="focus-view" ref=${box} tabindex="-1" role="dialog" aria-modal="true" aria-label="وضع التركيز">
-    <img class="focus-bg" src=${scene[0]} alt="" />
+    <${SessionView} />
     <${IconBtn} icon="minimize" label="اخرج من وضع التركيز" kind="on-img" onClick=${() => app.setFocus(false)} />
     <div class="focus-panel"><${TimerFace} big /><${SoundPicker} /></div>
   </div>`;

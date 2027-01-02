@@ -1,18 +1,19 @@
 // The page itself: where the student is, what is open, the running timer, and what each tap does.
-import { html, render, useCallback, useEffect, useErrorBoundary, useRef, useState } from './vendor/htm-preact.js';
+import { html, render, useCallback, useEffect, useErrorBoundary, useMemo, useRef, useState } from './vendor/htm-preact.js';
 import { App, Btn, Empty, Icon, IconBtn, Toasts, useDark, useNow } from './ui.js';
-import { Hoopoe, Mark } from './art.js';
+import { Hoopoe } from './art.js';
+import { Mark, Name } from './logo.js';
 import { createStore } from './store.js';
 import { duration, relDay } from './dates.js';
 import { aboutLecture, catchUp, dropTask, glance, momentOf, nextAhead, outlook, peakOf, rate, rateWords, replan, slide, subjectOf, takeAhead, titleOf, toggleLecture, toggleTask, horizon } from './actions.js';
 import { amount, doneWords, finishAll, leftWords, nameOf } from './jobs.js';
-import { HUSH, KINDS, LEVELS, clean, forecast, jobOf, withChanges } from './model.js';
+import { HUSH, KINDS, LEVELS, clean, forecast, jobOf, weekDone, withChanges } from './model.js';
 import { KEEP_FROM, MODES, dayNow, isOn, isOver, leftOf, newTimer, nextBreak, pause, resume, running, sessionOf } from './timer.js';
 import { chime, playSound, setVolume, stopSound, wake } from './audio.js';
 import { Today, FocusView, WAIT, clockFace } from './today.js';
 import { Path } from './path.js';
 import { Cards } from './cards.js';
-import { Forest } from './forest.js';
+import { Farm } from './farm.js';
 import { Stats } from './stats.js';
 import { DIALOGS } from './dialogs.js';
 import { Reader } from './reader.js';
@@ -24,8 +25,8 @@ import { plainColours } from './colours.js';
 import { answerTo, askedBy, feedOf, ofWidget, timerOf } from './widget.js';
 
 const store = createStore();
-const ROUTES = [['today', 'اليوم', 'house', Today], ['path', 'الدرب', 'route', Path], ['cards', 'البطاقات', 'layers', Cards], ['forest', 'غابتي', 'trees', Forest], ['stats', 'إحصائياتي', 'chart-no-axes-column', Stats]];
-const readRoute = () => { const h = location.hash.slice(1); return h === 'plans' ? 'path' : ROUTES.some((r) => r[0] === h) ? h : 'today'; };
+const ROUTES = [['today', 'اليوم', 'house', Today], ['path', 'الدرب', 'route', Path], ['cards', 'البطاقات', 'layers', Cards], ['farm', 'مزرعتي', 'tree-palm', Farm], ['stats', 'إحصائياتي', 'chart-no-axes-column', Stats]];
+const readRoute = () => { const h = location.hash.slice(1); return h === 'plans' ? 'path' : h === 'forest' ? 'farm' : ROUTES.some((r) => r[0] === h) ? h : 'today'; };
 export const kept = { builder: null, card: null }; // what was being typed, kept if a dialog closes by accident
 
 // The book as it stands on this day: what was missed of a subject without an exam has moved on by itself, and nothing stays of
@@ -115,6 +116,7 @@ function Root() {
   // Nothing on this device yet, and the student's account has not answered: say so instead of offering a fresh start.
   const waiting = store.status === 'connecting' && isEmpty(book);
   const look = current ? deep : { ...deep, ...glance(book, today, minute) };
+  const week = useMemo(() => weekDone(book, today), [book.tasks, book.sessions, book.prefs, today]); // the fronds of the logo
 
   // ---- timer ----
   const finish = (early = false) => {
@@ -281,7 +283,7 @@ function Root() {
   return html`<${App.Provider} value=${app}>
     <a class="skip" href="#main" onClick=${(e) => { e.preventDefault(); document.getElementById('main').focus(); }}>تخطَّ إلى المحتوى</a>
     <header class="top"><div class="top-in">
-      <a class="brand" href="#today"><${Mark} size=${38} /><b>درب سعّد</b></a>
+      <a class="brand" href="#today" aria-label="درب سعّد"><${Mark} size=${40} days=${week} /><${Name} /></a>
       ${nav('tabs')}
       <div class="top-end">
         <button type="button" class=${`sync ${store.status}`} aria-label=${words} title=${words} onClick=${() => open('settings', { at: 'data' })}><${Icon} name=${icon} size=${18} /><span>${words}</span></button>

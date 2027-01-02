@@ -22,7 +22,7 @@ const [,, url, out, W, H, dark] = process.argv;
   await q.keyboard.press('Escape'); await q.waitForSelector('dialog[open]', { state: 'detached' }); ok((await q.locator('.pick select').evaluate((s) => s.selectedOptions[0].textContent)).includes(named), 'the timer is set to it');
   await q.reload(); await q.waitForSelector('.station'); await q.waitForTimeout(400); ok(!(await q.locator('dialog[open]').count()), 'a reload does not open it again');
   const exam = feed().items.find((x) => x.kind === 'exam'); await q.evaluate((h) => { location.hash = h; }, `open-${exam.id}`); await q.waitForSelector('dialog[open]'); ok(await title(q) === exam.subject, 'an exam opens its subject, on a page that was already open'); await q.keyboard.press('Escape'); await q.waitForSelector('dialog[open]', { state: 'detached' });
-  await q.evaluate(() => { location.hash = 'forest'; }); await q.waitForSelector('.p-forest'); await q.evaluate(() => { location.hash = 'open-zzzz'; }); ok(await until(async () => /ما لقيت/.test(await q.locator('.toast').allInnerTexts().then((l) => l.join()))), 'a lecture that is gone is said so'); ok(await hash(q) === '#today', 'and the page is the day');
+  await q.evaluate(() => { location.hash = 'farm'; }); await q.waitForSelector('.p-farm'); await q.evaluate(() => { location.hash = 'open-zzzz'; }); ok(await until(async () => /ما لقيت/.test(await q.locator('.toast').allInnerTexts().then((l) => l.join()))), 'a lecture that is gone is said so'); ok(await hash(q) === '#today', 'and the page is the day');
 
   // One session.
   const n = items('sessions').length; const link = `log-50-${min36(4)}-${first.id}`; await q.evaluate((h) => { location.hash = h; }, link); await q.waitForSelector('dialog[open]');

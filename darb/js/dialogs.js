@@ -1,8 +1,8 @@
 // Every window that opens over the page.
 import { html, useEffect, useLayoutEffect, useMemo, useRef, useState } from './vendor/htm-preact.js';
 import { Btn, CapEditor, DayStrip, Dialog, Field, Icon, IconBtn, Level, LoadBars, STATE_WORD, Segment, Stepper, Switch, Tag, Woven, capWords, useApp, useLater } from './ui.js';
-import { Hoopoe, Rover, TREES, Tree } from './art.js';
-import { fly, greet, skip, sprout, still } from './motion.js';
+import { Hoopoe, TREES, Tree } from './art.js';
+import { Planted } from './view.js';
 import { DAYS, add, clock, count, daysCount, diff, duration, hourWords, lectures, longDate, parseClock, relDay, stationsCount, studyNow, to, valid, cardsCount, sessionsCount, tasksCount } from './dates.js';
 import * as A from './actions.js';
 import * as M from './model.js';
@@ -172,7 +172,7 @@ function Builder({ edit = null, fill = false }) {
     if ((got.by && got.by !== was.by) || (got.mins && got.mins !== was.mins)) setTill((t) => ({ by: got.by || t.by, mins: got.mins || t.mins }));
   };
   const withExams = (text) => { const got = A.parseSchedule(text, today, tone, true); return got.some((g) => g.exam) && (merge(got), true); }; // a schedule of exams, pasted
-  const addRow = () => { setDrafts((l) => [...l, A.anotherRow(book, l)]); setTimeout(() => [...document.querySelectorAll('.week-line .name-in')].pop()?.focus(), 40); };
+  const addRow = () => { setDrafts((l) => [...l, A.anotherRow(book, l)]); setTimeout(() => { const e = [...document.querySelectorAll('.week-line .name-in')].pop(); if (e && !e.value) e.focus(); }, 40); }; // who has typed already is left where they are
   const nextRow = (el) => { const l = [...document.querySelectorAll('.week-line .name-in')]; const to = l[l.indexOf(el) + 1]; if (to) to.focus(); else addRow(); };
   const look = async (e) => {
     const f = e.target.files[0]; e.target.value = ''; if (!f) return;
@@ -191,7 +191,7 @@ function Builder({ edit = null, fill = false }) {
   const problems = made.map((d, i) => A.draftProblem(d, today) || (week && made.slice(0, i).some((x) => (d.id ? x.id === d.id : A.sameName(x.name, d.name))) ? `${d.name} مكتوبة مرتين. اجمعها في سطر واحد.` : ''));
   const ready = made.filter((d, i) => !problems[i]);
   const demo = !old && hasExample(book); // the example makes room for the student's own subjects
-  const [res, now] = useLater(() => (ready.length ? A.replan(book, today, minute, { also: [...(demo ? clearExample(book) : []), ...ready.flatMap((d) => A.draftChanges(book, d, today))], prefs }) : null), [drafts, prefs, mode, till]);
+  const [res, now] = useLater(() => (ready.length ? A.replan(book, today, minute, { also: [...(demo ? clearExample(book) : []), ...ready.flatMap((d, i) => A.draftChanges(book, d, today, Date.now() + i))], prefs }) : null), [drafts, prefs, mode, till]);
   const pasted = paste === null ? [] : A.parseSchedule(paste, today, tone);
   const p = { ...book.prefs, ...prefs };
   const fix = res && remedies(res.input, res.plan);
@@ -521,18 +521,6 @@ function Task({ id = null, date = null, stopped = false }) {
 }
 
 // ---- after a session ----------------------------------------------------------------------------
-// The new tree comes up, and the hoopoe flies in to see it.
-function Planted({ kind }) {
-  const box = useRef(); const bird = useRef();
-  useLayoutEffect(() => {
-    const el = bird.current; sprout(box.current.querySelector('.tree'));
-    if (still()) return undefined;
-    el.classList.add('away'); const id = setTimeout(() => { el.classList.remove('away'); fly(el, { x: box.current.clientWidth / 2, y: -110 }, { x: 0, y: 0 }, () => { greet(el); skip(el); }); }, 520);
-    return () => clearTimeout(id);
-  }, []);
-  return html`<div class="planted-one" ref=${box}><${Tree} kind=${kind} size=${150} /><${Rover} box=${bird} size=${64} /></div>`;
-}
-
 function Finished({ id, rest = 'short', review = false }) {
   const app = useApp(); const { book, today } = app; const s = book.sessions[id];
   const [note, setNote] = useState(s?.note || '');
@@ -661,7 +649,7 @@ function Settings({ at = null }) {
       <${Switch} id="s-chime" label="رنّة عند النهاية" on=${p.chime} set=${(chime) => set({ chime })} /><${Switch} id="s-auto" label="ابدأ الاستراحة تلقائيًا" on=${p.autoBreak} set=${(autoBreak) => set({ autoBreak })} /></section>
     <section class="set"><h3>التوزيع</h3><${Switch} id="s-ask" label="اسألني «كيف هي معك؟» بعد كل محاضرة" hint="الصعبة ترجع لك بكرة، واللي ضابطها بعد أسبوع. ولو ما جاوبت كم مرة أسكت لحالي." on=${p.hush < M.HUSH} set=${(on) => set({ hush: on ? 0 : M.HUSH })} /><${Switch} id="s-catch" label="وزّع اللي فاتني تلقائيًا" hint="مع أول فتحة في اليوم الجديد، وتقدر تتراجع" on=${p.autoCatch} set=${(autoCatch) => set({ autoCatch })} />
       <div class="field"><span class="lbl">متى يبدأ يومك الجديد؟</span><${Segment} label="بداية اليوم الجديد" value=${p.newDay} set=${(newDay) => set({ newDay })} options=${[[0, '12 ليلًا'], [240, '4 الفجر']]} /><small>لو تذاكر بعد 12، تبقى محطاتك محسوبة على نفس الليلة.</small></div></section>
-    <section class="set"><h3>المظهر</h3><${Segment} label="المظهر" value=${p.mode} set=${(mode) => set({ mode })} options=${[['auto', 'حسب الجهاز'], ['day', 'نهاري'], ['night', 'ليلي']]} /><${Segment} label="منظر المؤقت" value=${p.scene === 'night' ? 'night' : 'lake'} set=${(scene) => set({ scene })} options=${[['lake', 'البحيرة'], ['night', 'البحيرة ليلًا']]} />
+    <section class="set"><h3>المظهر</h3><${Segment} label="المظهر" value=${p.mode} set=${(mode) => set({ mode })} options=${[['auto', 'حسب الجهاز'], ['day', 'نهاري'], ['night', 'ليلي']]} /><div class="field"><span class="lbl">ضوء المزرعة</span><${Segment} label="ضوء المزرعة" value=${p.scene} set=${(scene) => set({ scene })} options=${[['auto', 'مع الوقت'], ['day', 'نهار'], ['dusk', 'غروب'], ['night', 'ليل']]} /></div>
       <${Switch} id="s-motion" label="حركة الهدهد" hint="يرمش ويلتفت ويطير على الدرب. ويهدأ لوحده إذا تركت الصفحة." on=${p.motion} set=${(motion) => set({ motion })} /></section>
     <section class="set" ref=${data}><h3>بياناتك</h3><p>${STATUS[store.status]}</p>
       <div class="acts"><${Btn} kind="soft" icon="download" onClick=${async () => say(await saveFile(`darb-saad-${today}.json`, JSON.stringify(book, null, 1)), 'نزّلت نسخة من كل بياناتك.')}>نزّل نسخة</${Btn}><${Btn} kind="soft" icon="upload" onClick=${() => file.current.click()}>ارفع نسخة</${Btn}><${Btn} kind="soft" icon="calendar-plus" onClick=${async () => say(await saveFile('darb-saad.ics', A.calendarFile(book, today, p.times), 'text/calendar'), 'نزّلت ملف التقويم. افتحه وتنضاف محاضراتك لتقويمك.')}>ملف للتقويم</${Btn}></div>
@@ -670,7 +658,7 @@ function Settings({ at = null }) {
       ${load && html`<div class="verdict calm"><b>جاهز</b><div><p>فيه ${tasksCount(load.counts.tasks)}، و${sessionsCount(load.counts.sessions)}، و${cardsCount(load.counts.cards)}. تنضاف للموجود الآن.</p>${load.files > 0 && html`<p>${filesCount(load.files)} للمحاضرات تبقى في موقعك الأول، والنسخة ما تشيلها. نزّلها من هناك، ثم افتح المادة هنا واخترها كلها من زر «الملفات».</p>`}<${Btn} kind="pri" onClick=${take}>انقلها</${Btn}></div></div>`}
       ${msg && html`<p role="status">${msg}</p>`}
       <${ShelfRoom} />
-      ${sure ? html`<div class="verdict crunch"><b>متأكد؟</b><div><p>تنحذف موادك ومهامك وغابتك وبطاقاتك من كل أجهزتك.${papers.length ? ` ومعها ${filesCount(papers.length)} لمحاضراتك، وهذه ما ترجع بالتراجع.` : ''}</p><div class="acts"><${Btn} kind="danger" onClick=${wipe}>احذف كل شي</${Btn}><${Btn} kind="soft" onClick=${() => setSure(false)}>لا، خلّها</${Btn}></div></div></div>` : html`<${Btn} kind="quiet danger" icon="trash-2" onClick=${() => setSure(true)}>احذف كل بياناتي</${Btn}>`}</section>
+      ${sure ? html`<div class="verdict crunch"><b>متأكد؟</b><div><p>تنحذف موادك ومهامك ومزرعتك وبطاقاتك من كل أجهزتك.${papers.length ? ` ومعها ${filesCount(papers.length)} لمحاضراتك، وهذه ما ترجع بالتراجع.` : ''}</p><div class="acts"><${Btn} kind="danger" onClick=${wipe}>احذف كل شي</${Btn}><${Btn} kind="soft" onClick=${() => setSure(false)}>لا، خلّها</${Btn}></div></div></div>` : html`<${Btn} kind="quiet danger" icon="trash-2" onClick=${() => setSure(true)}>احذف كل بياناتي</${Btn}>`}</section>
   </${Dialog}>`;
 }
 export const DIALOGS = { builder: Builder, days: Days, rescue: Rescue, preview: Preview, copy: Copy, week: Week, subject: Subject, task: Task, finished: Finished, logged: Logged, card: Card, notes: Notes, settings: Settings, match: Match, classes: Classes };

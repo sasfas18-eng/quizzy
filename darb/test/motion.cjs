@@ -14,12 +14,13 @@ const later = (p, ms) => p.evaluate((d) => { const now = Date.now; Date.now = ()
 const feather = (p, i) => p.locator('.feather').nth(i).locator('.hit').click({ force: true });
 const stone = (p) => p.locator('.station:not(.done) .stone').first();
 let browser;
-// The days of the week are not alike, so it is always a Sunday here, at the hour it really is.
-const sunday = (days) => { const D = Date; const shift = days * 864e5; globalThis.Date = class extends D { constructor(...a) { if (a.length) super(...a); else super(D.now() + shift); } static now() { return D.now() + shift; } }; };
+// The days of the week are not alike, nor are the hours of a day, so it is always a Sunday afternoon here.
+const toSunday = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + (7 - d.getDay()) % 7, 16, 10) - d; };
+const sunday = (shift) => { const D = Date; globalThis.Date = class extends D { constructor(...a) { if (a.length) super(...a); else super(D.now() + shift); } static now() { return D.now() + shift; } }; };
 const open = async (more = {}, before = null) => {
   const c = await browser.newContext({ viewport: { width: +w, height: +h }, colorScheme: dark === '1' ? 'dark' : 'light', hasTouch: true, ...more });
   const p = await c.newPage(); p.errors = []; p.on('pageerror', (e) => p.errors.push(e.message)); p.on('console', (m) => m.type() === 'error' && p.errors.push(m.text()));
-  await p.addInitScript(sunday, (7 - new Date().getDay()) % 7); if (before) await p.addInitScript(before);
+  await p.addInitScript(sunday, toSunday()); if (before) await p.addInitScript(before);
   await p.goto(url); await p.waitForSelector('.hero h1'); await p.getByRole('button', { name: 'شوف مثال' }).click(); await p.waitForSelector('.station'); return p;
 };
 const road = async (p) => { await p.evaluate(() => { location.hash = 'path'; }); await p.waitForSelector('.road'); };
@@ -60,8 +61,9 @@ const parts = {
     const start = (await place())[0]; await later(p, 12.5 * 6e4); await p.waitForTimeout(1900); const mid = (await place())[0]; ok(start < 0.02 && Math.abs(mid - 0.5) < 0.04, 'he is as far as the session is', `${start} then ${mid}`);
     await later(p, 12.3 * 6e4); await p.waitForTimeout(1700); const end = await place(); ok(end[1] >= -0.5, 'and never walks off the bar', end.join(' '));
     ok(await p.evaluate(() => { const b = document.querySelector('.timer-card .walker').getBoundingClientRect(); const e = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return !e?.closest('.walker'); }), 'a tap goes through him');
-    await later(p, 6e4); await p.waitForSelector('dialog .planted-one'); await p.waitForTimeout(2600); ok(await p.locator('.planted-one .rover:not(.away):not(.up)').count() === 1, 'he stands by the new tree');
-    ok(await p.evaluate(() => { const a = document.querySelector('.planted-one').getBoundingClientRect(); const b = document.querySelector('.planted-one .rover').getBoundingClientRect(); return b.left > a.left && b.right < a.right && b.bottom <= a.bottom + 1 && b.top >= a.top - 1; }), 'inside its picture'); await p.screenshot({ path: `${out}/motion-tree-${w}.png` });
+    await later(p, 6e4); await p.waitForSelector('dialog .planted-one'); await p.waitForTimeout(4600); const guest = () => p.evaluate(() => { const c = document.querySelector('.planted-one .guest'); const a = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < a.length; i += 4) n += a[i] > 99; return [+getComputedStyle(c).opacity, c.style.transform, n > 800]; }); ok(JSON.stringify(await guest()) === '[1,"",true]', 'he stands by the new tree', JSON.stringify(await guest()));
+    ok(await p.evaluate(() => [...document.querySelectorAll('.planted-one .growing span')].map((e) => +e.style.opacity).join()) === '0,1', 'and it is whole');
+    ok(await p.evaluate(() => { const a = document.querySelector('.planted-one').getBoundingClientRect(); const b = document.querySelector('.planted-one .guest').getBoundingClientRect(); return b.left > a.left && b.right < a.right && b.bottom <= a.bottom + 1 && b.top >= a.top - 1; }), 'inside its picture'); await p.screenshot({ path: `${out}/motion-tree-${w}.png` });
     ok(!p.errors.length, 'no error', p.errors.join(' | ')); await p.context().close();
   },
   // He goes ahead on the road.

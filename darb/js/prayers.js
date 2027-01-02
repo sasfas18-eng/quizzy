@@ -30,18 +30,22 @@ function ramadan(date) {
   } catch { return false; }
 }
 
+// Tells the hour when the sun stands `high` degrees up over a city, before (-1) or after (1) noon.
+const sunOver = ([, , lat, lng], date) => (about, high, side) => {
+  const s = sun(num(date) - 10957.5 + (about - ZONE) / 24);
+  const noon = 12 + ZONE - lng / 15 - s.eq;
+  if (!side) return noon;
+  const h = typeof high === 'function' ? high(s.dec) : high;
+  return noon + (side * Math.acos((sin(h) - sin(s.dec) * sin(lat)) / (cos(s.dec) * cos(lat)))) / rad / 15;
+};
+// Sunrise and sunset, as minutes of the day. Whoever has given no city gets those of Riyadh.
+export const sunTimes = (cityId, date) => { const at = sunOver(CITIES.find((c) => c[0] === cityId) || CITIES[0], date); return [at(6, -0.833, -1), at(18, -0.833, 1)].map((h) => Math.round(h * 60)); };
+
 // [name, minute of the day] for the five prayers.
 export function prayers(cityId, date) {
   const city = CITIES.find((c) => c[0] === cityId);
   if (!city) return [];
-  const [, , lat, lng] = city;
-  const at = (about, high, side) => { // the hour when the sun stands `high` degrees up, before (-1) or after (1) noon
-    const s = sun(num(date) - 10957.5 + (about - ZONE) / 24);
-    const noon = 12 + ZONE - lng / 15 - s.eq;
-    if (!side) return noon;
-    const h = typeof high === 'function' ? high(s.dec) : high;
-    return noon + (side * Math.acos((sin(h) - sin(s.dec) * sin(lat)) / (cos(s.dec) * cos(lat)))) / rad / 15;
-  };
+  const [, , lat] = city; const at = sunOver(city, date);
   const sunset = at(18, -0.833, 1);
   return [['الفجر', at(5, -18.5, -1)], ['الظهر', at(12)], ['العصر', at(15, (dec) => Math.atan(1 / (1 + tan(Math.abs(lat - dec)))) / rad, 1)], ['المغرب', sunset], ['العشاء', sunset + (ramadan(date) ? 2 : 1.5)]]
     .map(([name, h]) => [name === 'الظهر' && dow(date) === 5 ? 'الجمعة' : name, Math.round(h * 60)]);
