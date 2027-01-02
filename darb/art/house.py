@@ -70,5 +70,13 @@ def lantern(at, night=False, s=1.0):
     x, y, z = at; iron = plain('lantern iron', '#3a2a22', .45, .6); glass = plain('lantern glass', '#ffe2ad', .3, .5) if not night else plain('lantern lit', '#ffcf7a', .5, glow='#ffa13c', strength=14)
     add('cylinder', (x, y, z + .03 * s), (s, s, s), mat=iron, vertices=12, radius=.13, depth=.06); add('cylinder', (x, y, z + .2 * s), (s, s, s), mat=glass, vertices=8, radius=.085, depth=.28); tubes('bars', [(np.array([(x + math.cos(a) * .105 * s, y + math.sin(a) * .105 * s, z + .05 * s), (x + math.cos(a) * .105 * s, y + math.sin(a) * .105 * s, z + .36 * s)]), [.009 * s, .009 * s]) for a in np.arange(6) * 1.0472], iron, 1); add('cone', (x, y, z + .42 * s), (s, s, s), mat=iron, vertices=12, radius1=.14, radius2=.02, depth=.13)
     if night: d = bpy.data.lights.new('lamp', 'POINT'); d.energy = 34 * s * s; d.color = (1.0, .58, .22); d.shadow_soft_size = .1; o = bpy.data.objects.new('lamp', d); o.location = (x, y, z + .62 * s); bpy.context.scene.collection.objects.link(o)
+def garden_wall(k, length=CELL):
+    """The wall goes on round the land: k 0 along the far right side, 1 along the far left, from where the yard's own wall ends."""
+    m2, white = mud('wall', ('#ad7a50', '#bd8c60', '#cda278')), plain('lime', '#f4ead9', .9)
+    if k == 0: softbox('wall', (-.05, 6.1, 0), (length + .05, 6.45, 1.35), m2, .1, 0, .03); teeth('w', (0, 6.28), (length, 6.28), 1.3, m2, white, length / 16, .34, .3, .16)
+    else: softbox('wall', (-6.45, -length - .05, 0), (-6.1, .05, 1.35), m2, .1, 0, .03); teeth('w', (-6.28, -length), (-6.28, 0), 1.3, m2, white, length / 16, .34, .3, .16)
+def pier():
+    """A post of that wall: one stands wherever two lengths of it meet, and at its end."""
+    m2, white = mud('wall', ('#ad7a50', '#bd8c60', '#cda278')), plain('lime', '#f4ead9', .9); softbox('pier', (-.36, -.36, 0), (.36, .36, 1.62), m2, .09, .05, .02, .09); softbox('cap', (-.43, -.43, 1.55), (.43, .43, 1.73), m2, .06, 0, .01, .08, True); add('cone', (0, 0, 1.9), rot=(0, 0, math.pi / 4), mat=white, vertices=4, radius1=.42, radius2=.03, depth=.36)
 def yard_top(x, y):
     z, c = sandy(x, y, 7); w = np.zeros_like(x); g = sm(.5, .66, fbm(x, y, .8, 70)) * sm(1.5, 3.5, np.hypot(x + 2, y + 2)) * sm(0, 1.2, np.minimum(H - np.abs(x), H - np.abs(y))); c = blend(c, '#8c9250', g * .6); t = np.exp(-((x + 2.5 + .25 * np.sin(y)) / .8) ** 2) * sm(1.8, 1.0, y); c = blend(c, '#e6cfa6', t * .6); d = np.hypot(x - 2.4, y + 1.5); c = blend(c, '#8b6a49', sm(1.9, 1.1, d) * .55); return z, c, w

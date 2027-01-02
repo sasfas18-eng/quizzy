@@ -44,7 +44,7 @@ let fails = 0; const ok = (c, what) => { console.log(`${c ? 'ok ' : 'NOT OK'} ${
   await p.clock.runFor(300); await shot('7-cards'); await wide('cards'); await p.getByRole('button', { name: 'راجعها' }).click(); await p.getByRole('button', { name: 'أظهر الجواب' }).click(); await p.waitForTimeout(100); await shot('8-review');
   for (let i = 0; i < 3; i++) { if (i) await p.getByRole('button', { name: 'أظهر الجواب' }).click(); await p.locator('.grade.calm').click(); }
   ok(/ثبّتّ/.test(await p.locator('.card-end h2').innerText()), 'the review ends'); 
-  await p.goto(`${url}#forest`); await p.waitForSelector('.stage.ready'); await p.waitForTimeout(200); await shot('9-farm', true); await wide('farm'); ok(await p.locator('.plot-name.subject[aria-label*="شجرة"]').count() === 1, 'the tree stands on its subject\'s field');
+  await p.goto(`${url}#forest`); await p.waitForSelector('.stage.ready'); await p.waitForTimeout(200); await shot('9-farm', true); await wide('farm'); ok(/شجرة من/.test(await p.locator('.farm-top .page-head').innerText()), 'its tree stands on the farm');
   await p.goto(`${url}#stats`); await p.waitForSelector('.stat-grid'); await p.waitForTimeout(100); await shot('10-stats', true); await wide('stats');
   await p.getByRole('button', { name: 'الإعدادات' }).click(); await p.waitForTimeout(100); await shot('11-settings'); await p.keyboard.press('Escape'); ok(await p.locator('dialog').count() === 0, 'Escape closes a window');
   // three days away: the missed lectures are offered back

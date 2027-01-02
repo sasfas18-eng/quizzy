@@ -32,12 +32,19 @@ def yard():
     block(yard_top, 7); dress(8, 220, 70, lambda x, y: (np.hypot(x - 2.4, y + 1.5) > 1.4) & ~((np.abs(x + 2.9) < 2.1) & (np.abs(y + 2.5) < 1.5))); g = only()
     put(lambda: house(night), (0, 0, 0)); put(lambda: KINDS[5](1.0, 3), (4.3, 2.6, 0)); put(lambda: KINDS[5](.5, 5), (5.6, -.6, 0)); put(lambda: KINDS[4](.9, 8), (-5.0, -5.3, 0)); return g, [o for o in only() if o not in g]
 if what == 'ground':
-    start(); seed = {'dry': 3, 'wet': 3, 'grove': 9, 'yard': 7}[which]
-    if which == 'yard': g, h = yard(); unseen(h)
-    else:
-        block(field_top(which == 'wet') if which != 'grove' else grove_top(True), seed); dress(seed, avoid=None if which != 'grove' else (lambda x, y: np.min([np.hypot(x - q, y - w) for q, w in GROVE], axis=0) > 1.5)); g = only()
-        if which == 'wet': water()
-    ox, oy = iso(56, np.array([(x, y, z) for x in (-H, H) for y in (-H, H) for z in (0, -1.5)] + [(0, 0, .1)]), .06); shot(out(which + '.png')); keep(which, ox, oy, 56)
+    start()
+    if which == 'yard': g, h = yard(); unseen(h); ox, oy = iso(56, np.array([(x, y, z) for x in (-H, H) for y in (-H, H) for z in (0, -1.5)] + [(0, 0, .1)]), .06); shot(out(which + '.png')); keep(which, ox, oy, 56)
+    elif which[0] == 'c':  # c00, c10, c01, c11: how many cells it lies along x and y, of two
+        i, j = int(which[1]), int(which[2]); h = CELL / 2; cell(i * CELL, j * CELL, i + 2 * j); ox, oy = iso(56, np.array([(x, y, z) for x in (-h, h) for y in (-h, h) for z in (0, -1.5)] + [(-h, h, .5)]), .06); shot(out(which + '.png')); keep(which, ox, oy, 56)
+    elif which.startswith('basin'):
+        v, q, c, w = sheet(basin_top(which == 'basin-wet'), 240, 3.6); o = mesh('ground', v, [q], painted('earth')); paint(o, c, w)
+        if which == 'basin-wet': pool()
+        ox, oy = iso(64, np.array([(x, y, 0) for x in (-.95, .95) for y in (-.95, .95)]), .05); shot(out(which + '.png')); keep(which, ox, oy, 64, soft=[1.02, 1.3])  # from here to there it fades into the land
+    elif which == 'pier': pier(); ox, oy = iso(56, points(only()), .05); shot(out(which + '.png')); keep(which, ox, oy, 56)
+    else:  # seven metres of the garden's wall with the shade on its own stretch of land; what goes on at both ends is not seen, but its shade is
+        k = int(which[-1]); garden_wall(k); t = only(); [unseen(put(lambda: garden_wall(k), ((s * CELL, 0, 0), (0, s * CELL, 0))[k])) for s in (-1, 1)]
+        x0, x1, y0, y1 = ((-.01, CELL + .01, 4.6, 6.3), (-6.3, -2.4, -CELL - .01, .01))[k]; bpy.ops.mesh.primitive_plane_add(size=1, location=((x0 + x1) / 2, (y0 + y1) / 2, 0)); p = bpy.context.object; p.scale = (x1 - x0, y1 - y0, 1); p.is_shadow_catcher = True
+        ox, oy = iso(56, np.concatenate([points(t), np.array([(x, y, 0) for x in (x0, x1) for y in (y0, y1)])]), .1); shot(out(which + '.png')); keep(which, ox, oy, 56)
 elif what == 'house':
     start(); g, h = yard(); unseen(g); ox, oy = iso(64, points(h)); shot(out('house.png')); keep('house', ox, oy, 64)
 elif what == 'tree':
@@ -46,19 +53,9 @@ elif what == 'tree':
         if len(a) > 3 and a[3].isdigit() and j != int(a[3]): continue
         s = .1 if False else 1.0; start(); KINDS[k](g, seed); t = only(); pts = points(t); G = ground(60); G.visible_camera = False; ox, oy = iso(64, pts); shot(out(f'{which}-{j}.png')); keep(f'{which}-{j}', ox, oy, 64)
         G.visible_camera = True; unseen(t); S = bpy.data.objects['sun']; to = np.array(S.matrix_world)[:3, 2]; flat = pts - to * (pts[:, 2:3] / to[2]); bpy.context.scene.cycles.samples = 48; ox, oy = iso(32, np.concatenate([flat, flat + V(.5, .5, 0), flat - V(.5, .5, 0)]), .5); shot(out(f'{which}-{j}-shade.png')); keep(f'{which}-{j}-shade', ox, oy, 32)
-elif what == 'crop':
-    k = CROP_NAMES.index(which); start(); CL = 10.1 / 11; GAP = 5.5; seen = []; hid = []; ages = [1.0] * 6 + [.36] * 3
-    for i, g in enumerate(ages):
-        rng = np.random.default_rng(40 + i); c = R_ * GAP * i
-        def patch(x0, x1, r, o=c): n = max(1, int(round(PER[k] * (x1 - x0)))); at = spots(rng, n, l=(x1 - x0) / 2) + V((x0 + x1) / 2, -r * PITCH, 0); return at + o
-        o0 = set(only()); CROPS[k](rng, patch(-CL / 2, CL / 2, 0), g); seen += [o for o in only() if o not in o0]; o0 = set(only()); CROPS[k](rng, np.concatenate([patch(-1.6, -CL / 2, 0), patch(CL / 2, 1.6, 0), patch(-1.6, 1.6, -1), patch(-1.6, 1.6, 1)]), g); hid += [o for o in only() if o not in o0]
-    unseen(hid)
-    for i in range(len(ages)): bpy.ops.mesh.primitive_plane_add(size=1, location=R_ * GAP * i + V(0, 0, .05)); p = bpy.context.object; p.scale = (CL, PITCH, 1); p.is_shadow_catcher = True
-    top = max(points(seen)[:, 2]) + .05; w = 1.05; ox, oy = iso(64, np.array([V(0, 0, 0) - R_ * w, R_ * (GAP * 8 + w), R_ * 0 + V(-.62, .62, top), V(.62, -.62, -.05)]), .0); shot(out(which + '.png')); keep(which, ox, oy, 64, step=GAP * 64, n=len(ages), half=w * 64)
 elif what == 'bits':
     for pose in ('stand', 'crest', 'peck', 'up', 'down', 'glide'):
         start(64); put(lambda: hoopoe(pose), (0, 0, 0), 1.0, math.radians(45)); ox, oy = iso(150, points(only()), .03); shot(out(f'hoopoe-{pose}.png')); keep(f'hoopoe-{pose}', ox, oy, 150)
-    start(); harvest(); t = only(); ground(20); ox, oy = iso(64, np.concatenate([points(t), np.array([(1.6, 1.6, 0)])]), .15); shot(out('harvest.png')); keep('harvest', ox, oy, 64)
     for nm, on in (('lamp', False), ('lamp-lit', True)):
         start(); post(on); t = only(); ground(20); ox, oy = iso(64, np.concatenate([points(t), np.array([(.5, .9, 0)])]), .15); [o for o in bpy.data.objects if o.type == 'LIGHT' and o.name.startswith('lamp') and setattr(o.data, 'energy', o.data.energy * .25)]; shot(out(nm + '.png')); keep(nm, ox, oy, 64)
 elif what == 'plate':

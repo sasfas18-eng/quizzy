@@ -2,47 +2,53 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync } from 'node:fs';
 import * as M from '../js/model.js';
-import { add, diff, plainSpaces } from '../js/dates.js';
-import { CLUMPS, CROPS, DENSER, EDGE, K, OWN, PLOT, SIN, edgeSpot, farmOn, groveSpot, layOut, plots, sayDay, sow, spanOf } from '../js/fields.js';
+import { add, diff, dow, plainSpaces } from '../js/dates.js';
+import { CELL, COS, K, SIN, before, daysOf, farmOn, middle, minutes, planted, roomIn, sayDay, sayStretch, sideFor, spotAt, stretch, whole } from '../js/orchard.js';
 import { growAt, lightAt } from '../js/light.js';
-import { TREE_SHEETS, moonAge } from '../js/land.js';
+import { TREE_SHEETS, frameFor, moonAge } from '../js/land.js';
 import { FOOT, ROOM, SHEETS } from '../js/sprites.js';
 import { sunTimes } from '../js/prayers.js';
 import { TREES } from '../js/art.js';
 
-const WOOD = DENSER.reduce((a, b) => a + b); const T = '2027-01-03'; const at = (date, h = 18) => Date.parse(`${date}T${String(h).padStart(2, '0')}:00:00Z`);
+const T = '2027-01-03'; const at = (date, h = 18) => Date.parse(`${date}T${String(h).padStart(2, '0')}:00:00Z`);
 const put = (book, changes) => M.withChanges(book, changes.map(([k, r]) => [k, M.cleanRecord(k, r.id, { u: 1, ...r })]));
 const subject = (id, tone, more = {}) => ['subjects', { id, name: id, tone, made: at(add(T, -20)) + tone, ...more }];
 const lecs = (subj, from, n, done) => Array.from({ length: n }, (_, i) => ['tasks', { id: `${subj}-${i}`, subj, kind: 'lec', n: i + 1, title: `م${i + 1}`, mins: 45, date: add(from, i), ...(i < done ? { done: at(add(from, i)), doneOn: add(from, i) } : {}) }]);
 const sit = (id, subj, date, more = {}) => ['sessions', { id, subj, date, at: at(date), mins: 25, tree: 1, ...more }];
 
-test('a plot for the house, for the own tasks and for each subject, in the order they were made', () => {
-  const empty = plots(M.emptyBook()); assert.deepEqual(empty.map((p) => p.kind), ['house', 'own', 'empty']);
-  const b = put(M.emptyBook(), [subject('ب', 3), subject('أ', 1)]); const list = plots(b);
-  assert.deepEqual(list.map((p) => p.id), ['house', 'own', 'أ', 'ب', 'empty']); assert.equal(list[2].crop, CROPS[1][0]); assert.equal(list[1].crop, OWN[0]);
-  const gone = put(b, [subject('أ', 1, { x: 1 })]); assert.deepEqual(plots(gone).map((p) => p.id), ['house', 'own', 'ب', 'empty']);
+const month = stretch('month', T); const farm = (b, on = T, when = month, run = null) => farmOn(b, on, T, when, run); const say = (b, on = T, when = month, run = null) => plainSpaces(sayDay(farm(b, on, when, run), b, T, when));
+
+test('a day, a week from its Sunday, a month or a year, and each of those before it', () => {
+  const s = (kind, today, back) => { const x = stretch(kind, today, back); return [x.from, x.to, plainSpaces(x.name), plainSpaces(x.sub)]; };
+  assert.deepEqual(s('month', T, 0), ['2027-01-01', '2027-01-31', 'هذا الشهر', 'يناير 2027']); assert.deepEqual(s('month', T, 1), ['2026-12-01', '2026-12-31', 'ديسمبر 2026', '']); assert.deepEqual(s('month', '2028-03-31', 1), ['2028-02-01', '2028-02-29', 'فبراير 2028', '']); assert.deepEqual(s('month', T, 13).slice(0, 2), ['2025-12-01', '2025-12-31']);
+  assert.deepEqual(s('week', '2027-01-02', 0), ['2026-12-27', '2027-01-02', 'هذا الأسبوع', '27 ديسمبر – 2 يناير']); assert.deepEqual(s('week', T, 0), ['2027-01-03', '2027-01-09', 'هذا الأسبوع', '3 – 9 يناير']); assert.deepEqual(s('week', T, 1).slice(2), ['الأسبوع الماضي', '27 ديسمبر – 2 يناير']); assert.deepEqual(s('week', T, 2).slice(2), ['20 – 26 ديسمبر', '']);
+  assert.deepEqual(s('year', T, 0), ['2027-01-01', '2027-12-31', 'هذه السنة', '2027']); assert.deepEqual(s('year', T, 1), ['2026-01-01', '2026-12-31', '2026', '']);
+  assert.deepEqual([0, 1, 2].map((n) => s('day', T, n).slice(0, 3)), [[T, T, 'اليوم'], [add(T, -1), add(T, -1), 'أمس'], [add(T, -2), add(T, -2), 'الجمعة 1 يناير']]);
+  for (const kind of ['day', 'week', 'month', 'year']) for (let d = 0; d < 800; d += 7) for (const n of [0, 1, 5]) { const day = add(T, d); const x = stretch(kind, day, n); if (!n) assert.ok(x.from <= day && day <= x.to); assert.equal(add(stretch(kind, day, n + 1).to, 1), x.from, 'one begins where the one before it ends'); if (kind === 'week') assert.equal(dow(x.from), 0); }
 });
 
-test('what is finished blooms, and only from its own day on', () => {
-  const b = put(M.emptyBook(), [subject('ك', 1, { exam: add(T, 9) }), ...lecs('ك', add(T, -4), 10, 4), sit('s1', 'ك', add(T, -2)), sit('s2', 'ك', T, { part: 1, mins: 12 })]); const cell = (on) => farmOn(b, on, T).cells.find((c) => c.id === 'ك');
-  assert.deepEqual([add(T, -5), add(T, -4), add(T, -2), T].map((d) => cell(d).done), [0, 1, 3, 4]); assert.equal(cell(T).total, 10);
-  assert.deepEqual([add(T, -3), add(T, -2), T].map((d) => cell(d).trees.length), [0, 1, 2]); assert.deepEqual(cell(T).trees.map((t) => t.age < 2), [true, false], 'a session that was stopped early leaves a small tree');
-  assert.equal(cell(T).wet, true); assert.equal(cell(add(T, -3)).wet, true, 'a lecture was finished that day'); assert.equal(cell(T).ready, false);
-  assert.equal(farmOn(b, T, T).trees, 1); assert.equal(plainSpaces(sayDay(farmOn(b, T, T), b, T)), 'زرعت شجرة وأزهرت 4 محاضرات');
+test('every session is a tree on the one land, whatever it was for, from its own day on', () => {
+  const b = put(M.emptyBook(), [subject('ك', 1, { exam: add(T, 9) }), subject('ح', 2, { x: 1 }), sit('s1', 'ك', add(T, -2)), sit('s2', '', add(T, -1)), sit('s3', 'ح', T, { mins: 50, tree: 5 }), sit('s4', 'ك', T, { part: 1, mins: 12 }), sit('s5', 'ك', T, { part: 1, mins: 6 }), sit('old', 'ك', '2026-12-30')]); const ids = (on, when) => farm(b, on, when).trees.map((t) => t.id);
+  assert.deepEqual([add(T, -2), add(T, -1), T].map((d) => ids(d).length), [1, 2, 5]); assert.deepEqual(ids(T), ['s1', 's2', 's3', 's4', 's5']); assert.deepEqual(farm(b).trees.slice(2).map((t) => [t.kind, t.age > 1 ? t.age : 'grown', t.fresh]), [[5, 'grown', true], [1, 2, true], [1, 3, true]], 'a session that was stopped early leaves a small tree');
+  assert.equal(farm(b).grown, 3, 'and is not counted as one'); assert.ok(farm(b).trees[2].size > farm(b).trees[0].size, 'a long session makes a larger one'); assert.equal(farm(b).mins, 118);
+  assert.equal(say(b), 'زرعت شجرة، وصار عندك 3 شجرات'); assert.equal(say(b, add(T, -2)), 'زرعت شجرة'); const week = stretch('week', T); assert.deepEqual(ids(T, week), ['s3', 's4', 's5']); assert.deepEqual(ids('2026-12-31', stretch('month', T, 1)), ['old']);
+  assert.equal(plainSpaces(sayStretch(planted(b, month), month, T)), '3 شجرات من 1 س 58 د تركيز'); assert.equal(before(b, month), true); assert.equal(before(b, stretch('month', T, 1)), false); assert.equal(before(b, stretch('year', T)), true);
 });
 
-test('of the days to come it shows what the plan brings', () => {
-  const b = put(M.emptyBook(), [subject('ك', 1, { exam: add(T, 9) }), ...lecs('ك', add(T, -4), 10, 4)]); const end = farmOn(b, add(T, 9), T); const cell = end.cells.find((c) => c.id === 'ك');
-  assert.equal(cell.done, 10); assert.equal(cell.ready, true); assert.ok(cell.trees.every((t) => t.later) && cell.trees.length === EDGE); assert.equal(end.trees, 12, 'six lectures of 45 minutes, in sessions of 25');
-  assert.equal(sayDay(end, b, T), 'اختبار ك: كل محاضراته أزهرت'); assert.match(plainSpaces(sayDay(farmOn(b, add(T, 2), T), b, T)), /^لو مشيت على دربك: تصير \d+ شجرات وتزهر 7 محاضرات$/);
-  const late = farmOn(b, add(T, 1), T).cells.find((c) => c.id === 'ك'); assert.equal(late.done, 6, 'what is late is caught up with today');
-  const s = spanOf(b, T); assert.deepEqual([s.first, s.last, s.days, s.now, s.at(20)], [add(T, -20), add(T, 9), 29, 20, T]);
-  assert.equal(end.cells.find((c) => c.id === 'empty').trees.length, 4, 'what finds no room beside the field stands on the land that is still free'); assert.equal(farmOn(b, T, T).cells.find((c) => c.id === 'empty').kind, 'empty');
+test('of the days to come it shows what the plan brings, after all that stands there', () => {
+  const b = put(M.emptyBook(), [subject('ك', 1, { exam: add(T, 9) }), ...lecs('ك', add(T, -4), 10, 4), sit('s1', 'ك', T)]); const end = farm(b, add(T, 9)); assert.equal(end.later, 12, 'six lectures of 45 minutes, in sessions of 25'); assert.deepEqual([end.trees.length, end.trees[0].id, end.trees.slice(1).every((t) => t.later)], [13, 's1', true]); assert.equal(end.next, -1);
+  assert.equal(say(b, add(T, 9)), 'لو مشيت على دربك: تصير 13 شجرة'); assert.equal(farm(b, add(T, 1)).later, 4, 'what is late is caught up with today'); const s = daysOf(b, T, month); assert.deepEqual([s.first, s.last, s.days, s.now, s.at(2)], ['2027-01-01', add(T, 5), 7, 2, T]);
+  const past = stretch('month', T, 1); const p = daysOf(b, T, past); assert.deepEqual([p.last, p.days, p.now], ['2026-12-31', 30, 30]); assert.equal(daysOf(b, T, stretch('day', T)).days, 0); assert.equal(daysOf(b, T, stretch('week', T)).last, add(T, 5)); assert.equal(say(b, '2026-12-31', past), 'ما زرعت شي إلى هذا اليوم');
 });
 
 test('the words of an empty farm', () => {
-  const b = M.emptyBook(); const s = spanOf(b, T); assert.deepEqual([s.first, s.last, s.days], [T, T, 0]);
-  assert.equal(sayDay(farmOn(b, T, T), b, T), 'الأرض تنتظر أول جلسة'); assert.equal(sayDay(farmOn(b, add(T, 3), T), b, T), 'ما عليك شي إلى هذا اليوم');
+  const b = M.emptyBook(); assert.equal(say(b), 'الأرض تنتظر أول جلسة'); assert.equal(say(b, add(T, 3)), 'ما عليك شي إلى هذا اليوم'); assert.equal(farm(b).next, 0, 'where the first will stand, its basin is dug'); assert.equal(farm(b).side, 3);
+  assert.equal(sayStretch([], month, T), 'كل جلسة تخلّصها تنزرع شجرتها هنا'); assert.equal(sayStretch([], stretch('month', T, 1), T), 'ما زرعت شي في هذه المدة'); const only = put(b, [sit('s', '', T, { part: 1, mins: 12 })]); assert.equal(plainSpaces(sayStretch(planted(only, month), month, T)), '12 د تركيز، وما كملت جلسة'); assert.equal(say(only), 'زرعت شتلة صغيرة، لأن الجلسة وقفت بدري'); const older = put(b, [sit('s', '', add(T, -1), { part: 1, mins: 12 })]); assert.equal(say(older), 'ما زرعت شي اليوم'); assert.equal(say(put(older, [sit('s0', '', add(T, -2))])), 'ما زرعت شي اليوم، وعندك شجرة'); assert.equal(say(put(older, [sit('s0', '', add(T, -2))]), add(T, -1)), 'زرعت شتلة صغيرة، لأن الجلسة وقفت بدري، وعندك شجرة');
+});
+
+test('the tree of the session that is on stands there already, and grows along with it', () => {
+  const b = put(M.emptyBook(), [sit('s1', '', T)]); const now = (run) => farm(b, T, month, run).trees.at(-1); assert.deepEqual([0, 0.29, 0.3, 0.69, 0.7, 1].map((r) => [now(r).id, now(r).age]), [['now', 3], ['now', 3], ['now', 2], ['now', 2], ['now', 0], ['now', 0]]);
+  for (const [from, to] of [[0, 0.25], [0.3, 0.65], [0.7, 1]]) assert.ok(now(from).size < now(to).size); assert.equal(now(1).size, 1); const f = farm(b, T, month, 0.5); assert.deepEqual([f.trees.length, f.grown, f.next], [2, 1, -1]); assert.equal(say(b, T, month, 0.5), 'شجرة جلستك تكبر الحين، وعندك شجرة'); assert.equal(farm(b, add(T, -1), month, 0.5).trees.length, 0, 'not on a day before'); assert.equal(farm(b, add(T, 1), month, 0.5).trees.length, 1, 'nor on one to come');
 });
 
 // A term with a bit of everything, other each time but the same for the same seed.
@@ -55,41 +61,32 @@ function term(seed) {
 }
 test('nothing ever dies, and nothing changes its place from one day to the next', () => {
   for (let seed = 1; seed <= 40; seed++) {
-    const b = term(seed); const list = plots(b); const span = spanOf(b, T); let was = null;
-    for (let d = 0; d <= span.days; d++) {
-      const f = farmOn(b, span.at(d), T, list); assert.deepEqual(f.cells.map((c) => c.id), list.map((p) => p.id)); assert.ok(typeof sayDay(f, b, T) === 'string');
-      f.cells.forEach((c, i) => {
-        assert.ok(c.trees.length <= (c.kind === 'grove' ? WOOD : EDGE)); if (c.beds) assert.equal(c.beds.length, CLUMPS);
-        if (was) { const old = was.cells[i]; assert.ok(c.trees.length >= old.trees.length, `seed ${seed}, day ${d}: trees of ${c.id}`); if (c.beds) { const grown = (x) => x.beds.reduce((m, v) => m + (v === 2), 0); assert.ok(grown(c) >= grown(old), `seed ${seed}, day ${d}: beds of ${c.id}`); } old.trees.forEach((t, k) => assert.ok(c.trees[k].id === t.id && c.trees[k].kind === t.kind, `seed ${seed}, day ${d}: each tree keeps its place and its kind`)); }
-      });
-      const shown = f.cells.reduce((m, c) => m + c.trees.length + (c.more || 0), 0); const sessions = M.live(b.sessions).filter((s) => s.date <= f.on); assert.equal(shown - sessions.filter((s) => s.part).length, f.trees, `seed ${seed}, day ${d}: every tree stands somewhere`); was = f;
+    const b = term(seed); for (const kind of ['week', 'month', 'year']) for (const back of [0, 1]) {
+      const when = stretch(kind, T, back); const span = daysOf(b, T, when); let was = null; assert.ok(span.now <= span.days && span.at(span.days) === span.last);
+      for (let d = 0; d <= span.days; d++) {
+        const f = farmOn(b, span.at(d), T, when); const sessions = M.live(b.sessions).filter((s) => s.date >= when.from && s.date <= f.on); const stood = f.trees.filter((t) => !t.later); const at = `seed ${seed}, ${kind} ${back}, day ${d}`;
+        assert.deepEqual(stood.map((t) => t.id).sort(), sessions.map((s) => s.id).sort(), `${at}: a tree for each session`); assert.equal(f.grown, sessions.filter((s) => !s.part).length); assert.equal(f.later, f.trees.length - stood.length); assert.equal(new Set(f.trees.map((t) => t.id)).size, f.trees.length); assert.ok(roomIn(f.side) >= f.trees.length + (f.next >= 0 ? 1 : 0));
+        assert.ok(f.trees.every((t) => t.kind >= 0 && t.kind < 8 && t.age >= 0 && t.age < 4 && t.size > 0.5 && t.size < 1.2)); assert.match(sayDay(f, b, T, when), /^[^{}]+$/); if (was) was.trees.forEach((t, i) => assert.ok(f.trees[i]?.id === t.id && f.trees[i].kind === t.kind, `${at}: each tree keeps its place and its kind`)); was = f;
+      }
+      assert.ok(span.at(span.now) <= T && (back === 0) === (when.to >= T)); assert.equal(minutes(planted(b, when)), M.live(b.sessions).reduce((m, s) => m + (s.date >= when.from && s.date <= when.to ? s.mins : 0), 0)); assert.ok(whole(planted(b, when)) <= planted(b, when).length);
     }
   }
 });
 
-test('a year of sessions: the wood grows denser, every new tree is seen, and there is always room for a new subject', () => {
-  const all = Array.from({ length: 420 }, (_, i) => sit(`s${String(i).padStart(3, '0')}`, i % 3 ? 'ك' : '', add(T, -Math.floor((419 - i) / 2)), { at: at(add(T, -Math.floor((419 - i) / 2)), 8 + (i % 2)), tree: i % 8 }));
-  for (const n of [0, 16, 17, 32, 80, 81, 116, 117, 212, 213, 420]) {
-    const b = put(M.emptyBook(), [subject('ك', 1, { exam: add(T, 20) }), ...all.slice(420 - n), ...lecs('ك', add(T, 1), 12, 0)]); const f = farmOn(b, T, T); const cell = (id) => f.cells.find((c) => c.id === id); const stood = f.cells.flatMap((c) => c.trees.map((t) => t.id));
-    assert.equal(cell('empty').kind, 'empty'); assert.equal(new Set(stood).size, stood.length); assert.equal(stood.length + f.cells.reduce((m, c) => m + (c.more || 0), 0), n); if (n <= 16 + 4 * WOOD) assert.equal(stood.length, n, `${n}: each one is seen`);
-    const then = farmOn(b, add(T, 20), T); then.cells.forEach((c, i) => f.cells[i].trees.forEach((t, k) => assert.equal(c.trees[k].id, t.id, `${n} sessions: the same place on a day to come`)));
-  }
+test('there is always room for the next tree, and no two stand on each other', () => {
+  assert.deepEqual([0, 1, 20, 21, 48, 49, 84, 240, 241, 900].map(sideFor), [3, 3, 3, 4, 4, 5, 5, 8, 9, 16]); const all = Array.from({ length: 1000 }, (_, i) => spotAt(i));
+  const near = new Map(); const box = (v) => Math.floor(v / 2.5); all.forEach((p, i) => { // each is far enough from every other, and lies in the land as it is when it is planted
+    for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (const q of near.get(`${box(p.x) + x},${box(p.y) + y}`) || []) assert.ok(Math.hypot(p.x - q.x, p.y - q.y) > 2.5, `tree ${i}`);
+    const k = `${box(p.x)},${box(p.y)}`; near.set(k, [...(near.get(k) || []), p]); const n = sideFor(i + 1); const far = (n - 1) * CELL - 1; assert.ok(p.x < far && p.y > -far && p.x > -CELL + 1.5 && p.y < CELL - 1.5, `tree ${i} is inside, and off the walls`); assert.ok(!(p.x < CELL && p.y > -CELL), `tree ${i} is not in the yard`);
+  });
+  const front = middle(2, 2); assert.ok(Math.hypot(all[0].x - front.x, all[0].y - front.y) < 3, 'the first one at the front, in the middle'); const first = all.slice(0, 6); assert.ok(Math.max(...first.map((p) => p.x + p.y)) > 8 && Math.min(...first.map((p) => p.x + p.y)) < -8, 'and the next ones well spread');
 });
 
-test('beds share the plot evenly', () => {
-  for (const n of [1, 3, 7, 13, 40, 132]) { const got = sow(Array.from({ length: n }, (_, i) => (i % 2 ? 2 : 1))); const full = got.reduce((m, v) => m + (v === 2), 0); assert.ok(Math.abs(full / CLUMPS - Math.floor(n / 2) / n) < 0.03); assert.ok(got.every((v) => v)); }
-  assert.ok(sow([]).every((v) => v === 0));
-});
-
-test('the farm fits its place, and no two plots lie on each other', () => {
-  for (const [w, most] of [[390, 420], [356, 330], [1132, 584], [820, 700]]) for (let n = 3; n <= 20; n++) {
-    const l = layOut(n, w, most); assert.equal(l.cells.length, n); assert.ok(l.height <= most + 0.01); assert.equal(l.cells[0].d, 0, 'the house stands at the back'); assert.equal(new Set(l.cells.map((c) => `${c.x},${c.y}`)).size, n);
-    for (const c of l.cells) { const u = Math.abs(c.s) * PLOT * K * l.scale; assert.ok(u + PLOT * K * l.scale <= w / 2 + 0.01, `${n} plots in ${w}`); const v = (c.d * PLOT * K * SIN - l.mid.y) * l.scale; assert.ok(Math.abs(v) <= l.height / 2); }
-    for (const a of l.cells) for (const b of l.cells) assert.ok(a === b || Math.abs(a.x - b.x) >= PLOT || Math.abs(a.y - b.y) >= PLOT);
+test('the whole land is in the picture, and the house with it', () => {
+  for (const [w, h] of [[1132, 580], [358, 290], [390, 312], [820, 656], [700, 380], [1400, 720]]) for (let n = 3; n <= 20; n++) {
+    const v = frameFor(n, w, h); const at = (x, y, z = 0) => [((x + y) * K - v.cx) * v.s + w / 2, ((x - y) * K * SIN - z * COS - v.cy) * v.s + h / 2]; const far = (n - 1) * CELL;
+    for (const [x, y, z] of [[-CELL, CELL, 0], [far, CELL, 0], [-CELL, -far, 0], [far, -far, -1], [-4.5, 4.5, 7.4]]) { const [X, Y] = at(x, y, z); assert.ok(X >= -0.01 && X <= w + 0.01 && Y >= -0.01 && Y <= h + 0.01, `${n} cells a side in ${w}x${h}: ${[x, y, z]} at ${X.toFixed(1)}, ${Y.toFixed(1)}`); }
   }
-  const spots = Array.from({ length: EDGE }, (_, i) => edgeSpot(i)); for (const s of spots) assert.ok(Math.max(Math.abs(s.x), Math.abs(s.y)) < PLOT / 2 && Math.max(Math.abs(s.x), Math.abs(s.y)) > 5.8, 'beside the beds');
-  const wood = Array.from({ length: WOOD }, (_, i) => groveSpot(i)); for (const a of wood) { assert.ok(Math.max(Math.abs(a.x), Math.abs(a.y)) < PLOT / 2 - 1); for (const b of wood) assert.ok(a === b || Math.hypot(a.x - b.x, a.y - b.y) > 1.65); }
-  for (let i = 1; i < 16; i++) for (let j = 0; j < i; j++) assert.ok(Math.hypot(wood[i].x - wood[j].x, wood[i].y - wood[j].y) > 3.3, 'the first sixteen stand well apart');
 });
 
 test('the light follows the sun over the student, or stays as they chose', () => {
@@ -116,8 +113,8 @@ test('a tree grows without a jump, and is whole at the end', () => {
 
 test('every picture that the page asks for is there', () => {
   const dir = new URL('../img/farm/', import.meta.url); const has = new Set(readdirSync(dir)); const want = ['trees.webp', 'places.webp'];
-  for (const light of ['day', 'dusk', 'night']) want.push(`ground-${light}.webp`, `house-${light}.webp`, `view-${light}.webp`, ...TREE_SHEETS.flatMap((k) => [`tree-${k}-${light}.webp`, `grow-${k}-${light}.webp`]), ...[...CROPS, OWN].map((c) => `crop-${c[0]}-${light}.webp`));
-  assert.deepEqual(want.filter((f) => !has.has(f)), []); assert.deepEqual([...has].filter((f) => !want.includes(f)), [], 'and none that nobody asks for');
-  for (const n of Object.keys(SHEETS)) { assert.ok(existsSync(new URL(`${n}.webp`, dir)), n); const many = { ground: 4, house: 10, tree: 8, crop: 9, grow: 8 }[n.split('-')[0]]; assert.equal(SHEETS[n].length, many, n); if (n.startsWith('grow-')) assert.ok(ROOM[n]); }
+  for (const light of ['day', 'dusk', 'night']) want.push(`ground-${light}.webp`, `house-${light}.webp`, `view-${light}.webp`, ...TREE_SHEETS.flatMap((k) => [`tree-${k}-${light}.webp`, `grow-${k}-${light}.webp`]));
+  const first = (f) => f.startsWith('crop-'); assert.deepEqual(want.filter((f) => !has.has(f)), []); assert.deepEqual([...has].filter((f) => !want.includes(f) && !first(f)), [], 'and none that nobody asks for, but those of the first farm, which had a field for each subject');
+  for (const n of Object.keys(SHEETS)) { assert.ok(existsSync(new URL(`${n}.webp`, dir)), n); const many = { ground: 10, house: 9, tree: 8, grow: 8 }[n.split('-')[0]]; assert.equal(SHEETS[n].length, many, n); if (n.startsWith('grow-')) assert.ok(ROOM[n]); }
   assert.equal(TREES.length, TREE_SHEETS.length); assert.ok(TREES.every((t) => t.name && t.home));
 });

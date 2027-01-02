@@ -196,7 +196,7 @@ function Root() {
   };
 
   const app = {
-    store, toasts, drop, shelve, handed, read: (id, task = '') => setReading({ id, task, key: Math.random() }), book, today, minute, look, route, focus, sound, chosen, kept, waiting,
+    store, toasts, drop, shelve, handed, covered: !!(dialog || reading || focus), read: (id, task = '') => setReading({ id, task, key: Math.random() }), book, today, minute, look, route, focus, sound, chosen, kept, waiting,
     go: (r) => { location.hash = r; }, open, close, toast, write, run, undo, choose, start, toggle, finish, hear, setFocus,
     stop: () => finish(true),
     tick: (id, also = []) => { // `also` is what was written in its window before that

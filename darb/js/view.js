@@ -3,7 +3,7 @@
 import { html, useEffect, useLayoutEffect, useRef, useState } from './vendor/htm-preact.js';
 import { useApp, useNow } from './ui.js';
 import { growAt, lightAt } from './light.js';
-import { TREE_SHEETS, sheet } from './land.js';
+import { BITS, TREE_SHEETS, sheet } from './land.js';
 import { FOOT, ROOM, SHEETS } from './sprites.js';
 import { play, still, useLife } from './motion.js';
 import { isOn, leftOf, running } from './timer.js';
@@ -42,14 +42,13 @@ export function SessionView() {
 }
 
 // After a session: the whole of it once more in a few moments, and the hoopoe comes to see.
-const BIRD = { stand: 4, crest: 5, peck: 6, up: 7, down: 8, glide: 9 };
 export function Planted({ kind }) {
   const { book, today, minute } = useApp(); const light = lightAt(book.prefs, today, minute); const p = useLapse('now', 2800, true); const bird = useRef();
   useEffect(() => {
     let raf; let on = true; const c = bird.current; const calm = still();
     sheet(`house-${light}`).then(({ levels, frames }) => {
       if (!on) return; const g = c.getContext('2d'); let shown = ''; g.imageSmoothingQuality = 'high';
-      const draw = (act) => { if (act === shown) return; shown = act; const [x, y, w, h, ox, oy] = frames[BIRD[act]]; g.clearRect(0, 0, c.width, c.height); g.drawImage(levels[0], x, y, w, h, c.width / 2 - ox, c.height * 0.8 - oy, w, h); };
+      const draw = (act) => { if (act === shown) return; shown = act; const [x, y, w, h, ox, oy] = frames[BITS[act]]; g.clearRect(0, 0, c.width, c.height); g.drawImage(levels[0], x, y, w, h, c.width / 2 - ox, c.height * 0.8 - oy, w, h); };
       if (calm) { draw('stand'); c.style.opacity = 1; return; }
       const t0 = performance.now() + 2300; const LAND = 1500;
       const run = (t) => {

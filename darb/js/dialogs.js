@@ -3,7 +3,8 @@ import { html, useEffect, useLayoutEffect, useMemo, useRef, useState } from './v
 import { Btn, CapEditor, DayStrip, Dialog, Field, Icon, IconBtn, Level, LoadBars, STATE_WORD, Segment, Stepper, Switch, Tag, Woven, capWords, useApp, useLater } from './ui.js';
 import { Hoopoe, TREES, Tree } from './art.js';
 import { Planted } from './view.js';
-import { DAYS, add, clock, count, daysCount, diff, duration, hourWords, lectures, longDate, parseClock, relDay, stationsCount, studyNow, to, valid, cardsCount, sessionsCount, tasksCount } from './dates.js';
+import { planted, stretch, whole } from './orchard.js';
+import { DAYS, add, clock, count, daysCount, diff, duration, hourWords, lectures, longDate, parseClock, relDay, stationsCount, studyNow, to, valid, cardsCount, sessionsCount, tasksCount, treesCount } from './dates.js';
 import * as A from './actions.js';
 import * as M from './model.js';
 import { remedies } from './planner.js';
@@ -529,12 +530,14 @@ function Finished({ id, rest = 'short', review = false }) {
   if (!s || s.x) return null;
   const open = M.tasksOn(book, today).filter((t) => !t.done && !(tick && t.id === s.task)); const next = open.find((t) => t.id !== s.task) || null;
   const total = M.live(book.sessions).filter((x) => !x.part).length; const opened = !review && !s.part && TREES.findIndex((x) => x.at > 0 && x.at === total);
+  const mine = review ? 0 : whole(planted(book, stretch('month', today)));
   const save = () => { const c = [...(note !== s.note ? [['sessions', { ...s, note }]] : []), ...(tick && task && !task.done ? A.toggleTask(book, task.id, today) : [])]; if (c.length) app.write(c); if (tick && task && !task.done) app.handed(task.id); if (tick && lv && about) app.rate(about.id, lv); if (again && more) app.run([['tasks', { ...more, note }]], { label: 'إضافة مراجعة', text: `أضفت المراجعة ${relDay(more.date, today)}` }); };
   const leave = (then) => { save(); app.close(); then?.(); };
   return html`<${Dialog} title=${review ? s.title || 'تركيز حر' : 'زرعت شجرة'} sub=${review ? `${longDate(s.date)}، ${duration(s.mins)}` : `${duration(s.mins)} من التركيز${s.title ? ` على ${s.title}` : ''}`} onClose=${() => leave()}
     foot=${review ? html`<${Btn} kind="go lg" icon="check" onClick=${() => leave()}>احفظ</${Btn}><${Btn} kind="danger" icon="trash-2" onClick=${() => { app.run([['sessions', { ...s, x: 1 }]], { label: 'حذف الجلسة', text: 'حذفت الجلسة وشجرتها' }); app.close(); }}>احذف الجلسة</${Btn}>`
       : html`<${Btn} kind="go lg" icon="coffee" onClick=${() => leave(() => { if (!isOn(app.store.book.timer)) app.start(rest); })}>${isOn(book.timer) ? 'كمّل الاستراحة' : `استراحة ${duration(book.prefs[rest])}`}</${Btn}>${next && html`<${Btn} kind="soft lg" icon="play" onClick=${() => leave(() => app.start('focus', next))}>المحطة الجاية</${Btn}>`}`}>
     ${!review && html`<${Planted} kind=${s.tree} />`}
+    ${!review && html`<div class="sown"><p>${mine > 1 ? `صار عندك ${treesCount(mine)} هذا الشهر` : 'أول شجرة لك هذا الشهر'}</p><${Btn} kind="soft" icon="tree-palm" onClick=${() => leave(() => app.go('farm'))}>شفها بمزرعتك</${Btn}></div>`}
     ${opened > 0 && html`<div class="opened"><${Tree} kind=${opened} size=${64} /><div><strong>انفتحت لك شجرة: ${TREES[opened].name}</strong><p>وصلت ${sessionsCount(total)}.</p></div><${Btn} kind="soft" icon="sprout" disabled=${book.prefs.tree === opened} onClick=${() => app.store.apply([], { prefs: { tree: opened } })}>${book.prefs.tree === opened ? 'تنزرع المرة الجاية' : 'ازرعها المرة الجاية'}</${Btn}></div>`}
     ${!review && task && !task.done && html`<${Switch} id="f-tick" label=${`خلصت ${A.titleOf(book, task)}${A.partOf(book, task) ? `، ${A.partOf(book, task)}` : ''}`} hint="أشّرها وتتقدم على الدرب" on=${tick} set=${setTick} />${tick && about && html`<div class="field"><span class="lbl">كيف ${task.kind === 'rev' ? A.titleOf(book, about) : 'هي'} معك؟ (اختياري)</span><${Level} value=${lv} set=${setLv} /></div>`}`}
     ${more && html`<${Switch} id="f-again" label=${`مراجعة 10 دقائق ${relDay(more.date, today)}`} hint="محطة قصيرة تثبّت اللي ذاكرته" on=${again} set=${setAgain} />`}

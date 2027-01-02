@@ -1,10 +1,10 @@
 # Puts the baked pictures together into sheets for the page, and writes the table of what is where (js/sprites.js).
 # pack.py [<raw folder> <darb folder>] : packs all that is baked so far.
-import sys, os, json, glob
+import sys, os, json, math
 import numpy as np
 from PIL import Image
 HERE_ = os.path.dirname(os.path.abspath(__file__)); RAW = sys.argv[1] if len(sys.argv) > 1 else HERE_ + '/raw'; DARB = sys.argv[2] if len(sys.argv) > 2 else os.path.dirname(HERE_); OUT = DARB + '/img/farm/'; os.makedirs(OUT, exist_ok=True)
-TREES = ['juniper', 'almond', 'orange', 'olive', 'pomegranate', 'palm', 'sidr', 'acacia']; CROPS = ['khuzama', 'flax', 'pumpkin', 'rose', 'alfalfa', 'wheat', 'cabbage', 'sorghum', 'sunflower']
+TREES = ['juniper', 'almond', 'orange', 'olive', 'pomegranate', 'palm', 'sidr', 'acacia']; GROUND = ['c00', 'c10', 'c01', 'c11', 'yard', 'basin', 'basin-wet', 'wall0', 'wall1', 'pier']
 table, sizes, room, foot = {}, {}, {}, None; r1 = lambda v: round(float(v), 1) if abs(v - round(v)) > .05 else int(round(v))
 def tidy(im, shade):  # no faint frame about a picture, and no haze about a shadow
     a = np.asarray(im).astype(np.float32).copy(); al = a[:, :, 3]; h, w = al.shape
@@ -39,19 +39,21 @@ def sheet(name, files, make, width, quality=82):  # a sheet is made again only i
     table[name] = [[spot[i][0], spot[i][1], p[0].width, p[0].height, *[r1(v) for v in p[1:]]] for i, p in enumerate(pics)]; kept[name] = dict(at=at, table=table[name], room=room[name])
 # By night the darkest leaves would be lost on the page: they are raised a little, the lights stay as they are.
 LIFT = dict(juniper=(1.55, .95), orange=(1.35, .7), palm=(1.4, .5), olive=(1.25, .5), pomegranate=(1.25, .5), sidr=(1.25, .5), acacia=(1.18, .35), almond=(1.1, .3)); SKY = np.array([.030, .044, .090], np.float32)
-PLANT = ((1.75, .35), (1.95, .6))  # plants in the beds, and the young ones, which stand on dark wet earth
-def violet(im): a = np.asarray(im).astype(np.float32).copy(); a[:, :, 0] = np.maximum(a[:, :, 0], np.minimum(a[:, :, 2] * .62, a[:, :, 0] * 2.4)); return Image.fromarray(a.clip(0, 255).astype(np.uint8), 'RGBA')  # lavender turns blue in the moonlight, and would look like flax
 def lift(f, im):
     k = next((v for n, v in LIFT.items() if n in os.path.basename(f)), None) if f.startswith(f'{RAW}/night/') and not f.endswith('-shade') else None
     return raised(im, k) if k else im
 def raised(im, k):
     a = np.asarray(im).astype(np.float32).copy(); c = a[:, :, :3] / 255; a[:, :, :3] = 255 * (c * k[0] / (1 + (k[0] - 1) * c) + SKY * k[1] * (1 - c)); return Image.fromarray(a.clip(0, 255).astype(np.uint8), 'RGBA')
-def piece(f): im, m = load(f); return trim(im, m['ox'], m['oy'])
+def melted(f, im, m):  # what lies on the land runs out into it: a basin all round, the yard at its two front sides
+    if 'soft' not in m and not f.endswith('/yard'): return im
+    y, x = np.mgrid[0:im.height, 0:im.width]; u = (x - m['ox']) / m['px']; v = (y - m['oy']) / m['px'] / math.sin(math.radians(38)); k = math.sqrt(.5)
+    t = (m['soft'][1] - np.hypot(u, v)) / (m['soft'][1] - m['soft'][0]) if 'soft' in m else np.minimum(7 - (u + v) * k, 7 + (u - v) * k) / 1.6
+    t = np.clip(t, 0, 1); a = np.asarray(im).astype(np.float32).copy(); a[:, :, 3] *= t * t * (3 - 2 * t); return Image.fromarray(a.clip(0, 255).astype(np.uint8), 'RGBA')
+def piece(f): im, m = load(f); return trim(melted(f, im, m), m['ox'], m['oy'])
 LAMP = Image.open(f'{RAW}/lantern.png').convert('RGBA').split()[3]  # the lantern of the timer's view stands before the tree
 def behind(im, m):
     W, H = LAMP.size; box = (m['x0'] * W, (1 - m['y1']) * H, m['x1'] * W, (1 - m['y0']) * H); cut = LAMP.transform(im.size, Image.EXTENT, box, Image.BICUBIC); a = np.asarray(im).astype(np.float32).copy(); a[:, :, 3] *= 1 - np.asarray(cut).astype(np.float32) / 255; return Image.fromarray(a.clip(0, 255).astype(np.uint8), 'RGBA')
 pieces = lambda files: [piece(f) for f in files]
-def strip(files): im, m = load(files[0]); im = violet(im) if files[0].endswith('/night/khuzama') else im; h = m['half']; at = [m['ox'] + v * m['step'] for v in range(9)]; night = files[0].startswith(f'{RAW}/night/'); cut = lambda i, c: im.crop((round(c - h), 0, round(c + h), im.height)); return [trim(raised(cut(i, c), PLANT[i > 5]) if night else cut(i, c), c - round(c - h), m['oy']) for i, c in enumerate(at)]
 def ages(files):  # where it stands on the view, in ten-thousandths of its width and height
     pics = []
     for f in files:
@@ -61,10 +63,9 @@ def view(files): return Image.open(files[0] + '.png').convert('RGB')
 for L in ('day', 'dusk', 'night'):
     R = f'{RAW}/{L}/'; has = lambda n: all(os.path.exists(f + '.json') for f in n)
     def add(name, files, make, width, quality=82): files = [R + f for f in files]; has(files) and sheet(f'{name}-{L}', files, make, width, quality)
-    add('ground', ['dry', 'wet', 'yard', 'grove'], pieces, 2240, 80)
-    add('house', ['house', 'harvest', 'lamp', 'lamp-lit'] + ['hoopoe-' + p for p in ('stand', 'crest', 'peck', 'up', 'down', 'glide')], pieces, 1440, 86)
+    add('ground', GROUND, pieces, 1160, 82)
+    add('house', ['house', 'lamp', 'lamp-lit'] + ['hoopoe-' + p for p in ('stand', 'crest', 'peck', 'up', 'down', 'glide')], pieces, 1440, 86)
     for k in TREES: add(f'tree-{k}', [f'{k}-{j}{s}' for j in range(4) for s in ('', '-shade')], pieces, 720)
-    for c in CROPS: add(f'crop-{c}', [c], strip, 640, 84)
     if os.path.exists(R + 'plate.png'):
         n = f'view-{L}'; at = stamp([R + 'plate'])
         if kept.get(n) != at or not os.path.exists(OUT + n + '.webp'): view([R + 'plate']).save(OUT + n + '.webp', quality=82, method=6); kept[n] = at
