@@ -29,6 +29,7 @@ function nameOf(book, t) {
   if (t.kind === 'fin') return 'مراجعة ختامية';
   if (t.kind === 'rev') { const ns = reviewed(book, t); return !ns.length ? 'مراجعة سريعة' : ns.length > 4 ? `مراجعة ${lectures(ns.length)}` : `مراجعة ${ns.join('، ')}`; }
   const nos = itsNumbers(book, t); if (nos) return `${cut(t.title || 'مهمة', Math.max(14, 38 - nos.length))} (${nos})`; // «قراءة 60 صفحة (صفحة 1 إلى 20)»
+  if (t.step) { const whole = `${t.title || 'مهمة'}: ${t.step}`; return whole.length <= 40 ? whole : `${cut(t.step, 24)} (${cut(t.title || 'مهمة', 14)})`; } // the step says what to do, so it is not the one cut short
   const part = /\d+/.exec(partOf(book, t)); if (t.kind !== 'lec') return `${cut(t.title || 'مهمة', part ? 31 : 40)}${part ? ` (جزء ${part[0]})` : ''}`;
   return `${t.title && t.title.length <= 24 ? t.title : `محاضرة ${t.n + 1}`}${part ? ` (جزء ${part[0]})` : ''}`;
 }

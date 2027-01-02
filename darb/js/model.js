@@ -51,9 +51,9 @@ export const paceOf = (s, today) => ({ id: s.id, rate: s.rate || PACE, by: s.by 
 export const byWeek = (s) => isFree(s) && !!s.by;
 export const inFree = (book, t) => t.kind === 'lec' && isFree(book.subjects[t.subj]);
 
-const kindRank = { own: 0, lec: 1, rev: 2, fin: 3 };
+const kindRank = { own: 0, lec: 1, rev: 2, fin: 3 }; const ofJob = (t) => (t.kind === 'own' ? t.job || t.id : ''); // the steps of one task stand together
 export const taskOrder = (a, b) => a.date.localeCompare(b.date) || (a.at ?? 1441) - (b.at ?? 1441)
-  || (a.pos ?? 0) - (b.pos ?? 0) || kindRank[a.kind] - kindRank[b.kind] || String(a.subj).localeCompare(String(b.subj)) || (a.n ?? 0) - (b.n ?? 0) || (a.o ?? 0) - (b.o ?? 0)
+  || (a.pos ?? 0) - (b.pos ?? 0) || kindRank[a.kind] - kindRank[b.kind] || String(a.subj).localeCompare(String(b.subj)) || ofJob(a).localeCompare(ofJob(b)) || (a.n ?? 0) - (b.n ?? 0) || (a.o ?? 0) - (b.o ?? 0)
   || a.id.localeCompare(b.id);
 // Finished work belongs to the day it was finished, whatever day it was planned for.
 export const dayOf = (t) => (t.done ? t.doneOn || t.date : t.date);
@@ -79,9 +79,12 @@ export function jobsOf(book) {
     for (const t of tasksOf(book)) if (t.job) (all.get(t.job) || all.set(t.job, []).get(t.job)).push(t);
     for (const [id, parts] of all) {
       parts.sort(partOrder); const open = parts.filter((t) => !t.done);
-      const { title, subj, due, note, unit = '', start = 1 } = (open.length ? open : parts).reduce((a, t) => ((t.u || 0) > (a.u || 0) ? t : a)); // the last word on it
+      const now = open.length ? open : parts; const last = (l) => l.reduce((a, t) => ((t.u || 0) > (a.u || 0) ? t : a)); const { title, subj, due, note } = last(now); // the last word on it
+      // A part of another kind may stand among them: one that was done before the rest was laid another way, and is open again.
+      const counted = now.filter((t) => t.amt); const { unit, start } = counted.length ? last(counted) : { unit: '', start: 1 };
       const sum = (l, k) => l.reduce((n, t) => n + (t[k] || 0), 0);
-      m.set(id, { id, title, subj, due, note, parts, open, left: sum(open, 'mins'), unit, start, amt: sum(parts, 'amt'), rest: sum(open, 'amt') }); // `amt` pages in all, and `rest` of them still to do
+      m.set(id, { id, title, subj, due, note, parts, open, left: sum(open, 'mins'), unit, start, amt: unit ? sum(parts, 'amt') : 0, rest: sum(open, 'amt'), // `amt` pages in all, and `rest` of them still to do
+        steps: !unit && now.some((t) => t.step) ? [...new Set(parts.filter((t) => t.step).map((t) => t.n))].sort((a, b) => a - b) : null }); // the numbers of its steps, if it has them
     }
     jobCache.set(book.tasks, m);
   }
@@ -156,11 +159,11 @@ const NEXT = '+';
 export const real = (id) => (id.endsWith(NEXT) ? id.slice(0, -1) : id);
 
 // Undone work whose day has passed. Missed reviews are not chased (the next plan makes them again), nor
-// is anything of a subject whose exam is over. Of a task with a day to hand it in, nothing is late before that day.
+// is anything of a subject whose exam is over. Of a task with a day to hand it in, nothing is late before that day, and of one at ease never.
 // A task that repeats is let go once a newer time of it has come: five missed days are not five tasks today.
 const latest = (book, today) => { const m = new Map(); for (const t of tasksOf(book)) if (t.rep && t.date <= today && !(m.get(t.rep) > t.date)) m.set(t.rep, t.date); return m; };
 export const overdue = (book, today, last = latest(book, today)) => tasksOf(book).filter((t) => {
-  if (t.done || t.date >= today || t.kind === 'rev' || t.kind === 'fin' || (t.job && dueOf(book, t) >= today) || inFree(book, t) || behind(book, t) || (t.rep && t.date < last.get(t.rep))) return false;
+  if (t.done || t.date >= today || t.kind === 'rev' || t.kind === 'fin' || (t.job && (dueOf(book, t) || '~') >= today) || inFree(book, t) || behind(book, t) || (t.rep && t.date < last.get(t.rep))) return false;
   const s = book.subjects[t.subj];
   return !(t.kind === 'lec' && s && s.exam && s.exam <= today && !beyond(s, t));
 }).sort(taskOrder);
@@ -270,7 +273,7 @@ export function forecast(book, today, n = 7, minute = null) {
   const prefs = plannerPrefs(book);
   const exams = new Map();
   for (const s of subjectsOf(book)) if (valid(s.exam)) exams.set(s.exam, [...(exams.get(s.exam) || []), s]);
-  const dues = new Map(); for (const j of jobsOf(book).values()) dues.set(j.due, [...(dues.get(j.due) || []), j]);
+  const dues = new Map(); for (const j of jobsOf(book).values()) if (j.due) dues.set(j.due, [...(dues.get(j.due) || []), j]);
   const days = Array.from({ length: n }, (_, i) => {
     const date = add(today, i);
     let cap = capacityOf(date, prefs);
@@ -413,6 +416,8 @@ const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
 const levelIn = (r, t) => { const lv = int(r.lv, 0, 3, 0); return lv ? { lv, lvOn: valid(r.lvOn) ? r.lvOn : t.doneOn || t.date } : {}; };
 // How many pages a part holds, the number the whole task begins with, and for one that is done, its own numbers: «1-15,41-45».
 const countIn = (r, t) => { const unit = typeof r.unit === 'string' && r.unit.length === 1 ? r.unit : ''; const amt = r.amt ? int(r.amt, 0, 5000, 0) : 0; return UNITS[unit] && amt ? { unit, amt, start: int(r.start, 1, 1e5, 1), ...(t.done && /^\d+-\d+(,\d+-\d+)*$/.test(str(r.nos, 200)) ? { nos: r.nos } : {}) } : {}; };
+// The step a part is: its name, its number, and which sitting of it.
+const stepIn = (r) => { const step = clean(str(r.step, 120)); return step ? { step, n: int(r.n, 1, 999, 1), o: int(r.o, 0, 999, 0) } : null; };
 export function cleanRecord(kind, id, r) {
   if (!r || typeof r !== 'object') return null;
   const base = { id, u: int(r.u, 0, 9e15, 0), x: r.x ? 1 : 0 };
@@ -431,7 +436,7 @@ export function cleanRecord(kind, id, r) {
     if (!valid(r.date)) return null;
     const t = { ...base, kind: ['lec', 'rev', 'fin', 'own'].includes(r.kind) ? r.kind : 'own', subj: str(r.subj, 90), title: str(r.title, 180), date: r.date, mins: int(r.mins, 1, 600, 30), done: r.done ? int(r.done, 0, 9e15, 1) : 0, doneOn: valid(r.doneOn) ? r.doneOn : r.done ? r.date : null, note: str(r.note, 4000), at: r.at === null || r.at === undefined ? null : int(r.at, 0, 1439, null) };
     if (t.kind === 'lec') Object.assign(t, { lec: str(r.lec, 90) || id, n: int(r.n, 0, 1e5, 0), o: int(r.o, 0, 6000, 0), t: r.t ? int(r.t, 1, 6000, null) : null, from: valid(r.from) ? r.from : null, ...(r.again ? { again: 1 } : {}), ...levelIn(r, t) });
-    if (t.kind === 'own' && str(r.job, 90) && valid(r.due)) Object.assign(t, { job: str(r.job, 90), due: r.due }, countIn(r, t)); // a part of what is handed in on a day
+    if (t.kind === 'own' && str(r.job, 90) && (valid(r.due) || r.due === '')) Object.assign(t, { job: str(r.job, 90), due: r.due }, stepIn(r) || countIn(r, t)); // a part of what is handed in on a day, or done at ease
     else if (t.kind === 'own' && /^[wd]./.test(r.rep || '')) t.rep = str(r.rep, 40); // one of a series: weekly or daily
     if (t.kind === 'own' && r.src) t.src = str(r.src, 90); // the lecture or task it goes back to
     if (t.kind === 'rev') t.refs = Array.isArray(r.refs) ? r.refs.slice(0, 60).filter((x) => x && typeof x.lec === 'string').map((x) => ({ lec: x.lec.slice(0, 90), stage: int(x.stage, 0, 9, 0) })) : [];

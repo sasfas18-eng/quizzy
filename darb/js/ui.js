@@ -106,7 +106,7 @@ export function Stepper({ id, label, value, set, min = 0, max = 999, step = 1, u
   </div>`;
 }
 
-export const Segment = ({ label, options, value, set }) => html`<div class="segment" role="group" aria-label=${label}>${options.map(([v, text]) => html`<button key=${v} type="button" aria-pressed=${value === v} onClick=${() => set(v)}>${text}</button>`)}</div>`;
+export const Segment = ({ label, options, value, set, kind = '' }) => html`<div class=${`segment ${kind}`} role="group" aria-label=${label}>${options.map(([v, text]) => html`<button key=${v} type="button" aria-pressed=${value === v} onClick=${() => set(v)}>${text}</button>`)}</div>`;
 // How well a lecture is known. A tap on what is chosen takes it back.
 export const Level = ({ label = 'كيف هي معك؟', value = 0, set }) => html`<div class="segment levels" role="group" aria-label=${label}>${[1, 2, 3].map((lv) => html`<button key=${lv} type="button" class=${`lv${lv}`} aria-pressed=${value === lv} onClick=${() => set(value === lv ? 0 : lv)}>${LEVELS[lv]}</button>`)}</div>`;
 export const Switch = ({ id, label, hint, on, set }) => html`<label class="switch" for=${id}><span>${label}${hint && html`<small>${hint}</small>`}</span><input id=${id} type="checkbox" role="switch" checked=${on} onChange=${(e) => set(e.target.checked)} /><i aria-hidden="true"></i></label>`;

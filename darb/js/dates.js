@@ -74,6 +74,7 @@ export const stationsCount = (n) => count(n, 'محطة', 'محطتين', 'محط
 export const sessionsCount = (n) => count(n, 'جلسة', 'جلستين', 'جلسات', 'جلسة');
 export const treesCount = (n) => count(n, 'شجرة', 'شجرتين', 'شجرات', 'شجرة');
 export const cardsCount = (n) => count(n, 'بطاقة', 'بطاقتين', 'بطاقات', 'بطاقة');
+export const timesCount = (n) => count(n, 'مرة وحدة', 'مرتين', 'مرات', 'مرة');
 
 export function duration(mins) {
   const m = Math.max(0, Math.round(mins));

@@ -4,7 +4,7 @@ import { prayerWalls } from './prayers.js';
 import { cityOn, prefsOn } from './ramadan.js';
 import { classDays, courses, lecturesDue, weekWord } from './classes.js';
 import { PACE, capacityOf, cushions, makePlan, safeStart, state, stateOf } from './planner.js';
-import { eachDay, giveUp, itsNumbers, jobChanges, keptNumbers, nameOf, offShut, partsCount, slideJobs } from './jobs.js';
+import { eachDay, endWords, giveUp, itsNumbers, jobChanges, keptNumbers, leftCount, nameOf, offShut, slideJobs } from './jobs.js';
 import { isExample } from './example.js';
 import * as M from './model.js';
 
@@ -18,7 +18,7 @@ export function titleOf(book, t) {
   }
   if (t.kind === 'fin') return 'مراجعة ختامية واختبار ذاتي';
   if (t.kind === 'lec') return t.title || `المحاضرة\u00a0${t.n + 1}`;
-  return t.title || 'مهمة';
+  return `${t.title || 'مهمة'}${t.step ? `: ${t.step}` : ''}`;
 }
 // The numbers of the lectures a short review goes back to.
 export const reviewed = (book, t) => (t.refs || []).map((r) => lectureNumber(book, r.lec)).filter(Boolean).sort((a, b) => a - b);
@@ -30,8 +30,10 @@ function lectureNumber(book, lec) {
 }
 const partsCache = new WeakMap();
 const partWords = (l, t) => (l.length > 1 ? `الجزء\u00a0${l.findIndex((x) => x.id === t.id) + 1} من ${l.length}` : '');
+// «الخطوة 2 من 5»، and which part of it where one step takes more than a day.
+const stepWords = (job, t) => [job.steps.length > 1 && `الخطوة\u00a0${job.steps.indexOf(t.n) + 1} من ${job.steps.length}`, partWords(job.parts.filter((x) => x.step && x.n === t.n), t)].filter(Boolean).join('، ');
 export function partOf(book, t) {
-  const job = M.jobOf(book, t); if (job) return itsNumbers(book, t) || partWords(job.parts, t);
+  const job = M.jobOf(book, t); if (job) return job.steps ? (t.step ? stepWords(job, t) : '') : itsNumbers(book, t) || partWords(job.parts, t);
   if (t.kind !== 'lec' || !t.t || t.t <= t.mins) return '';
   let m = partsCache.get(book.tasks);
   if (!m) {
@@ -141,17 +143,22 @@ export function repeatTask(rec, every, times, off = []) {
   const rep = `${every === 7 ? 'w' : 'd'}${M.uid()}`;
   return repeatDates(rec.date, every, times, off).map((date, i) => ['tasks', { ...rec, id: i ? M.uid() : rec.id, date, rep }]);
 }
+// How often one that comes every day or every week does so, when the student does not say: until the last exam, or for a while.
+export function usualTimes(book, from, every, today) {
+  const last = lastExam(book, today); const until = last > from ? Math.floor(diff(from, last) / (every || 1)) + (every === 7 ? 1 : 0) : every === 7 ? 8 : 14;
+  return Math.max(2, Math.min(every === 7 ? 30 : 60, until));
+}
 // This one and those of its series still to come.
 export const seriesFrom = (book, t) => (t.rep ? M.tasksOf(book).filter((x) => x.rep === t.rep && (x.id === t.id || (!x.done && x.date >= t.date))) : [t]);
 export function editSeries(book, t, to) {
   const shift = t.rep[0] === 'w' ? diff(t.date, to.date) : 0; // a weekly one moved to another day takes the others along
   return seriesFrom(book, t).map((x) => ['tasks', x.id === t.id ? { ...x, ...to } : { ...x, title: to.title, subj: to.subj, mins: to.mins, at: to.at, date: add(x.date, shift) }]);
 }
-// A task with the day it is handed in, its parts on their days, and the lectures laid around them.
+// A task in parts on their days, before the one it is handed in or at ease, and the lectures laid around them.
 export function layJob(book, f, parts, today, minute, how = {}) {
-  const r = replan(book, today, minute, { also: jobChanges(book, f, parts, how) }); const days = [...new Set(parts.map((p) => p.date))]; const on = new Set(days);
-  const heavy = M.forecast(r.book, today, Math.max(1, diff(today, f.due) + 1)).find((d) => on.has(d.date) && state(d.ratio) === 'crunch');
-  const each = eachDay(parts, f.unit); const text = `${days.length > 1 ? `وزّعتها على ${daysCount(days.length)}${each ? `، ${each}` : ''}` : `${how.job || how.first ? 'صارت' : 'أضفتها'} ${to(relDay(days[0], today))}`}، وتسليمها ${relDay(f.due, today)}`;
+  const r = replan(book, today, minute, { also: jobChanges(book, f, parts, how) }); const days = [...new Set(parts.map((p) => p.date))]; const on = new Set(days); const last = days.reduce((a, b) => (b > a ? b : a));
+  const heavy = M.forecast(r.book, today, Math.max(1, diff(today, last) + 1)).find((d) => on.has(d.date) && state(d.ratio) === 'crunch');
+  const each = eachDay(parts, f.unit); const text = `${days.length > 1 ? `وزّعتها على ${daysCount(days.length)}${each ? `، ${each}` : ''}` : `${how.job || how.first ? 'صارت' : 'أضفتها'} ${to(relDay(days[0], today))}`}${f.due ? `، وتسليمها ${relDay(f.due, today)}` : days.length > 1 ? `، و${endWords(parts, today)}` : ''}`;
   return { changes: r.changes, book: r.book, text: `${text}${heavy ? `. بس ${relDay(heavy.date, today)} صار فوق طاقتك` : r.moved ? '. ووزّعت محاضراتك حولها' : ''}` };
 }
 // What can be taken before its day: the next lecture, or else the next task that is bound to no hour and comes only once.
@@ -587,7 +594,7 @@ function news(book, today, o, minute) {
   const handIn = (day, id, then) => {
     const jobs = M.dueOn(book, day); if (!jobs.length) return null;
     const parts = jobs.flatMap((j) => j.open).sort(M.taskOrder); const one = jobs.length < 2; const left = duration(jobs.reduce((m, j) => m + j.left, 0));
-    return { id, mood: 'full', title: `${relDay(day, today)} تسليم ${jobs.slice(0, 2).map(nameOf).join(' و')}${jobs.length > 2 ? ` و${jobs.length - 2} غيرها` : ''}`, text: `باقي ${one ? 'منها' : 'لك'} ${one && parts.length > 1 ? `${partsCount(parts.length)}، ` : ''}${left}. ${then}`, act: ['begin', 'ابدأ فيها', parts[0].id] };
+    return { id, mood: 'full', title: `${relDay(day, today)} تسليم ${jobs.slice(0, 2).map(nameOf).join(' و')}${jobs.length > 2 ? ` و${jobs.length - 2} غيرها` : ''}`, text: `باقي ${one ? 'منها' : 'لك'} ${one && parts.length > 1 ? `${leftCount(jobs[0])}، ` : ''}${left}. ${then}`, act: ['begin', 'ابدأ فيها', parts[0].id] };
   };
   const dueNow = handIn(today, 'due', 'خلّصها أول شي.'); if (dueNow) return dueNow;
   const heavy = o.all.filter((d) => d.open && state(d.ratio) === 'crunch');

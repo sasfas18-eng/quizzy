@@ -217,7 +217,7 @@ function Root() {
       write(r.changes, { prefs: { hush: 0 } }, `مستواك في ${title}`); toast(rateWords(lv, r.next, today), [UNDO, undo]);
     },
     remove: (id) => {
-      const t = book.tasks[id]; if (!t) return; const job = jobOf(book, t); const what = job?.open.length > 1 ? `جزء من ${nameOf(job)}` : titleOf(book, t);
+      const t = book.tasks[id]; if (!t) return; const job = jobOf(book, t); const what = job?.open.length > 1 ? `${t.step ? 'خطوة' : 'جزء'} من ${nameOf(job)}` : titleOf(book, t);
       run(dropTask(book, id), { label: `حذف ${what}`, text: `حذفت ${what}${t.amt && job.open.some((x) => x.id !== id) ? `، ووزّعت ${amount(t.amt, job.unit)} على الباقي` : ''}` });
     },
     catchUp: () => {

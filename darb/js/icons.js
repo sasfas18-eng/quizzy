@@ -19,6 +19,7 @@ export const ICONS = {
   'check': '<path d="M20 6 9 17l-5-5"/>',
   'check-check': '<path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/>',
   'plus': '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  'arrow-up': '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
   'minus': '<path d="M5 12h14"/>',
   'x': '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
   'ellipsis': '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',

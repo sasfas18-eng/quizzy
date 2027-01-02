@@ -21,7 +21,7 @@ function Chip({ t }) {
   const app = useApp(); const s = subjectOf(app.book, t.subj);
   return html`<li><button type="button" class=${`chip-st t${s ? s.tone : 0} ${t.done ? 'done' : ''} ${t.kind}`} onClick=${() => app.open('task', { id: t.id })}>
     ${t.done ? html`<${Icon} name="check" size=${16} />` : t.kind === 'rev' ? html`<${Icon} name="repeat" size=${15} />` : t.kind === 'fin' ? html`<${Icon} name="target" size=${15} />` : ''}
-    <span>${t.kind === 'rev' && s ? html`مراجعة <b>${s.name}</b> ${reviewed(app.book, t).join('، ')}` : t.kind === 'fin' && s ? html`المراجعة الختامية <b>${s.name}</b>` : html`<b>${s && t.kind !== 'own' ? s.name : ''}</b> ${titleOf(app.book, t)}${partOf(app.book, t) ? `، ${partOf(app.book, t)}` : ''}`}</span><small>${duration(t.mins)}</small></button></li>`;
+    <span>${t.kind === 'rev' && s ? html`مراجعة <b>${s.name}</b> ${reviewed(app.book, t).join('، ')}` : t.kind === 'fin' && s ? html`المراجعة الختامية <b>${s.name}</b>` : html`<b>${s && t.kind !== 'own' ? s.name : ''}</b> ${titleOf(app.book, t)}${!t.step && partOf(app.book, t) ? `، ${partOf(app.book, t)}` : ''}`}</span><small>${duration(t.mins)}</small></button></li>`;
 }
 
 function Day({ d, i, last, feast }) {

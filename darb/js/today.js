@@ -9,9 +9,9 @@ import { callsOn } from './prayers.js';
 import { FastCard, FastLine } from './fasting.js';
 import { cityOn, prefsOn } from './ramadan.js';
 import { ClassStrip } from './timetable.js';
-import { layJob, nextAhead, parseTitles, partOf, state, subjectOf, timeline, titleOf, wallsOn } from './actions.js';
-import { MOST, amount, daysFor, dueWords, farWords, handIn, markOf, minutesFor, oneTakes, planWords, spread } from './jobs.js';
-import { deadline, subjectIn } from './say.js';
+import { nextAhead, parseTitles, partOf, state, subjectOf, timeline, titleOf, wallsOn } from './actions.js';
+import { dueWords, farWords, handIn, markOf } from './jobs.js';
+import { hear } from './line.js';
 import { dueOf, filesFor, live, subjectsOf, taskId, tasksOf, tasksOn } from './model.js';
 import { MODES, isOn, leftOf, minutesOn, running, spentOn } from './timer.js';
 import { SOUNDS } from './audio.js';
@@ -42,29 +42,24 @@ export function Station({ t, at = null, late = false }) {
   </li>`;
 }
 
-// A task in the fewest steps: its name, and Enter. «المذاكرة | 45» gives its minutes too, and «واجب الإحصاء تسليمه الخميس ساعتين» or
-// «قراءة 60 صفحة تسليمها الخميس» the day it is handed in: then it is spread over the days before that one, and the line says so before
-// it is added.
+// A task in the fewest steps: its name, and Enter. What else it says is understood too, and the line shows that before it is added:
+// «مراجعة التفاضل بكرة 5 العصر»، «حفظ كل يوم بعد الفجر»، «واجب الإحصاء تسليمه الخميس ساعتين»، «كتاب الإدارة 300 صفحة، 15 صفحة كل يوم»، and
+// «بحث تسليمه الأحد: المصادر، المسودة». «المذاكرة | 45» gives its minutes and nothing more.
+const LIKE = ['واجب تسليمه الخميس ساعتين', 'مراجعة التفاضل بكرة 5 العصر', 'قراءة 60 صفحة تسليمها الخميس', 'بحث تسليمه الأحد: المصادر، المسودة'];
 function QuickTask({ date }) {
-  const app = useApp(); const { book, today, minute } = app; const [text, setText] = useState(''); const [plain, setPlain] = useState(''); const box = useRef();
-  const heard = useMemo(() => {
-    const got = text !== plain && deadline(text, today); if (!got) return null;
-    const total = got.mins ? Math.min(MOST, Math.max(5, got.mins)) : got.unit ? minutesFor(got.amt, oneTakes(book, got.unit)) : 60; const span = daysFor(book, got.due, today, minute); const parts = spread(total, span, null, got.amt);
-    return { ...got, total: parts.reduce((n, p) => n + p.mins, 0), span, parts };
-  }, [text, plain, today, book, Math.floor(minute / 15)]);
+  const app = useApp(); const { book, today, minute } = app; const [text, setText] = useState(''); const [plain, setPlain] = useState(''); const [due, setDue] = useState(''); const box = useRef();
+  const heard = useMemo(() => (!text.trim() || text === plain || /\|\s*\d+\s*$/.test(text) ? null : hear(book, text, date, { today, minute }, text === due)), [text, plain, due, today, date, book, Math.floor(minute / 15)]);
   const save = (e) => {
     e.preventDefault(); box.current.focus();
-    if (heard) {
-      const r = layJob(book, { title: heard.title, subj: subjectIn(subjectsOf(book), heard.title), due: heard.due, unit: heard.unit, start: heard.start }, heard.parts, today, minute);
-      app.run(r.changes, { label: 'إضافة مهمة', text: r.text }); setText(''); return;
-    }
+    if (heard) { const r = heard.add(); app.run(r.changes, { label: 'إضافة مهمة', text: r.text }); setText(''); return; }
     const [got] = parseTitles(text, 30); if (!got?.title) return;
     app.run([['tasks', { id: taskId(), kind: 'own', subj: '', title: got.title, mins: got.mins, date, at: null, note: '', done: 0, doneOn: null, x: 0 }]], { label: 'إضافة مهمة', text: `أضفتها ${to(relDay(date, today))}` });
     setText('');
   };
-  return html`<div class="quick-box"><form class="quick" onSubmit=${save}><input ref=${box} maxlength="180" autocomplete="off" enterkeyhint="done" aria-label=${`مهمة سريعة ${relDay(date, today)}`} placeholder=${+date.slice(8) % 2 ? 'مثال: واجب تسليمه الخميس ساعتين' : 'مثال: قراءة 60 صفحة تسليمها الخميس'} value=${text} onInput=${(e) => setText(e.target.value)} />
+  const say = (set) => { set(text); box.current.focus(); };
+  return html`<div class="quick-box"><form class="quick" onSubmit=${save}><input ref=${box} maxlength="400" autocomplete="off" enterkeyhint="done" aria-label=${`مهمة سريعة ${relDay(date, today)}`} placeholder=${`مثال: ${LIKE[+date.slice(8) % LIKE.length]}`} value=${text} onInput=${(e) => setText(e.target.value)} />
     <button type="submit" class="icon-btn" aria-label="أضفها" title="أضفها" disabled=${!text.trim()}><${Icon} name="plus" /></button></form>
-    <div aria-live="polite">${heard && html`<div class="heard"><p><b>${[dueWords(heard.due, today), heard.unit && amount(heard.amt, heard.unit), heard.mins && duration(heard.total)].filter(Boolean).join('، ')}.</b> ${planWords(heard.parts, heard.due, today, heard.span.why, heard.unit)}${heard.mins ? '' : heard.unit ? ` حسبتها ${duration(heard.total)}، وتقدر تكتب وقتك مثل «ساعتين».` : ' حسبتها ساعة، وإذا هي أكثر اكتب مثلًا «3 ساعات».'}</p><button type="button" class="chip" onClick=${() => { setPlain(text); box.current.focus(); }}>لا، مهمة عادية</button></div>`}</div></div>`;
+    <div aria-live="polite">${heard && html`<div class="heard"><p><b>${heard.bold}.</b> ${heard.rest}</p>${heard.later && text !== due && html`<button type="button" class="chip" onClick=${() => say(setDue)}>هذا موعد تسليمها</button>`}<button type="button" class="chip" onClick=${() => say(setPlain)}>لا، مهمة عادية</button></div>`}</div></div>`;
 }
 
 export function DayStations({ date, head = true }) {

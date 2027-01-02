@@ -4,9 +4,9 @@ import { MONTHS, add, diff, dow, valid, westernDigits } from './dates.js';
 import { amount, numbersWords } from './jobs.js';
 import { clean } from './model.js';
 
-const flat = (s) => s.toLowerCase().replace(/[\u064b-\u0652\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/[ىئ]/g, 'ي').replace(/ؤ/g, 'و');
-const words = (s) => new Set(s.split(' ').map(flat));
-const loose = (p) => p.replace(/ا/g, '[اأإآٱ]').replace(/ه/g, '[هة]').replace(/ي/g, '[يىئ]'); // a pattern in flat letters, for text as it is typed
+export const flat = (s) => s.toLowerCase().replace(/[\u064b-\u0652\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/[ىئ]/g, 'ي').replace(/ؤ/g, 'و');
+export const words = (s) => new Set(s.split(' ').map(flat));
+const loose = (p) => p.replace(/سلم/g, 'سل\u0651?م').replace(/ا/g, '[اأإآٱ]').replace(/ه/g, '[هة]').replace(/ي/g, '[يىئ]'); // a pattern in flat letters, for text as it is typed
 const rx = (p) => new RegExp(`(^|\\s)${loose(p)}(?=\\s|$|[،,؛;.\\n])`, 'gi');
 
 const NUMBERS = new Map(); [
@@ -150,7 +150,8 @@ const TILL = '(?:و?(?:قبل|الي|لين|لحد|لغايه|حتي|بحد)|م�
 const ENGLISH = ['sun', 'mon', 'tues?', 'wed(?:nes)?', 'thu(?:rs)?', 'fri', 'sat(?:ur)?']; const MONTHS_EN = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const COMING = '(?:\\s+(?:الجاي|الجايه|القادم|القادمه|المقبل|هذا))?';
 const BARE = DAY.map((d) => d.replace(/ال/g, '')); // «للخميس»
-// The days a deadline may name, as [pattern in flat letters, what it is from today on].
+// The days a deadline may name, as [pattern in flat letters, what it is from today on], and then the pattern for a day that stands alone,
+// if that has to say more.
 function daysNamed(today) {
   const week = (i) => add(today, ((i - dow(today) + 7) % 7) || 7); const on = (d, m, y) => { // without a year it is the next time this day comes
     const make = (year) => `${year}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`; const year = y ? (+y < 100 ? 2000 + +y : +y) : +today.slice(0, 4); const s = make(year);
@@ -158,24 +159,26 @@ function daysNamed(today) {
   };
   const month = (w) => { const k = flat(w); const i = MONTHS.findIndex((x) => flat(x) === k); return 1 + (i >= 0 ? i : MONTHS_EN.findIndex((x) => k.startsWith(x))); };
   return [
-    ['(\\d{4})[-/.](\\d{1,2})[-/.](\\d{1,2})', (y, m, d) => on(d, m, y)], ['(\\d{1,2})\\s?[-/.]\\s?(\\d{1,2})(?:\\s?[-/.]\\s?(\\d{4}|\\d{2}))?', on],
+    ['(\\d{4})[-/.](\\d{1,2})[-/.](\\d{1,2})', (y, m, d) => on(d, m, y)], ['(\\d{1,2})\\s?[-/.]\\s?(\\d{1,2})(?:\\s?[-/.]\\s?(\\d{4}|\\d{2}))?', on, '(?:يوم|ب?تاريخ|on)\\s+(\\d{1,2})\\s?[-/.]\\s?(\\d{1,2})(?:\\s?[-/.]\\s?(\\d{4}|\\d{2}))?'],
     [`(\\d{1,2})\\s*(${MONTHS.map(flat).join('|')}|(?:${MONTHS_EN.join('|')})[a-z]*)(?:\\s+(\\d{4}))?`, (d, m, y) => on(d, month(m), y)],
-    ...DAY.map((d, i) => [`(?:يوم\\s+)?${d}${COMING}`, () => week(i)]), ...ENGLISH.map((d, i) => [`(?:next\\s+)?${d}(?:day)?`, () => week(i)]),
-    ['بعد\\s+(?:بكره|بكرا|باكر|غدا?)', () => add(today, 2)], ['بكره|بكرا|باكر|غدا?|tomorrow', () => add(today, 1)], ['اليوم|الليله|today|tonight', () => today],
+    ...DAY.map((d, i) => [`(?:يوم\\s+)?${d}${COMING}`, () => week(i)]), ...ENGLISH.map((d, i) => [`(?:next\\s+)?${d}(?:day)?`, () => week(i), `(?:(?:on|next)\\s+)?${d}day`]),
+    ['بعد\\s+(?:بكره|بكرا|باكر|غدا?)', () => add(today, 2)], ['بكره|بكرا|باكر|غدا?|tomorrow', () => add(today, 1)], ['اليوم|الليله|today|tonight', () => today, '(?:اليوم|الليله|today|tonight)(?!\\s+ال)', true], // «اليوم الوطني»: also after another day
     ['بعد\\s+(?:(\\d{1,2}|[\\u0621-\\u064a]+)\\s+)?(ايام|يومين|يوم|اسبوعين|اسبوع|اسابيع|شهرين|شهر)', (n, unit) => { const u = flat(unit); const k = n ? numberOf(n) : 1; return k ? add(today, u === 'يومين' ? 2 : u === 'اسبوعين' ? 14 : u === 'شهرين' ? 60 : u === 'شهر' ? 30 * k : /^اس/.test(u) ? 7 * k : k) : ''; }],
     ['(?:نهايه|اخر)\\s+(?:الاسبوع|هالاسبوع)', () => add(today, dow(today) < 4 ? 4 - dow(today) : dow(today) < 6 ? 6 - dow(today) : 5)], // the last day of classes, or of the weekend
     [`الاسبوع\\s+(?:الجاي|القادم|المقبل|الثاني)`, () => add(today, 7 - dow(today))], // its first day, to be on the safe side
   ];
 }
+const half = (w) => ({ نص: 30, نصف: 30, ربع: 15, ثلث: 20 })[flat(w || '')] || 0;
+const LENGTHS = [
+  ['(\\d{1,2}|[\\u0621-\\u064a]+)\\s*(?:ساعات|ساعه|hours?|hrs?|h)(?:\\s+و(نص|نصف|ربع|ثلث))?', (n, w) => (numberOf(n) ? numberOf(n) * 60 + half(w) : 0)],
+  ['ساعتين(?:\\s+و(نص|نصف|ربع|ثلث))?', (w) => 120 + half(w)], ['(نص|نصف|ربع|ثلث)\\s+ساعه', half], ['ساعه\\s+الا\\s+(ربع|ثلث)', (w) => 60 - half(w)], ['ساعه(?:\\s+و(نص|نصف|ربع|ثلث))?', (w) => 60 + half(w)],
+  ['(\\d{1,4})\\s*(?:دقيقه|دقايق|د|mins?|minutes?)', (n) => +n],
+];
 // How long it takes in all, and the words less that.
 function lengthIn(text) {
-  const half = (w) => ({ نص: 30, نصف: 30, ربع: 15, ثلث: 20 })[flat(w || '')] || 0; let mins = 0;
-  for (const [p, f] of [
-    ['(\\d{1,2}|[\\u0621-\\u064a]+)\\s*(?:ساعات|ساعه|hours?|hrs?|h)(?:\\s+و(نص|نصف|ربع|ثلث))?', (n, w) => (numberOf(n) ? numberOf(n) * 60 + half(w) : 0)],
-    ['ساعتين(?:\\s+و(نص|نصف|ربع|ثلث))?', (w) => 120 + half(w)], ['(نص|نصف|ربع|ثلث)\\s+ساعه', half], ['ساعه\\s+الا\\s+(ربع|ثلث)', (w) => 60 - half(w)], ['ساعه(?:\\s+و(نص|نصف|ربع|ثلث))?', (w) => 60 + half(w)],
-    ['(\\d{1,4})\\s*(?:دقيقه|دقايق|د|mins?|minutes?)', (n) => +n],
-  ]) {
-    text = text.replace(rx(`(?:و?(?:مدت(?:ه|ها)|[يت]اخذ(?:\\s+(?:مني|لها|له))?|يبي?ل(?:ه|ها)|تبي?ل(?:ه|ها)|حوالي|تقريبا)\\s+)*(?:${p})(?:\\s+تقريبا)?`), (m, pre, ...g) => { const got = mins ? 0 : f(...g); if (!got) return m; mins = got; return ' '; });
+  let mins = 0;
+  for (const [p, f] of LENGTHS) {
+    text = text.replace(rx(`(?:و?(?:لمده|مدت(?:ه|ها)|[يت]اخذ(?:\\s+(?:مني|لها|له))?|يبي?ل(?:ه|ها)|تبي?ل(?:ه|ها)|حوالي|تقريبا)\\s+)*(?:${p})(?:\\s+تقريبا)?`), (m, pre, ...g) => { const got = mins ? 0 : f(...g); if (!got) return m; mins = got; return ' '; });
     if (mins) break;
   }
   const bar = !mins && text.match(/\|\s*(\d{1,4})\s*$/); if (bar) { mins = +bar[1]; text = text.slice(0, bar.index); }
@@ -212,8 +215,10 @@ export function retitled(title, was, next) {
 // {title, due, mins}: mins is 0 when it was not said. Nothing for a text that names no day to hand it in. If it says how many pages or
 // questions there are, {unit, amt, start} too.
 const HELD = '\ue000'; // stands for «صفحة 5-12» while the day is looked for, which would be read as one
-export function deadline(typed, today) {
-  let text = westernDigits(typed).replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069\u0640\ue000]/g, '').replace(/\u00a0/g, ' ').replace(/سل\u0651م/g, 'سلم'); let due = '';
+const plainText = (typed) => westernDigits(typed).replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069\u0640\ue000-\ue003]/g, '').replace(/\u00a0/g, ' ').replace(/(غد|ظهر|عصر|صباح|مساء|ليل|يومي|[أا]سبوعي)(?:\u064bا|ا\u064b|\u064b)/g, (m, w) => (w === 'مساء' ? w : `${w}ا`));
+const edges = (s) => clean(s).replace(/^[\s,،:؛.\-–—|]+|[\s,،:؛.\-–—|]+$/g, '').replace(/(?:^|\s)(?:و|في|يوم)$/, '').replace(/^(?:و|في|يوم)\s+/, '').trim();
+function dueIn(typed, today) {
+  let text = plainText(typed); let due = '';
   const range = rangeIn(text); if (range) text = text.slice(0, range.at) + HELD + text.slice(range.at + range.words.length);
   text = text.replace(rx(`من\\s+(?:يوم\\s+)?(?:${DAY.join('|')}|اليوم|بكره)(?=\\s+(?:الي|لين|لحد|حتي)\\s)`), ' '); // «من الأحد إلى الخميس» ends on Thursday
   const take = (p, f) => { if (!due) text = text.replace(rx(p), (m, pre, ...g) => { const day = due ? '' : f(...g); if (!day || day < today) return m; due = day; return ' '; }); };
@@ -225,8 +230,112 @@ export function deadline(typed, today) {
   if (!due) return null;
   let each = 0; [each, text] = eachIn(text, `(?:${COUNTED.map(([, some]) => some).join('|')})`); let mins; [mins, text] = lengthIn(text);
   const much = amountIn(text.replace(HELD, range?.words || '')); if (much && each && !mins) mins = each * much.amt;
-  const title = clean(text.replace(rx(ASK), ' ').replace(HELD, range?.words || ' ')).replace(/^[\s,،:؛.\-–—|]+|[\s,،:؛.\-–—|]+$/g, '').replace(/(?:^|\s)(?:و|في|يوم)$/, '').replace(/^(?:و|في|يوم)\s+/, '').trim();
-  return { title: title || 'واجب', due, mins, ...(much ? { unit: much.unit, amt: much.amt, start: much.start } : {}) };
+  return { title: edges(text.replace(rx(ASK), ' ').replace(HELD, range?.words || ' ')), due, mins, ...(much ? { unit: much.unit, amt: much.amt, start: much.start } : {}) };
+}
+export const deadline = (typed, today) => { const got = dueIn(typed, today); return got && { ...got, title: got.title || 'واجب' }; };
+
+// ---- a task with its day, its hour and how often it comes: «مراجعة التفاضل بكرة 5 العصر»، «حفظ كل يوم بعد الفجر» ----------------------
+// A day without a word of handing in is the day to do it, unless it is part of a name: «سورة الجمعة»، «واجب الخميس»، «محاضرة الأحد».
+const OWNERS = words('سورة خطبة صلاة درس دروس محاضرة محاضرات سكشن سكاشن لاب معمل واجب واجبات جدول خطة ملخص ملخصات شرح قبل بعد من');
+const SOON = '(?:الصبح|الصباح|صباحا|الضحي|الفجر|الظهر|ظهرا|العصر|عصرا|المغرب|المساء|المسا|مساء|العشاء|العشا|بالليل|الليل|ليلا)'; // the parts of a day
+const HOURS12 = `(\\d{1,2}|${[...NUMBERS].filter(([w, n]) => n <= 12 && /[\u0621-\u064a]/.test(w)).map(([w]) => w).sort((a, b) => b.length - a.length).join('|')})`;
+const MORE = '(?:\\s+(و(?:نص|نصف|ربع|ثلث)|الا\\s+(?:ربع|ثلث)))?'; const AMPM = '[ap]\\.?m\\.?'; const WEEKDAY = `(?:${BARE.join('|')})`; const ERA = `(?!\\s+ال(?!${WEEKDAY}|يوم|ليله|ساعه))`; // «5 العصر العباسي» is no hour
+const CALLS = ['الفجر', 'الظهر', 'العصر', 'المغرب', 'العشاء']; const AFTER = 30; // minutes after the call, when its prayer is over
+const five = (m) => Math.ceil(m / 5) * 5; const partOfDay = (w) => { const k = flat(w || '').replace(/[.\s]/g, '').replace(/^بال/, 'ال'); return { العشا: 'العشاء', المسا: 'المساء', مساء: 'المساء', الصبح: 'الصباح', صباحا: 'الصباح', ظهرا: 'الظهر', عصرا: 'العصر', ليلا: 'الليل' }[k] || k; };
+// The minute of the day these words say: [it], or both that it may be where nothing says which half of the day. Nothing for an hour past
+// midnight: that is still the evening before.
+function hourOf(h, mm, more, part) {
+  const n = numberOf(h); const m = +(mm || 0); const w = partOfDay(part); if (!(n >= 0 && n < 24) || m > 59 || (n === 0 && !/^0/.test(h))) return null;
+  const extra = { ونص: 30, ونصف: 30, وربع: 15, وثلث: 20, 'الا ربع': -15, 'الا ثلث': -20 }[flat(more || '').replace(/\s+/g, ' ')] || 0; const at = (hour) => hour * 60 + m + extra;
+  if (n > 12 || n === 0) return n ? [at(n)] : null; const half = n % 12; if (/^(الصباح|الضحي|الفجر|ص|am)$/.test(w)) return half ? [at(half)] : null;
+  if (w === 'الليل') return n >= 6 && n < 12 ? [at(half + 12)] : null; if (w === 'الظهر') return [at(n === 10 || n === 11 ? n : half + 12)];
+  return w || n === 12 || n < 7 ? [at(half + 12)] : [at(half), at(half + 12)];
+}
+// {title, days, at, mins, every, until}: what was not said is [], null, 0 or ''. Nothing for a text that is only a name. `calls` gives the
+// prayers of a day, `start` is the minute the student's day of study begins at, and `early` the first that is not of the night before.
+export function timely(typed, { today, minute = 0, calls = null, start = 960, early = 240 }) {
+  let text = plainText(typed); const range = rangeIn(text); if (range) text = text.slice(0, range.at) + HELD + text.slice(range.at + range.words.length);
+  let days = []; let hour = null; let mins = 0; let every = 0; let until = ''; let call = ''; const named = daysNamed(today); const WHEN = '\ue001'; const DAYS_AT = '\ue002';
+  const take = (p, f, put) => { text = text.replace(rx(p), (m, pre, ...g) => { const rest = g.pop(); const at = g.pop(); return f(g, rest.slice(0, at).trim()) ? `${pre}${put}` : m; }); };
+  // The hour, and until which one: «من 5 إلى 7 العصر».
+  take(`من\\s+(الساعه\\s+)?${HOURS12}(?::(\\d\\d))?${MORE}(?:\\s*(${SOON}|${AMPM}))?\\s+(?:الي|لين|لحد|حتي|ل|to)\\s*(?:الساعه\\s+)?${HOURS12}(?::(\\d\\d))?${MORE}(?:\\s*(${SOON}|${AMPM}))?`, ([clock, h, mm, more, part, h2, mm2, more2, part2]) => {
+    if (hour || !(clock || part || part2 || mm || mm2)) return false; const a = hourOf(h, mm, more, part || part2); const b = hourOf(h2, mm2, more2, part2 || part); if (!a || !b) return false;
+    const from = a[a.length - 1]; const to = b.find((x) => x > from) ?? b[0] + 720; if (to <= from || to - from > 600) return false; hour = [from]; mins = to - from; return true;
+  }, WHEN);
+  take(`(?:(?:في|علي|ب|at)\\s*)?(?:الساعه)\\s*${HOURS12}(?::(\\d\\d))?${MORE}(?:\\s*(${SOON}|${AMPM}|[صم]))?${ERA}`, ([h, mm, more, part]) => { const got = !hour && hourOf(h, mm, more, part); if (!got) return false; hour = got; return true; }, WHEN);
+  take(`(?:(?:في|ب|at)\\s*)?(\\d{1,2}):(\\d\\d)(?:\\s*(${SOON}|${AMPM}|[صم]))?${ERA}`, ([h, mm, part]) => { const got = !hour && hourOf(h, mm, '', part); if (!got) return false; hour = got; return true; }, WHEN);
+  take(`(?:(?:في|ب|at)\\s*)?${HOURS12}${MORE}\\s*(${AMPM}|${SOON})${ERA}`, ([h, more, part]) => { const got = !hour && hourOf(h, '', more, part); if (!got) return false; hour = got; return true; }, WHEN);
+  text = text.replace(new RegExp(`(^|\\s)(${loose('الليله')})\\s+${loose(HOURS12 + MORE)}\\s*(?=$|[،,])`), (m, pre, night, h, more) => { const got = !hour && hourOf(h, '', more, 'الليل'); if (!got) return m; hour = got; return `${pre}${night} ${WHEN}`; }); // «الليلة 9»
+  if (!hour && calls) take(`بعد\\s+(?:صلاه\\s+)?(${CALLS.join('|')}|العشا)${ERA}`, ([w]) => { if (call) return false; call = partOfDay(w); return true; }, WHEN);
+  // How often, and then the days: a day of the week, or more than one of them.
+  const other = `(?:\\s*(?:و|،)\\s*(?:يوم\\s+)?(?:ال)?${WEEKDAY})*`; const week = (w) => { const i = BARE.findIndex((d) => new RegExp(`^(?:ال)?${d}$`).test(flat(w))); return i < 0 ? '' : add(today, (i - dow(today) + 7) % 7); };
+  const all = (s) => [...new Set(s.split(/\s*(?:\sو|،|^و)\s*|\s+/).map((w) => w.replace(/^و(?=ال)/, '')).map(week).filter(Boolean))].sort();
+  take(`(?:كل|every)\\s+(?:يوم\\s+)?((?:ال)?${WEEKDAY}${other})`, ([l]) => { if (every) return false; every = 7; days = all(l); return true; }, DAYS_AT);
+  ENGLISH.forEach((d, i) => take(`every\\s+${d}day`, () => { if (every) return false; every = 7; days = [add(today, (i - dow(today) + 7) % 7)]; return true; }, DAYS_AT));
+  take('(?:كل\\s+(?:يوم|ليله)|يوميا|every\\s*day|daily)', () => { if (every) return false; every = 1; return true; }, DAYS_AT);
+  take('(?:كل\\s+اسبوع|اسبوعيا|weekly|every\\s+week)', () => { if (every) return false; every = 7; return true; }, ' ');
+  // «كل يوم إلى الخميس»، «كل يوم لمدة أسبوعين»: when it ends.
+  if (every) { for (const [p, f] of named) take(`${TILL}\\s*(?:(?:يوم|نهايه)\\s+)*(?:${p})`, (g) => { const day = until ? '' : f(...g); if (!day || day <= today) return false; until = day; return true; }, ' ');
+    take('(?:لمده|مده|خلال|for)\\s+(?:(\\d{1,2}|[\\u0621-\\u064a]+)\\s+)?(ايام|يومين|يوم|اسبوعين|اسبوع|اسابيع|شهرين|شهر|days?|weeks?)', ([n, unit]) => { const u = flat(unit); const k = n ? numberOf(n) : 1; if (until || !k) return false; until = add(days[0] || today, (u === 'يومين' ? 2 : u === 'اسبوعين' ? 14 : u === 'شهرين' ? 60 : u === 'شهر' ? 30 * k : /^(اس|week)/.test(u) ? 7 * k : k) - 1); return true; }, ' '); }
+  const owned = (before) => { const w = flat(before.split(/\s/).pop()); return OWNERS.has(w) || OWNERS.has(w.replace(/^و/, '')); };
+  if (!days.length) take(`(?:يوم\\s+)?(ال${WEEKDAY}(?:\\s*(?:و|،)\\s*(?:يوم\\s+)?ال${WEEKDAY})+)`, ([l], before) => { if (owned(before)) return false; days = all(l).map((d) => (d === today && !every ? add(d, 7) : d)).sort(); return true; }, DAYS_AT);
+  if (!days.length) for (const [p, f, alone] of named) { take(alone || `(?:يوم\\s+)?(?:${p})`, (g, before) => { const day = days.length || owned(before) ? '' : f(...g); if (!day || day < today) return false; days = [day]; return true; }, DAYS_AT); if (days.length) break; }
+  // «بكرة والثلاثاء»: the days that follow it.
+  if (days.length && !every) for (let more = true; more && days.length < 7;) { more = false; for (const [p, f, alone, strict] of named) { take(`${DAYS_AT}\\s*[،,]?\\s*و\\s*(?:يوم\\s+)?(?:${strict ? alone : p})`, (g) => { const day = more ? '' : f(...g); if (!day || day < today) return false; more = true; if (!days.includes(day)) days.push(day); return true; }, DAYS_AT); if (more) break; } }
+  days.sort();
+  // «بكرة العصر»: a part of the day says an hour only after its day.
+  if (!hour && !call) text = text.replace(new RegExp(`(${DAYS_AT})\\s*(?:وقت\\s+|في\\s+)?${loose(`(${SOON})${ERA}`)}(?=\\s|$|[،,؛;.])`), (m, mark, w) => { const k = partOfDay(w); if (CALLS.includes(k) && calls) call = k; else { const at = { الصباح: 540, الضحي: 570, المساء: 1140, الليل: 1260 }[k]; if (!at) return m; hour = [at]; } return mark; });
+  const pages = amountIn(text.replace(HELD, range?.words || '')); let each = 0; if (!mins && pages) { [each, text] = eachIn(text, `(?:${COUNTED.map(([, some]) => some).join('|')})`); mins = each * pages.amt; } if (!mins) [mins, text] = lengthIn(text);
+  const title = edges(text.replace(HELD, range?.words || ' ').replace(/[\ue001\ue002]/g, ' ')).replace(/\s+([،,])/g, '$1'); const heard = days.length || hour || call || mins || every; if (!heard || !title || !/[\u0621-\u064aa-z]/i.test(title)) return null;
+  // Which half of the day, and whether that is still ahead: an hour that is over, with no day named, is tomorrow's.
+  let at = null; const first = days[0] || today;
+  if (call) { const c = (d) => { const x = calls(d)[CALLS.indexOf(call)]; return x ? five(x[1] + AFTER) : null; }; at = c(first); if (!days.length && at !== null && at <= minute) { days = [add(today, 1)]; at = c(days[0]); } } else if (hour) {
+    at = hour.length < 2 ? hour[0] : first === today ? hour.find((x) => x > minute) ?? hour[1] : hour[start >= 720 ? 1 : 0]; if (!days.length && at <= minute) { days = [add(today, 1)]; if (hour.length > 1) at = hour[start >= 720 ? 1 : 0]; }
+  }
+  if (at !== null && (at < early || at > 1439)) return null;
+  return { title, days, at, mins: mins && Math.max(5, mins), every, until, ...(pages ? { unit: pages.unit, amt: pages.amt, start: pages.start } : {}) };
+}
+
+// ---- a big one with no day to hand it in: «كتاب الإدارة 300 صفحة، 15 صفحة كل يوم» ------------------------------------------------------
+const EASE = '(?:علي\\s+(?:راحتي|راحتك|مهلي|كيفي)|براحتي|(?:بدون|بلا)\\s+موعد(?:\\s+(?:تسليم|محدد))?)'; const DAILY = '(?:كل\\s+يوم|يوميا|باليوم|في\\s+اليوم|a\\s+day|per\\s+day|daily|every\\s+day)';
+const PACES = COUNTED.map(([unit, some, two]) => [unit, around(`(?:(\\d{1,4}|${WORD}(?:\\s+و${WORD})?)\\s*(?:${some})|${two})\\s+${DAILY}`)]);
+// {title, due: '', mins, unit, amt, start, each, eachMins, free}: how much of it there is, and how much of that a day, counted or in
+// minutes. `free` says that it was asked for. Nothing for what has no size and was not asked to be at ease.
+export function easy(typed) {
+  let text = plainText(typed); let free = false; let each = 0; let eachMins = 0; let kind = ''; text = text.replace(rx(EASE), () => { free = true; return ' '; });
+  for (const [unit, p] of PACES) text = text.replace(p, (m, pre, all, n) => { if (each) return m; each = n ? worth(n) : 2; kind = unit; return `${pre}`; });
+  if (!each) for (const [p, f] of LENGTHS) text = text.replace(rx(`(?:${p})\\s+${DAILY}`), (m, pre, ...g) => { const got = eachMins ? 0 : f(...g); if (!got) return m; eachMins = got; return ' '; });
+  const range = rangeIn(text); if (range) text = text.slice(0, range.at) + HELD + text.slice(range.at + range.words.length); let one = 0; [one, text] = eachIn(text, `(?:${COUNTED.map(([, some]) => some).join('|')})`);
+  let mins; [mins, text] = lengthIn(text); const much = amountIn(text.replace(HELD, range?.words || '')); if (much && one && !mins) mins = one * much.amt; const title = edges(text.replace(HELD, range?.words || ' ').replace(/\s+([،,])/g, '$1'));
+  if (!title || !/[\u0621-\u064aa-z]/i.test(title) || (!much && !mins && !free) || (each && much?.unit !== kind)) return null;
+  return { title, due: '', mins, ...(much ? { unit: much.unit, amt: much.amt, start: much.start } : {}), each, eachMins, free };
+}
+
+// ---- a task and its steps: «بحث الثقافة تسليمه الأحد: أجمع المصادر ساعة، أكتب المسودة ساعتين، أراجع نص ساعة» -----------------------------
+// What stands before the colon is the task, and what follows it are its steps, two at least. Those without a length share what is left of
+// the time that was given for all of it.
+export const STEP = 45; export const STEPS = 20; // minutes of a step that says nothing of them, and the most steps there are
+// «أكتب المسودة ساعتين»: one step and its minutes, 0 where it says nothing of them.
+export const stepOf = (item, [mins, rest] = lengthIn(plainText(item))) => ({ name: clean(edges(rest), 120), mins: mins && Math.min(600, Math.max(5, mins)) });
+export function stepsIn(typed, { today, ...ctx }) {
+  const cut = /^([^:\n]{2,160}):(?!\d\d(?!\d))\s*([\s\S]+)$/.exec(plainText(typed)); if (!cut) return null;
+  let head = dueIn(cut[1], today); if (!head) { const got = timely(cut[1], { today, ...ctx }); head = got ? { title: got.title, due: got.days.length === 1 && got.days[0] > today && !got.every ? got.days[0] : '', mins: got.mins } : { title: edges(cut[1]), due: '', mins: 0 }; }
+  let { due, mins: all } = head; const steps = [];
+  for (const item of cut[2].split(/[،,؛;\n•]+|\s+(?:ثم|بعدين|وبعدها|then)\s+|\s+[-–—]\s+/)) {
+    const d = rx(ASK).test(item) ? dueIn(item, today) : null; if (d) due = due || d.due; const step = stepOf(item, d ? [d.mins, d.title] : lengthIn(item));
+    if (/[\u0621-\u064aa-z]/i.test(step.name)) steps.push(step); else if (step.mins) all = all || step.mins;
+  }
+  const title = edges(head.title.replace(new RegExp(`(^|\\s)${loose('و?(?:خطوات(?:ه|ها)?|مراحل(?:ه|ها)?)')}\\s*$`), '')); if (!title || steps.length < 2) return null;
+  const open = steps.filter((s) => !s.mins).length; const said = steps.reduce((m, s) => m + s.mins, 0); const each = all > said ? Math.min(600, Math.max(5, Math.round((all - said) / Math.max(1, open) / 5) * 5)) : STEP;
+  return { title, due, guess: open > 0 && !(all > said), steps: steps.slice(0, STEPS).map((s) => ({ ...s, mins: s.mins || each })) };
+}
+
+// What a typed line says, whichever of these it is: a task laid over days has `due` («» at ease), and one with its own day has `days`.
+// «كل يوم إلى الخميس» is a task of every day, and nothing is handed in.
+export function heardIn(typed, ctx) {
+  const steps = stepsIn(typed, ctx); if (steps) return steps; const plain = timely(typed, ctx);
+  const due = plain?.every && !rx(ASK).test(plainText(typed)) ? null : deadline(typed, ctx.today); if (due) return due;
+  const ease = easy(typed); return ease && (ease.each || ease.eachMins || !plain || !(plain.days.length || plain.at !== null || plain.every)) ? ease : plain;
 }
 // The subject a task is about, by the subject's name in it: «واجب الإحصاء». The longest, where one name holds another.
 export const subjectIn = (subjects, title) => {

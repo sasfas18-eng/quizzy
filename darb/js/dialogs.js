@@ -4,7 +4,7 @@ import { Btn, CapEditor, DayStrip, Dialog, Field, Icon, IconBtn, Level, LoadBars
 import { Hoopoe, TREES, Tree } from './art.js';
 import { Planted } from './view.js';
 import { planted, stretch, whole } from './orchard.js';
-import { DAYS, add, clock, count, daysCount, diff, duration, hourWords, lectures, longDate, parseClock, relDay, stationsCount, to, valid, cardsCount, sessionsCount, tasksCount, treesCount } from './dates.js';
+import { DAYS, add, clock, count, daysCount, diff, duration, hourWords, lectures, longDate, parseClock, relDay, stationsCount, to, valid, cardsCount, sessionsCount, tasksCount, timesCount, treesCount } from './dates.js';
 import * as A from './actions.js';
 import * as M from './model.js';
 import { remedies } from './planner.js';
@@ -19,15 +19,17 @@ import { KeepWords, Match, Papers, PickFiles, ShelfRoom } from './papers.js';
 import { MOST, dirOf, filesCount, nameFiles, sift, typeOf } from './lecfiles.js';
 import { shelf, toss } from './shelf.js';
 import { sessionFrom } from './widget.js';
-import { amountIn, deadline, retitled, sentence, subjectIn } from './say.js';
-import { MOST as LONGEST, ONE, amount, daysFor, doneTo, dropRest, dueWords, endOf, itsNumbers, jobChanges, minutesFor, nameOf, oneTakes, paceWords, partChanges, plainTask, planWords, reach, restWords, spread } from './jobs.js';
+import { amountIn, retitled, sentence, subjectIn } from './say.js';
+import { MOST as LONGEST, ONE, PACE, amount, bySteps, daysFor, doneTo, dropRest, dueWords, endOf, itsNumbers, jobChanges, minutesFor, mostADay, nameOf, numbered, oneTakes, paceWords, paced, partChanges, plainTask, planWords, reach, restWords, rowsOf, spread, stepsCount } from './jobs.js';
+import { comes, minsOf, paceOf, understood, whenWords } from './line.js';
+import { Steps } from './rows.js';
+import { kindOf, ready, row } from './steps.js';
 import { aiTrouble, useEye } from './eye.js';
 import { Classes } from './timetable.js';
 import { lecturesDue } from './classes.js';
 
 const pagesShot = (n) => count(n, 'صفحة مصوّرة وحدة', 'صفحتين مصوّرتين', 'صفحات مصوّرة', 'صفحة مصوّرة');
 const subjectsCount = (n) => count(n, 'مادة', 'مادتين', 'مواد', 'مادة');
-const timesCount = (n) => count(n, 'مرة وحدة', 'مرتين', 'مرات', 'مرة');
 const span = (book, today) => Math.max(7, A.horizon(book, today));
 function Verdict({ res, before, today, extra }) {
   const days = M.forecast(res.book, today, span(res.book, today)); const top = A.peakOf(days);
@@ -385,19 +387,26 @@ function Subject({ id, at = null }) {
 }
 
 // ---- one task -----------------------------------------------------------------------------------
-// How a task is spread over the days before it is handed in: in words, and the days themselves. A tap adds a day or takes one away.
+// How a task is spread over the days before it is handed in, or over those ahead: in words, and the days themselves. A tap adds a day or
+// takes one away.
 function Parts({ span, parts, due, unit = '', mine, pick }) {
   const { today } = useApp(); const on = new Map(); const many = new Map(); for (const p of parts) { on.set(p.date, (on.get(p.date) || 0) + p.mins); many.set(p.date, (many.get(p.date) || 0) + (p.amt || 0)); }
   const flip = (date) => { const now = [...on.keys()]; const next = on.has(date) ? now.filter((d) => d !== date) : [...now, date]; if (next.length) pick(next); };
+  const end = Math.max(...[...on.keys()].map((d) => span.list.findIndex((x) => x.date === d))); const shown = due ? span.list : span.list.slice(0, Math.max(14, end + 6));
   return html`<div class="parts"><p aria-live="polite">${planWords(parts, due, today, mine ? '' : span.why, unit)}</p>
-    ${span.why !== 'due' && html`<${DayStrip} days=${span.list} today=${today} parts=${on} say=${unit ? (d) => amount(many.get(d), unit) : null} set=${flip} label="أيام الشغل عليها" />${mine ? html`<button type="button" class="chip" onClick=${() => pick(null)}>رجّع توزيعك</button>` : span.list.length > 1 && html`<small>اضغط على يوم تضيفه أو تشيله.</small>`}`}</div>`;
+    ${span.why !== 'due' && html`<${DayStrip} days=${shown} today=${today} parts=${on} say=${unit ? (d) => amount(many.get(d), unit) : null} set=${flip} label="أيام الشغل عليها" />${mine ? html`<button type="button" class="chip" onClick=${() => pick(null)}>رجّع توزيعك</button>` : span.list.length > 1 && html`<small>اضغط على يوم تضيفه أو تشيله.</small>`}`}</div>`;
 }
 
 const leap = (n) => (n >= 40 ? 10 : n >= 20 ? 5 : 1); // one tap goes further where there are many
 // The size of a task in its window: how long all of it takes, and if it is counted, in what, from which number to which (`till`), and the
 // minutes one of them takes (`one`). `own` is a time the student gave. Where the name says how many there are, the two follow each other.
+// Or it has `steps`, and `mine` says that they are the student's own. At `ease` it has no day to be handed in, and `pace` is how much of
+// it there is a day: 0 for as much as the page thinks.
+const SAME = ['due', 'ease', 'pace', 'total', 'unit', 'pick'];
 function useSize({ book, t, job, name, setName }) {
-  const [g, setG] = useState(() => ({ due: job?.due || '', total: job?.left || 60, own: !!t, pick: null, unit: job?.unit || '', from: job?.start || 1, till: job ? job.start + job.amt - 1 : 1, one: job?.rest ? job.left / job.rest : 0 }));
+  const [was0] = useState(() => ({ due: job?.due || '', ease: !!job && !job.due, pace: job && !job.due && !job.steps ? Math.max(...job.open.map((p) => (job.unit ? p.amt || 1 : p.mins)), 1) : 0, total: job?.left || 60, own: !!t, pick: null, unit: job?.unit || '', from: job?.start || 1, till: job ? job.start + job.amt - 1 : 1, one: job?.rest ? job.left / job.rest : 0,
+    steps: job?.steps ? rowsOf(job) : null, mine: !!job?.steps, kind: 0 }));
+  const [g, setG] = useState(was0);
   const did = job?.unit && job.unit === g.unit ? job.amt - job.rest : 0; // how many are done, and the least it can end at after them
   const end = (x) => Math.max(x.from, x.till, did ? Math.max(doneTo(job), x.from + did) : 0); const all = (x) => ({ unit: x.unit, start: x.from, amt: x.unit ? end(x) - x.from + 1 : 0 });
   const [was, setWas] = useState(() => ({ name, ...all(g) })); // the name as it was written, and how many there were then
@@ -406,48 +415,69 @@ function useSize({ book, t, job, name, setName }) {
   const turn = (o) => { const x = { ...g, ...o }; x.total = minutesFor(all(x).amt - did, x.one); setG(x); setName(retitled(was.name, was, all(x))); };
   // So many as the student wrote. Who gave a time too keeps it.
   const adopt = (said, title, o = {}) => {
-    const x = { ...g, ...o }; const same = x.unit === said.unit; if (!same || said.range) x.from = said.start; if (did) x.from = g.from;
+    const x = { ...g, steps: null, ...o }; const same = x.unit === said.unit; if (!same || said.range) x.from = said.start; if (did) x.from = g.from; if (!same && !o.pace) x.pace = 0;
     Object.assign(x, { unit: said.unit, till: x.from + said.amt - 1 }); const n = all(x).amt - did; if (!same) x.one = x.own ? x.total / n : oneTakes(book, x.unit); x.total = minutesFor(n, x.one);
     setG(x); setWas({ name: title, ...all(x) });
   };
+  // The ready steps of the kind of work the name says, in the time the student gave.
+  const filled = (title, x) => { const kind = kindOf(title); return { kind, mine: false, steps: ready(kind, x.own ? x.total : 0).map(row) }; };
   const typed = (title, on) => {
+    if (g.steps) { if (!g.mine && kindOf(title) !== g.kind) put(filled(title, g)); setWas({ name: title, ...all(g) }); setName(title); return; }
     const said = on ? amountIn(title) : null; const had = said && amountIn(name); const other = said && !['unit', 'amt', 'start'].every((k) => had?.[k] === said[k]);
     if (other && (!did || said.unit === g.unit)) adopt(said, title); else setWas({ name: title, ...all(g) }); setName(title);
   };
   const countIn = (unit) => {
-    if (!unit) { put({ unit }); return; } const said = job?.unit === unit ? { unit, start: job.start, amt: job.amt, range: true } : amountIn(name); if (!g.unit && said?.unit === unit) { adopt(said, name); return; }
-    const one = oneTakes(book, unit); const n = g.unit ? all(g).amt : Math.max(2, Math.round(g.total / one)); turn({ unit, one, till: g.from + n - 1 });
+    const back = g.steps && g.mine ? { total: Math.min(LONGEST, Math.max(10, g.steps.reduce((n, r) => n + r.mins, 0))) } : {};
+    if (!unit) { put({ unit, steps: null, pace: 0, ...back }); return; } const said = job?.unit === unit ? { unit, start: job.start, amt: job.amt, range: true } : amountIn(name); if (!g.unit && said?.unit === unit) { adopt(said, name); return; }
+    const one = oneTakes(book, unit); const n = g.unit ? all(g).amt : Math.max(2, Math.round((back.total || g.total) / one)); turn({ unit, one, till: g.from + n - 1, steps: null, pace: 0 });
   };
-  const amt = g.unit ? all(g).amt - did : 0;
-  return { g, put, did, amt, till: end(g), low: end({ ...g, till: 0 }), turn, adopt, typed, countIn, longer: (total) => put({ total, own: true, one: amt ? total / amt : 0 }),
-    asIs: !!job && g.due === job.due && g.total === job.left && !g.pick && g.unit === job.unit && (!g.unit || (g.from === job.start && end(g) === job.start + job.amt - 1)) }; // nothing about it was changed
+  const byStep = () => put({ unit: '', ...(job?.steps ? { steps: rowsOf(job), mine: true } : filled(name, g)) });
+  const amt = g.unit && !g.steps ? all(g).amt - did : 0; const named = g.steps && g.steps.filter((r) => r.name.trim());
+  const rows = !g.steps || !was0.steps ? !g.steps === !was0.steps : named.length === was0.steps.length && named.every((r, i) => r.key === was0.steps[i].key && r.mins === was0.steps[i].mins);
+  return { g, put, did, amt, named, till: end(g), low: end({ ...g, till: 0 }), turn, adopt, typed, countIn, byStep, longer: (total) => put({ total, own: true, one: amt ? total / amt : 0 }),
+    pace: amt ? Math.min(mostADay(g.total, amt), g.pace || paceOf(g, g.total / amt)) : g.pace || PACE, asIs: !!job && rows && SAME.every((k) => g[k] === was0[k]) && (!g.unit || (g.from === was0.from && end(g) === was0.till)) }; // nothing about it was changed but the names of its steps
 }
-// Its fields: «أوزّعها لك بـ» time or what it is counted in, its first and its last number, and the time.
-function Size({ size, name, job }) {
-  const { g, did, amt, till, low, turn, countIn, longer } = size; const begun = job && job.parts.length > job.open.length; const one = g.unit && M.UNITS[g.unit][0];
-  const units = did ? [job.unit] : ['p', 's', 'q', ...new Set([job?.unit, g.unit, amountIn(name)?.unit].filter((u) => u === 'm' || u === 'e'))]; const time = begun ? (did ? 'كم ياخذ الباقي' : 'كم باقي منها') : 'كم تاخذ كلها';
-  return html`<div class="field"><span class="lbl">أوزّعها لك بـ</span><div class="chips" role="group" aria-label="أوزّعها لك بـ">${['', ...units].map((u) => html`<button key=${u} type="button" class="chip" aria-pressed=${g.unit === u} onClick=${() => { if (u !== g.unit) countIn(u); }}>${u ? `ال${M.UNITS[u][2]}` : 'الوقت'}</button>`)}</div></div>
-    ${g.unit && html`<div class=${did ? 'lone' : 'draft-grid'}>${!did && html`<div class="field"><span class="lbl">من ${one} كم؟</span><${Stepper} id="t-from" label=${`من ${one} كم`} value=${g.from} set=${(from) => turn({ from })} min=${1} max=${9999} step=${leap(g.from)} /></div>`}
+// Its fields: «أوزّعها لك بـ» time, steps or what it is counted in, its first and its last number, the time, and how much of it a day.
+function Size({ size, name, note, job, parts, wrong }) {
+  const { today } = useApp(); const { g, put, did, amt, till, low, turn, countIn, longer, pace } = size; const begun = job && job.parts.length > job.open.length; const one = g.unit && M.UNITS[g.unit][0];
+  const units = did ? [job.unit] : ['p', 's', 'q', ...new Set([job?.unit, g.unit, amountIn(name)?.unit].filter((u) => u === 'm' || u === 'e'))]; const time = begun ? (did ? 'كم ياخذ الباقي' : 'كم باقي منها') : 'كم تاخذ كلها'; const now = g.steps ? 'step' : g.unit;
+  return html`<div class="field"><span class="lbl">أوزّعها لك بـ</span><div class="chips" role="group" aria-label="أوزّعها لك بـ">${[['', 'الوقت'], ...(did ? [] : [['step', 'الخطوات']]), ...units.map((u) => [u, `ال${M.UNITS[u][2]}`])].map(([u, text]) => html`<button key=${u} type="button" class="chip" aria-pressed=${now === u} onClick=${() => { if (u !== now) { if (u === 'step') size.byStep(); else countIn(u); } }}>${text}</button>`)}</div></div>
+    ${g.steps ? html`<${Steps} rows=${g.steps} own=${g.mine} set=${(steps) => put({ steps, mine: true, pick: null })} job=${job} parts=${parts || []} today=${today} about=${{ title: name, note, total: g.own ? g.total : 0 }} wrong=${wrong} />`
+    : html`${g.unit && html`<div class=${did ? 'lone' : 'draft-grid'}>${!did && html`<div class="field"><span class="lbl">من ${one} كم؟</span><${Stepper} id="t-from" label=${`من ${one} كم`} value=${g.from} set=${(from) => turn({ from })} min=${1} max=${9999} step=${leap(g.from)} /></div>`}
       <div class="field"><span class="lbl">إلى ${one} كم؟</span><${Stepper} id="t-till" label=${`إلى ${one} كم`} value=${till} set=${(n) => turn({ till: n })} min=${low} max=${Math.max(till, 9999)} step=${leap(amt)} /></div></div>`}
-    <div class="field lone"><span class="lbl">${time}؟ ${duration(g.total)}</span><${Stepper} label=${time} value=${g.total} set=${longer} min=${amt ? 5 : 10} max=${amt ? Math.min(LONGEST, amt * ONE) : LONGEST} step=${30} unit="د" />${g.unit && html`<small>${did ? `باقي ${amount(amt, g.unit)}، ` : ''}${paceWords(g.total / amt, g.unit)}.</small>`}</div>`;
+    <div class="field lone"><span class="lbl">${time}؟ ${duration(g.total)}</span><${Stepper} label=${time} value=${g.total} set=${longer} min=${amt ? 5 : 10} max=${amt ? Math.min(LONGEST, amt * ONE) : LONGEST} step=${30} unit="د" />${g.unit && html`<small>${did ? `باقي ${amount(amt, g.unit)}، ` : ''}${paceWords(g.total / amt, g.unit)}.</small>`}</div>
+    ${g.ease && html`<div class="field lone"><span class="lbl">كم منها في اليوم؟ ${g.unit ? amount(pace, g.unit) : duration(pace)}</span><${Stepper} id="t-pace" label="كم منها في اليوم" value=${pace} set=${(n) => put({ pace: n, pick: null })} min=${g.unit ? 1 : 10} max=${g.unit ? mostADay(g.total, amt) : 600} step=${g.unit ? leap(pace) : 15} unit=${g.unit ? '' : 'د'} /></div>`}`}`;
 }
 
 function Task({ id = null, date = null, stopped = false }) {
   const app = useApp(); const { book, today, minute } = app; const t = id ? book.tasks[id] : null; const job = M.jobOf(book, t);
-  const [f, setF] = useState(() => (t ? { title: t.title, subj: t.subj, mins: t.mins, date: t.date, at: t.at, note: t.note } : { title: '', subj: '', mins: 30, date: date && date >= today ? date : today, at: null, note: '' }));
+  const [f, setF] = useState(() => (t ? { title: t.title, subj: t.subj, mins: t.mins, date: t.date, at: t.at, note: t.note, step: t.step || '' } : { title: '', subj: '', mins: 30, date: date && date >= today ? date : today, at: null, note: '' }));
   const [every, setEvery] = useState(0); const [asked, setAsked] = useState(null); const [all, setAll] = useState(false); // how often it comes, how many times, and whether an edit is for the whole series
   const [wrong, setWrong] = useState(false); const [other, setOther] = useState(false);
-  const [hand, setHand] = useState(!!job && !t.done && job.open.length < 2); // the window is about all of a task that has a day to hand it in
-  const up = (o) => setF((x) => ({ ...x, ...o })); const size = useSize({ book, t, job, name: f.title, setName: (title) => up({ title }) }); const { g, put, asIs } = size;
+  const [hand, setHand] = useState(!!job && !t.done && job.open.length < 2); // the window is about all of a task that is laid over days
+  const up = (o) => setF((x) => ({ ...x, ...o })); const size = useSize({ book, t, job, name: f.title, setName: (title) => up({ title }) }); const { g, put, asIs } = size; const due = g.ease ? '' : g.due;
   const [stop, setStop] = useState(null); // the number this part ends at, if the student says another
-  const span = useMemo(() => (hand && valid(g.due) ? daysFor(book, g.due, today, minute, job ? job.open : t && !t.done ? [t] : []) : null), [hand, g.due, book, today, Math.floor(minute / 15)]);
+  const span = useMemo(() => (hand && (g.ease || valid(due)) ? daysFor(book, due, today, minute, job ? job.open : t && !t.done ? [t] : []) : null), [hand, g.ease, due, book, today, Math.floor(minute / 15)]);
   useEffect(() => { if (stopped) document.getElementById('t-stop')?.focus(); }, []);
   if (id && (!t || t.x)) return null;
   const kind = t?.kind || 'own'; const made = kind === 'rev' || kind === 'fin'; const s = A.subjectOf(book, t ? t.subj : f.subj);
-  const parts = span && (asIs ? job.open : spread(g.total, span, g.pick, size.amt)); // its days stay as they are until the student changes something about them
-  const turn = (on) => { setHand(on); if (!on || job) return; const o = { due: g.due || (f.date > today ? f.date : ''), ...(t || f.mins !== 30 ? { total: f.mins, own: true } : {}) }; const said = !g.unit && amountIn(f.title); if (said) size.adopt(said, f.title, o); else put(o); };
-  const heard = !t && !hand && deadline(f.title, today); // «واجب الإحصاء تسليمه الخميس», written as its name
-  const take = () => { up({ title: heard.title, subj: f.subj || subjectIn(M.subjectsOf(book), heard.title) }); const o = { due: heard.due, ...(heard.mins ? { total: Math.min(LONGEST, heard.mins), own: true } : {}) }; if (heard.unit) size.adopt(heard, heard.title, o); else put(o); setHand(true); };
+  const steps = g.steps && numbered(size.named, job); const empty = !!steps && !steps.length;
+  const parts = !span || empty ? null : asIs ? job.open.map((p) => (steps && p.step ? { ...p, step: M.clean(steps[rowsOf(job).findIndex((r) => r.n === p.n)].name, 120) } : p)) // its days stay as they are until the student changes something about them
+    : steps ? bySteps(steps, span, due, g.pick) : g.ease && !g.pick ? paced(g.total, span, size.pace, size.amt) : spread(g.total, span, g.pick, size.amt);
+  // «في يوم محدد»، «لها موعد تسليم» or «على راحتي».
+  const turn = (how) => {
+    setHand(!!how); if (!how) return; const ease = how === 'ease'; if (job || hand) { put({ ease, pick: null }); return; }
+    const o = { ease, due: g.due || (f.date > today ? f.date : ''), ...(t || f.mins !== 30 ? { total: f.mins, own: true } : {}) }; const said = !g.unit && !g.steps && amountIn(f.title); if (said) size.adopt(said, f.title, o); else put(o);
+  };
+  // A whole line written as its name: «واجب الإحصاء تسليمه الخميس»، or «مراجعة التفاضل بكرة 5 العصر». One for several days is for the line.
+  const said = useMemo(() => (t || hand ? null : understood(book, f.title, { today, minute })), [f.title, hand, book, today, Math.floor(minute / 15)]); const heard = said && ('due' in said || said.days.length < 2) ? said : null;
+  const take = () => {
+    up({ title: heard.title, subj: f.subj || subjectIn(M.subjectsOf(book), heard.title) });
+    if (!('due' in heard)) { const date = heard.days[0] || f.date; up({ date, at: heard.at ?? f.at, ...(heard.mins || heard.unit ? { mins: minsOf(book, heard) } : {}) }); setEvery(heard.every); setAsked(heard.until ? Math.max(2, comes(book, heard, date, today).length) : null); return; }
+    const all = heard.mins || (heard.unit ? minutesFor(heard.amt, oneTakes(book, heard.unit)) : 0);
+    const o = { ease: !heard.due, due: heard.due || g.due, ...(heard.each || heard.eachMins ? { pace: paceOf(heard, all / (heard.amt || 1)) } : {}), ...(heard.mins ? { total: Math.min(LONGEST, Math.max(10, heard.mins)), own: true } : {}) };
+    if (heard.steps) put({ ...o, unit: '', steps: heard.steps.map(row), mine: true }); else if (heard.unit) size.adopt(heard, heard.title, o); else put(o); setHand(true);
+  };
   // The numbers of this part, on the day it has in the window, and what comes of it for those after it.
   const there = !hand && t?.amt && !t.done && f.date !== t.date ? M.withChanges(book, [['tasks', { ...t, date: f.date }]]) : book; const edge = !hand && t ? endOf(there, there.tasks[id]) : null; const at = edge ? Math.min(edge.most, Math.max(edge.from, stop ?? edge.at)) : 0;
   const moved = (also, rec, day) => (edge && at !== edge.at ? reach(M.withChanges(book, also), { ...rec, mins: t.mins }, at, today, minute, day).map(([k, r]) => [k, r.id === t.id ? { ...r, mins: f.mins } : r]) : []);
@@ -455,18 +485,17 @@ function Task({ id = null, date = null, stopped = false }) {
   const far = kind === 'lec' && s?.exam > today ? diff(today, s.exam) : job && !hand && job.due >= today ? diff(today, job.due) + 1 : Math.max(21, Math.min(90, A.horizon(book, today)));
   const days = M.forecast(book, today, Math.max(1, far)).filter((d) => !t?.from || d.date >= t.from);
   const subjects = M.subjectsOf(book); const spent = t ? spentOn(book, t.id) : 0;
-  const last = A.lastExam(book, today); const until = last > f.date ? Math.floor(diff(f.date, last) / (every || 1)) + (every === 7 ? 1 : 0) : every === 7 ? 8 : 14; // until the last exam, if there is one
-  const times = asked ?? Math.max(2, Math.min(every === 7 ? 30 : 60, until)); const dates = every ? A.repeatDates(f.date, every, times, book.prefs.off) : [];
-  const whole = () => ({ title: f.title.trim() ? f.title : t.title, subj: f.subj, note: f.note, due: g.due, unit: g.unit, start: g.from });
+  const times = asked ?? A.usualTimes(book, f.date, every, today); const dates = every ? A.repeatDates(f.date, every, times, book.prefs.off) : [];
+  const whole = () => ({ title: f.title.trim() ? f.title : t.title, subj: f.subj, note: f.note, due, unit: g.steps ? '' : g.unit, start: g.from });
   const save = () => {
     if (kind === 'own' && !f.title.trim()) { setWrong(true); document.getElementById('t-title').focus(); return; }
     if (hand) {
-      if (!parts) { setWrong(true); document.querySelector('#t-due button').focus(); return; }
+      if (!parts) { setWrong(true); document.querySelector(span ? '.step-line textarea' : '#t-due button').focus(); return; }
       const how = { job: job?.id || '', first: t && !job ? t : null };
       const r = asIs ? { changes: jobChanges(book, whole(), parts, how), text: 'حفظت التعديل' } : A.layJob(book, whole(), parts, today, minute, how);
       app.run(r.changes, { label: t ? 'تعديل المهمة' : 'إضافة مهمة', text: r.text }); app.close(); return;
     }
-    let rec = t ? { ...t, ...f, title: M.clean(f.title) } : { id: M.taskId(), kind: 'own', done: 0, doneOn: null, x: 0, ...f, title: M.clean(f.title) };
+    const { step, ...g1 } = f; let rec = t ? { ...t, ...g1, title: M.clean(f.title), ...(t.step ? { step: M.clean(step, 120) || t.step } : {}) } : { id: M.taskId(), kind: 'own', done: 0, doneOn: null, x: 0, ...g1, title: M.clean(f.title) };
     if (made) { rec.title = ''; }
     if (job && !t.done && job.parts.length < 2) rec = plainTask(rec);
     if (t && t.date !== rec.date) { const day = t.was || t.date; delete rec.was; if (kind === 'lec' && rec.date < day) rec.was = day; } // a lecture taken before its day remembers it
@@ -483,9 +512,9 @@ function Task({ id = null, date = null, stopped = false }) {
   };
   // «خلصتها» keeps what was written here before it was pressed: the name, the subject and the note, and the number it ended at.
   const finish = () => {
-    if (hand && job && parts && !asIs) app.whole(job.open[0].id, jobChanges(book, whole(), parts, { job: job.id }));
+    if (hand && job && parts && (!asIs || steps)) app.whole(job.open[0].id, jobChanges(book, whole(), parts, { job: job.id }));
     else {
-      const rec = { ...t, subj: f.subj, note: f.note, title: made ? t.title : M.clean(f.title) || (kind === 'lec' ? '' : t.title) }; const same = ['title', 'subj', 'note'].every((k) => rec[k] === t[k]);
+      const rec = { ...t, subj: f.subj, note: f.note, title: made ? t.title : M.clean(f.title) || (kind === 'lec' ? '' : t.title), ...(t.step ? { step: M.clean(f.step, 120) || t.step } : {}) }; const same = ['title', 'subj', 'note', 'step'].every((k) => rec[k] === t[k]);
       const also = same ? [] : rec.job ? partChanges(book, rec) : [['tasks', rec]]; const list = t.done ? also : [...also, ...moved(also, { ...rec, date: f.date }, today)];
       if (many) app.whole(t.id, list); else app.tick(t.id, list);
     }
@@ -502,16 +531,17 @@ function Task({ id = null, date = null, stopped = false }) {
   return html`<${Dialog} title=${t ? A.titleOf(book, t) : 'مهمة جديدة'} sub=${sub} onClose=${app.close}
     foot=${html`<${Btn} kind="go lg" icon="check" onClick=${save}>احفظ</${Btn}>${t && html`<${Btn} kind="soft" icon=${t.done ? 'undo-2' : 'check-check'} onClick=${finish}>${t.done ? 'ما خلصتها' : many ? 'خلّصتها كلها' : 'خلصتها'}</${Btn}>${!made && html`<${Btn} kind="danger" icon="trash-2" onClick=${drop}>احذف</${Btn}>`}`}`}>
     ${t?.rep && !t.done && A.seriesFrom(book, t).length > 1 && html`<div class="field"><span class="lbl">تتكرر ${t.rep[0] === 'w' ? 'كل أسبوع' : 'كل يوم'}. تعديلك على وش؟</span><${Segment} label="التعديل على" value=${all} set=${setAll} options=${[[false, 'هذه فقط'], [true, 'هذه واللي بعدها']]} /></div>`}
-    ${job?.open.length > 1 && !t.done && html`<div class="field"><span class="lbl">تعديلك على وش؟</span><${Segment} label="التعديل على" value=${hand} set=${turn} options=${[[false, 'هذا الجزء'], [true, 'المهمة كلها']]} /></div>`}
-    ${!made && html`<${Field} id="t-title" label=${kind === 'lec' ? 'اسم المحاضرة (اختياري)' : 'المهمة'} error=${wrong && !f.title.trim() ? 'اكتب اسم المهمة.' : ''}><input id="t-title" maxlength="180" value=${f.title} placeholder=${kind === 'lec' ? `المحاضرة ${t.n + 1}` : 'مثال: حل واجب الإحصاء'} onInput=${(e) => size.typed(e.target.value, hand)} /></${Field}>`}
-    ${heard && html`<div class="heard"><p><b>${[dueWords(heard.due, today), heard.unit && amount(heard.amt, heard.unit)].filter(Boolean).join('، ')}؟</b> أقدر أوزّعها لك على الأيام اللي قبلها.</p><button type="button" class="chip" onClick=${take}>وزّعها</button></div>`}
+    ${job?.open.length > 1 && !t.done && html`<div class="field"><span class="lbl">تعديلك على وش؟</span><${Segment} label="التعديل على" value=${hand} set=${setHand} options=${[[false, t.step && job.open.filter((p) => p.n === t.n).length < 2 ? 'هذه الخطوة' : 'هذا الجزء'], [true, 'المهمة كلها']]} /></div>`}
+    ${t?.step && !hand ? html`<${Field} id="t-step" label=${`الخطوة، من ${nameOf(job)}`}><input id="t-step" maxlength="120" value=${f.step} placeholder=${t.step} onInput=${(e) => up({ step: e.target.value })} /></${Field}>` : !made && html`<${Field} id="t-title" label=${kind === 'lec' ? 'اسم المحاضرة (اختياري)' : 'المهمة'} error=${wrong && !f.title.trim() ? 'اكتب اسم المهمة.' : ''}><input id="t-title" maxlength="180" value=${f.title} placeholder=${kind === 'lec' ? `المحاضرة ${t.n + 1}` : 'مثال: حل واجب الإحصاء'} onInput=${(e) => size.typed(e.target.value, hand)} /></${Field}>`}
+    ${heard && ('due' in heard ? html`<div class="heard"><p><b>${[dueWords(heard.due, today), heard.steps && stepsCount(heard.steps.length), heard.unit && amount(heard.amt, heard.unit)].filter(Boolean).join('، ') || 'على راحتك'}؟</b> أقدر أوزّعها لك على ${heard.due ? 'الأيام اللي قبلها' : 'أيامك الجاية'}.</p><button type="button" class="chip" onClick=${take}>وزّعها</button></div>`
+      : html`<div class="heard"><p><b>${whenWords(book, heard, f.date, today)}؟</b></p><button type="button" class="chip" onClick=${take}>عبّها لي</button></div>`)}
     ${kind === 'own' && subjects.length > 0 && html`<div class="field"><span class="lbl">المادة</span><div class="chips" role="group" aria-label="المادة"><button type="button" class="chip" aria-pressed=${!f.subj} onClick=${() => up({ subj: '' })}>بدون</button>${subjects.map((x) => html`<button key=${x.id} type="button" class="chip" aria-pressed=${f.subj === x.id} onClick=${() => up({ subj: x.id })}>${x.name}</button>`)}</div></div>`}
-    ${kind === 'own' && !t?.rep && !t?.done && (!job || job.parts.length < 2) && html`<div class="field"><span class="lbl">متى؟</span><${Segment} label="متى" value=${hand} set=${turn} options=${[[false, 'في يوم محدد'], [true, 'لها موعد تسليم']]} /></div>`}
-    ${hand ? html`<div class="field"><span class="lbl">يوم التسليم${valid(g.due) ? `: ${longDate(g.due)}` : ''}</span><${DayStrip} id="t-due" days=${days} today=${today} value=${g.due} set=${(d) => put({ due: d })} label="يوم التسليم" />
+    ${kind === 'own' && !t?.rep && !t?.done && (!job || job.parts.length < 2 || hand) && html`<div class="field"><span class="lbl">متى؟</span><${Segment} kind="when" label="متى" value=${!hand ? '' : g.ease ? 'ease' : 'due'} set=${turn} options=${[...(job && job.parts.length > 1 ? [] : [['', 'في يوم محدد']]), ['due', 'لها موعد تسليم'], ['ease', 'على راحتي']]} />${hand && g.ease && html`<small>بدون موعد: كل يوم شوي، واللي يفوتك يرجع لأيامك.</small>`}</div>`}
+    ${hand ? html`${!g.ease && html`<div class="field"><span class="lbl">يوم التسليم${valid(g.due) ? `: ${longDate(g.due)}` : ''}</span><${DayStrip} id="t-due" days=${days} today=${today} value=${g.due} set=${(d) => put({ due: d })} label="يوم التسليم" />
         ${wrong && !valid(g.due) && html`<small class="err" role="alert">اختر يوم التسليم.</small>`}
-        <button type="button" class="more" aria-expanded=${other} onClick=${() => setOther(!other)}><${Icon} name="chevron-down" size=${18} />تاريخ أبعد</button>${other && html`<input type="date" id="t-date" aria-label="تاريخ التسليم" min=${today} value=${g.due} onInput=${(e) => { if (valid(e.target.value) && e.target.value >= today) put({ due: e.target.value }); }} />`}</div>
-      <${Size} size=${size} name=${f.title} job=${job} />
-      ${parts ? html`<${Parts} span=${span} parts=${parts} due=${g.due} unit=${g.unit} mine=${!!g.pick} pick=${(pick) => put({ pick })} />` : html`<p class="muted">اختر يوم التسليم، وأوزّعها لك على الأيام اللي قبله.</p>`}`
+        <button type="button" class="more" aria-expanded=${other} onClick=${() => setOther(!other)}><${Icon} name="chevron-down" size=${18} />تاريخ أبعد</button>${other && html`<input type="date" id="t-date" aria-label="تاريخ التسليم" min=${today} value=${g.due} onInput=${(e) => { if (valid(e.target.value) && e.target.value >= today) put({ due: e.target.value }); }} />`}</div>`}
+      <${Size} size=${size} name=${f.title} note=${f.note} job=${job} parts=${parts} wrong=${wrong && empty} />
+      ${parts ? html`<${Parts} span=${span} parts=${parts} due=${due} unit=${steps ? '' : g.unit} mine=${!!g.pick} pick=${(pick) => put({ pick })} />` : !span && html`<p class="muted">اختر يوم التسليم، وأوزّعها لك على الأيام اللي قبله.</p>`}`
     : html`${t?.done ? html`<p class="muted">خلصتها ${relDay(t.doneOn || t.date, today)}${spent ? `، بعد ${duration(spent)} من التركيز` : ''}.</p>${numbers}${kind === 'lec' && html`<div class="field"><span class="lbl">كيف هي معك؟</span><${Level} value=${t.lv || 0} set=${(lv) => app.rate(t.id, lv)} /></div>`}` : html`${numbers}<div class="field"><span class="lbl">أي يوم؟${valid(f.date) ? ` ${longDate(f.date)}` : ''}</span><${DayStrip} days=${days} today=${today} value=${f.date} add=${t && t.date >= today ? 0 : f.mins} set=${(d) => { up({ date: d }); if (stop !== null) { setStop(null); up({ mins: t.mins }); } }} />
       ${kind === 'own' && !job && html`<button type="button" class="more" aria-expanded=${other} onClick=${() => setOther(!other)}><${Icon} name="chevron-down" size=${18} />تاريخ أبعد</button>${other && html`<input type="date" id="t-date" aria-label="تاريخ آخر" min=${today} value=${f.date} onInput=${(e) => { if (valid(e.target.value)) up({ date: e.target.value }); }} />`}`}</div>
       ${!t && html`<div class="field"><span class="lbl">تتكرر؟</span><${Segment} label="تكرار المهمة" value=${every} set=${(v) => { setEvery(v); setAsked(null); }} options=${[[0, 'مرة وحدة'], [1, 'كل يوم'], [7, 'كل أسبوع']]} /></div>
